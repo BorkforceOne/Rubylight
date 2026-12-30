@@ -1,6 +1,6 @@
 //! The video encoder of a stream: VideoToolbox, on the Mac's own media engine.
 //!
-//! H.264 and HEVC with 8 bits and 4:2:0. Anything else is refused in words. There is no way
+//! Hardware profiles are tested by encoding a picture during discovery. There is no way
 //! round to an encoder on the CPU: a hardware encoder that cannot start is the error the stream
 //! reports.
 //!
@@ -64,6 +64,7 @@ pub struct Encoder {
     keyframe: Option<u64>,
     last_submitted: Option<Instant>,
     overlay: Option<Overlay>,
+    metadata: Option<hdr::Metadata>,
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
@@ -95,6 +96,7 @@ fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) ->
         keyframe: None,
         last_submitted: None,
         overlay: None,
+        metadata: (plan.matrix == plan::Matrix::Pq).then(hdr::Metadata::default),
     })
 }
 
@@ -208,7 +210,11 @@ impl Encoder {
         1.
     }
 
-    pub fn set_hdr_metadata(&mut self, _metadata: hdr::Metadata) {}
+    pub fn set_hdr_metadata(&mut self, metadata: hdr::Metadata) {
+        if self.metadata.is_some() {
+            self.metadata = Some(metadata);
+        }
+    }
 
     pub fn set_hdr_target(&mut self, _nits: u16) {}
 
@@ -251,6 +257,7 @@ impl Encoder {
                 cap: self.cap,
                 cut: self.cut,
                 overlay: self.overlay.clone(),
+                metadata: self.metadata,
                 submitted: now,
             })?;
             if idr || self.last_submitted.is_none() {
@@ -275,6 +282,23 @@ impl Encoder {
         let mut done = self.encode_gpu(&picture, idr, bitrate)?;
         // Probes count the pictures they give, not the time an encoder takes for one.
         done.extend(self.finish()?);
+        if self.plan.codec == plan::Codec::Hevc {
+            // Profile names alone are not evidence of a working hardware format.
+            for picture in done.iter().filter(|picture| picture.idr) {
+                let sps = butterpollo_media_policy::dvr::nal::units(&picture.bytes)
+                    .find_map(butterpollo_media_policy::dvr::nal::hevc_sps)
+                    .context("the HEVC encoder gave no readable sequence header")?;
+                let depth = if self.plan.ten_bit { 10 } else { 8 };
+                ensure!(
+                    sps.chroma_format_idc == if self.plan.yuv444 { 3 } else { 1 }
+                        && sps.bit_depth_luma == depth
+                        && sps.bit_depth_chroma == depth
+                        && (self.plan.matrix != plan::Matrix::Pq
+                            || sps.colour.description == Some((9, 16, 9))),
+                    "the Mac's HEVC encoder changed the requested colour format"
+                );
+            }
+        }
         Ok(done)
     }
 
@@ -371,8 +395,19 @@ impl Encoder {
         Some(&self.adapter)
     }
 
-    pub fn capability(&self, _name: &str) -> Option<i64> {
-        None
+    pub fn capability(&self, name: &str) -> Option<i64> {
+        // record_throughput reads this once per codec at startup. In the release
+        // measure_motion run both encoders on M5 delivered at least 359 pictures
+        // in three seconds at 2560x1440, at both 10 and 80 Mbps. Budget 100 fps
+        // at that size, leaving headroom for capture and other GPU work.
+        match (self.plan.codec, name) {
+            (plan::Codec::H264, "MaxThroughput") | (plan::Codec::Hevc, "HevcMaxThroughput")
+                if crate::host_diag::chip().as_deref() == Some("Apple M5") =>
+            {
+                Some(160 * 90 * 100)
+            }
+            _ => None,
+        }
     }
 
     pub fn backend(&self) -> &'static str {

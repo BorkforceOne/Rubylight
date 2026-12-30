@@ -10,7 +10,9 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow};
 use block2::RcBlock;
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
+};
 use objc2_core_media::{
     CMSampleBuffer, CMTime, kCMTimeInvalid, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
@@ -18,14 +20,15 @@ use objc2_core_video::CVPixelBuffer;
 use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AverageBitRate,
-    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_ExpectedFrameRate,
-    kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_DataRateLimits,
+    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_MinAllowedFrameQP, kVTCompressionPropertyKey_ProfileLevel,
     kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_ReferenceBufferCount,
     kVTCompressionPropertyKey_TransferFunction, kVTCompressionPropertyKey_YCbCrMatrix,
     kVTEncodeFrameOptionKey_ForceKeyFrame, kVTProfileLevel_H264_High_AutoLevel,
-    kVTProfileLevel_HEVC_Main_AutoLevel, kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+    kVTProfileLevel_HEVC_Main_AutoLevel, kVTProfileLevel_HEVC_Main10_AutoLevel,
+    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
     kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
 };
 use std::{
@@ -49,6 +52,7 @@ pub(super) struct Session {
     control: Control,
     kbps: u32,
     floor: u8,
+    burst_limit: Option<u32>,
     /// When the last picture was handed over.
     last: Instant,
     /// The time it was given, in microseconds.
@@ -85,6 +89,7 @@ impl Session {
                 match plan.codec {
                     Codec::H264 => kCMVideoCodecType_H264,
                     Codec::Hevc => kCMVideoCodecType_HEVC,
+                    Codec::Av1 => objc2_core_media::kCMVideoCodecType_AV1,
                 },
                 Some(specification.as_opaque()),
                 None,
@@ -106,6 +111,7 @@ impl Session {
             control: plan.control,
             kbps: 0,
             floor: limit::FREE,
+            burst_limit: None,
             last: Instant::now(),
             stamp: -1,
         };
@@ -134,13 +140,29 @@ impl Session {
                 kVTCompressionPropertyKey_AllowFrameReordering,
                 CFBoolean::new(false),
             )?;
-            self.set(
-                kVTCompressionPropertyKey_ProfileLevel,
-                match plan.codec {
-                    Codec::H264 => kVTProfileLevel_H264_High_AutoLevel,
-                    Codec::Hevc => kVTProfileLevel_HEVC_Main_AutoLevel,
-                },
-            )?;
+            // The real-time encoder publishes these profile names at runtime.
+            // For AV1, let the hardware select a profile and verify the actual
+            // sequence header before returning any bytes to the codec probe.
+            if plan.codec != Codec::Av1 {
+                let profile;
+                self.set(
+                    kVTCompressionPropertyKey_ProfileLevel,
+                    match plan.codec {
+                        Codec::H264 => kVTProfileLevel_H264_High_AutoLevel,
+                        Codec::Hevc if plan.yuv444 => {
+                            profile = CFString::from_str(if plan.ten_bit {
+                                "HEVC_Main44410_AutoLevel"
+                            } else {
+                                "HEVC_Main444_AutoLevel"
+                            });
+                            &profile
+                        }
+                        Codec::Hevc if plan.ten_bit => kVTProfileLevel_HEVC_Main10_AutoLevel,
+                        Codec::Hevc => kVTProfileLevel_HEVC_Main_AutoLevel,
+                        Codec::Av1 => unreachable!(),
+                    },
+                )?;
+            }
             self.set(kVTCompressionPropertyKey_ExpectedFrameRate, &rate)?;
             // Keyframes come only when the client needs one.
             self.set(
@@ -204,6 +226,29 @@ impl Session {
             self.kbps = kbps;
         }
         Ok(())
+    }
+
+    /// Do not reset the sliding window for a keyframe's temporary rate.
+    /// Enabling the limit before a pause underuses the budget on 4K60 motion.
+    pub fn limit_after_idle(&mut self, at: Instant, kbps: u32) {
+        if self.codec != Codec::Hevc
+            || self.burst_limit == Some(kbps)
+            || (self.burst_limit.is_none()
+                && at.saturating_duration_since(self.last) < Duration::from_millis(250))
+        {
+            return;
+        }
+        // 125 bytes per kilobit, with 20% headroom for motion and keyframes.
+        let limit = CFArray::from_objects(&[
+            &*CFNumber::new_i64(i64::from(kbps) * 150),
+            &*CFNumber::new_f64(1.),
+        ]);
+        // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
+        let result = unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) };
+        if let Err(error) = result {
+            tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
+        }
+        self.burst_limit = Some(kbps);
     }
 
     /// The finest quantizer for the next pictures. Only [`Control::Bounded`] has it.

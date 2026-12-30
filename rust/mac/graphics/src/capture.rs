@@ -268,16 +268,24 @@ impl Capture {
                 && !name.starts_with(butterpollo_media_policy::app_window::WINDOW_TARGET_PREFIX),
             "Window capture isn't available on macOS yet."
         );
-        ensure!(!hdr, "HDR capture isn't available on macOS yet.");
+        ensure!(
+            !hdr || hdr_capture_available(),
+            "HDR capture requires Apple silicon and macOS 15 or later."
+        );
         ensure!(
             objc2_core_graphics::CGPreflightScreenCaptureAccess(),
             "Allow Rubylight in System Settings > Privacy & Security > Screen & System Audio Recording, then restart Rubylight."
         );
-        let gpu = Device::for_display(
+        let mut gpu = Device::for_display(
             name,
             config.get("adapter_name", ""),
             config.get("adapter_pnp_id", ""),
         )?;
+        ensure!(
+            !hdr || !gpu.virtual_display,
+            "Choose a physical HDR display or turn off HDR on the device."
+        );
+        gpu.hdr = hdr;
         let mode = device::Mode::current(&gpu)?;
         let cursor = config.boolean("wgc_cursor_capture", true);
         let stream = stream::Stream::open(mode.display, &gpu, cursor)?;
@@ -314,6 +322,11 @@ impl Capture {
         // A stopped stream or a disconnected monitor is recoverable without a GPU reset.
         crate::device_loss::DeviceLost::capture(&self.gpu)
     }
+}
+
+/// Canonical HDR capture is available on Apple silicon from macOS 15.
+pub fn hdr_capture_available() -> bool {
+    cfg!(target_arch = "aarch64") && objc2::available!(macos = 15.0)
 }
 
 #[cfg(test)]

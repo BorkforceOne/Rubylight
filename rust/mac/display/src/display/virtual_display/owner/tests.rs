@@ -12,6 +12,7 @@ const SMALLER: Timing = (1920, 1080, 60_000);
 struct Fake {
     now: Cell<Instant>,
     awake: Cell<bool>,
+    unknown: Cell<bool>,
     holds: Rc<Cell<usize>>,
     native: RefCell<Vec<OnlineDisplay>>,
     modes: RefCell<BTreeMap<u32, Timing>>,
@@ -32,6 +33,7 @@ impl Default for Fake {
         Self {
             now: Cell::new(Instant::now()),
             awake: Cell::new(true),
+            unknown: Cell::default(),
             holds: Rc::default(),
             native: RefCell::default(),
             modes: RefCell::default(),
@@ -72,6 +74,7 @@ impl Platform for Fake {
     }
 
     fn awake(&self) -> Result<bool> {
+        ensure!(!self.unknown.get(), "power state unavailable");
         Ok(self.awake.get())
     }
 
@@ -375,4 +378,33 @@ fn creating_a_display_does_not_wake_an_asleep_screen() {
     assert!(!owner.platform.awake.get());
     assert_eq!(owner.platform.holds.get(), 0);
     assert!(owner.platform.online().unwrap().is_empty());
+}
+
+#[test]
+fn deferred_removal_never_keeps_a_power_assertion_indefinitely() {
+    for gone in [true, false] {
+        let mut owner = Owner::new(Fake::default());
+        let key = identity("client");
+        let first = acquired(&mut owner, key);
+        owner.platform.awake.set(false);
+        owner.release(key);
+        owner.platform.unknown.set(true);
+        for _ in 0..3 {
+            owner.platform.pause(RETIRE_HOLD);
+            owner.maintain();
+            assert_eq!(owner.platform.holds.get(), 0);
+            assert!(owner.platform.released.borrow().is_empty());
+        }
+        if gone {
+            owner.platform.unplug(first.id);
+        } else {
+            owner.platform.unknown.set(false);
+            owner.platform.awake.set(true);
+        }
+        owner.maintain();
+        assert_eq!(owner.platform.released.borrow().len(), usize::from(!gone));
+        owner.maintain();
+        assert!(owner.settled());
+        assert_eq!(owner.platform.holds.get(), 0);
+    }
 }

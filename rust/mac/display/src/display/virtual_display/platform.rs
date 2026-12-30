@@ -1,4 +1,7 @@
 //! The four private CoreGraphics classes are resolved lazily on the display owner thread.
+//!
+//! Design references, no source copied (see NOTICE): Chromium's `virtual_display_util_mac.mm`
+//! (BSD-3-Clause), LizardByte's libvirtualdisplay (MIT) and BetterDisplay's public discussions.
 
 use super::{
     Timing, UNAVAILABLE,

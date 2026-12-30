@@ -20,6 +20,7 @@ const CHANGE: Duration = Duration::from_millis(2000);
 /// How long another mode may show before the right one is picked. Most come up within 60 ms.
 const OTHER_MODE: Duration = Duration::from_millis(200);
 const DISAPPEAR: Duration = Duration::from_millis(1500);
+const RETIRE_HOLD: Duration = Duration::from_secs(10);
 const SERIALS: u32 = 8;
 
 pub(in crate::display) trait Platform {
@@ -82,8 +83,15 @@ struct Retiring<P: Platform> {
 }
 
 enum Retirement<P: Platform> {
-    Asleep(Native<P>),
-    Removing { _hold: P::Hold, until: Instant },
+    Deferred {
+        display: P::Display,
+        hold: Option<P::Hold>,
+        until: Instant,
+    },
+    Removing {
+        _hold: P::Hold,
+        until: Instant,
+    },
     TimedOut,
 }
 
@@ -382,7 +390,11 @@ impl<P: Platform> Owner<P> {
             identity: key,
             id: native.id,
             serial: native.serial,
-            phase: Retirement::Asleep(native),
+            phase: Retirement::Deferred {
+                display: native.display,
+                hold: Some(native.hold),
+                until: self.platform.now() + RETIRE_HOLD,
+            },
         });
         self.maintain();
     }
@@ -405,7 +417,11 @@ impl<P: Platform> Owner<P> {
                 identity: key,
                 id: live.view.id,
                 serial: live.native.serial,
-                phase: Retirement::Asleep(live.native),
+                phase: Retirement::Deferred {
+                    display: live.native.display,
+                    hold: Some(live.native.hold),
+                    until: self.platform.now() + RETIRE_HOLD,
+                },
             });
         }
         self.maintain();
@@ -415,7 +431,7 @@ impl<P: Platform> Owner<P> {
         if self.retiring.is_empty() {
             return;
         }
-        let awake = self.platform.awake().unwrap_or(false);
+        let awake = self.platform.awake();
         let online = self.platform.online().ok();
         self.retiring.retain_mut(|retiring| {
             let gone = online.as_ref().is_some_and(|list| {
@@ -424,20 +440,37 @@ impl<P: Platform> Owner<P> {
                 })
             });
             let now = self.platform.now();
-            match &retiring.phase {
-                Retirement::Asleep(_) if awake => {
-                    let phase = std::mem::replace(&mut retiring.phase, Retirement::TimedOut);
-                    if let Retirement::Asleep(native) = phase {
-                        self.platform.release(native.display);
-                        retiring.phase = Retirement::Removing {
-                            _hold: native.hold,
+            match &mut retiring.phase {
+                Retirement::Deferred { .. } if gone => false,
+                Retirement::Deferred { hold, until, .. } => {
+                    // Unknown is not permission to remove a sleeping display.
+                    // Keep the object until wake, but do not prevent sleep indefinitely.
+                    if now >= *until && hold.take().is_some() {
+                        tracing::warn!(
+                            display_id = retiring.id,
+                            ?awake,
+                            "still waiting to remove a virtual display"
+                        );
+                    }
+                    if !matches!(awake, Ok(true)) {
+                        return true;
+                    }
+                    let Some(hold) = hold.take().or_else(|| self.platform.hold().ok()) else {
+                        return true;
+                    };
+                    let phase = std::mem::replace(
+                        &mut retiring.phase,
+                        Retirement::Removing {
+                            _hold: hold,
                             until: now + DISAPPEAR,
-                        };
+                        },
+                    );
+                    if let Retirement::Deferred { display, .. } = phase {
+                        self.platform.release(display);
                     }
                     // Observe the online list again after releasing before we drop the hold.
                     true
                 }
-                Retirement::Asleep(_) => true,
                 Retirement::Removing { .. } if gone => false,
                 Retirement::Removing { until, .. } if now >= *until => {
                     tracing::warn!(

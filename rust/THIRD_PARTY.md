@@ -617,10 +617,15 @@ built DRM module is GPL-2.0-only. See [NOTICE](../NOTICE) for file credits and t
 [Punktfunk](https://github.com/punktfunk/punktfunk) and [Moonshine](https://github.com/hgaiser/moonshine)
 design references.
 
-The macOS host (`rust/mac`, 2026-12-26) shares and adapts files of the Linux host, and so builds on
+The macOS host (`rust/mac`, 2026-12-26) is [Karan Misra’s work](https://github.com/RamazanKara/Rubylight/pull/397)
+under GPL-3.0-only. It shares and adapts files of the Linux host, and so builds on
 the same work by [Joar Fogler](https://github.com/RamazanKara/Rubylight/pull/337) and
 ouryuk ([#366](https://github.com/RamazanKara/Rubylight/pull/366),
-[#365](https://github.com/RamazanKara/Rubylight/pull/365)) under GPL-3.0-only. See
+[#365](https://github.com/RamazanKara/Rubylight/pull/365)) under GPL-3.0-only. How macOS’ private
+virtual display classes behave was read, without copying code, in
+[Chromium](https://chromium.googlesource.com/chromium/src) (BSD-3-Clause, The Chromium Authors),
+[libvirtualdisplay](https://github.com/LizardByte/libvirtualdisplay) (MIT, LizardByte and contributors) and
+[BetterDisplay’s](https://github.com/waydabber/BetterDisplay) public discussions. See
 [NOTICE](../NOTICE).
 
 ## NVIDIA Optical Flow interface
