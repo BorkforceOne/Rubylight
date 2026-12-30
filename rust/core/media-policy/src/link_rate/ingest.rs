@@ -39,7 +39,7 @@ impl LinkRate {
             bytes: wire_bytes,
             missing: 0,
             clean_status: false,
-            startup_lost: false,
+            startup_missing: 0,
             window_gen: self.events.window_gen,
             at: Some(now),
         };
@@ -158,7 +158,8 @@ impl LinkRate {
     /// start-up window. A lost keyframe or a single short gap gets the usual
     /// patience. Repeated failures *after* pacing slowed can prove that
     /// waiting for the rest of the latch fence won't help.
-    pub fn on_startup_loss(&mut self, frame: u32, now: Instant) {
+    pub fn on_startup_loss(&mut self, status: &Status, now: Instant) {
+        let frame = status.frame;
         if self.state != State::Full
             || self.steps_down != 0
             || self.budget().pyrowave_records.is_some()
@@ -170,13 +171,17 @@ impl LinkRate {
             return;
         };
         let slot = &mut self.ring[frame as usize % RING];
-        if slot.startup_lost {
+        if slot.startup_missing != 0 {
             return;
         }
-        slot.startup_lost = true;
+        let total = u32::from(status.data) + u32::from(status.parity);
+        let received = u32::from(status.received_data) + u32::from(status.received_parity);
+        slot.startup_missing = total.saturating_sub(received);
         // Count distinct failed frames, not blocks or the time between
         // reports. Require failures at both ends, at least six in all and
-        // a majority of the intervening pictures over 120 ms of video.
+        // a majority of the intervening pictures spanning more than a
+        // 150 ms radio gap. Use the send times even if reports arrive together.
+        let (mut sent_bytes, mut missing_bytes) = (0_u64, 0_u64);
         let mut lost = 0;
         for back in 0..RING as u32 {
             let Some(s) = self.sent(frame.wrapping_sub(back)) else {
@@ -184,27 +189,44 @@ impl LinkRate {
             };
             let Some(at) = s.at else { return };
             let age = sent.saturating_duration_since(at);
-            if age > Duration::from_millis(180)
+            if age > Duration::from_millis(220)
                 || self.latch_at.is_some_and(|t| at < t)
                 || self.fence.is_some_and(|f| !f.admits(Some(s.frame), f.at))
             {
                 return;
             }
-            if !s.startup_lost {
-                continue;
+            if s.startup_missing != 0 {
+                lost += 1;
             }
-            lost += 1;
-            if age >= Duration::from_millis(120) && lost >= 6 && lost * 2 > back + 1 {
+            if s.startup_missing != 0
+                && age >= Duration::from_millis(160)
+                && lost >= 6
+                && lost * 2 > back + 1
+            {
+                // A failed picture can still have delivered most of its
+                // packets. Charge all unreported blocks in full. Exclude
+                // the oldest picture, already sent at the interval start.
+                if lost * 5 >= (back + 1) * 4 && missing_bytes * 2 > sent_bytes {
+                    self.events.startup_delivery = Some((
+                        (sent_bytes as f64 * 8. / age.as_secs_f64()) as u64,
+                        missing_bytes as f64 / sent_bytes as f64,
+                    ));
+                }
                 if let Some(f) = &mut self.fence {
                     f.at = f.at.min(at);
                 }
                 for i in (0..=back).rev() {
                     let n = frame.wrapping_sub(i);
-                    if self.ring[n as usize % RING].startup_lost {
+                    if self.ring[n as usize % RING].startup_missing != 0 {
                         self.on_unrecoverable(n, false, now);
                     }
                 }
                 return;
+            }
+            sent_bytes += u64::from(s.bytes);
+            if s.startup_missing <= s.packets && s.packets != 0 {
+                missing_bytes +=
+                    u64::from(s.bytes) * u64::from(s.startup_missing) / u64::from(s.packets);
             }
         }
     }
