@@ -162,7 +162,7 @@ export const settings: Setting[] = [
   {
     key: 'privacy_curtain_required',
     label: 'Require full monitor coverage',
-    description: 'End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.',
+    description: 'Start only when the curtain covers every physical monitor. End the stream if coverage is lost for three seconds, including when someone dismisses the curtain at the PC.',
     category: 'general',
     group: 'Privacy',
     control: { kind: 'toggle' },
