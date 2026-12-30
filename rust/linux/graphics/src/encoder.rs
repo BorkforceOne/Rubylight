@@ -153,10 +153,10 @@ impl WaveRate {
 
 /// Whether the encoder gets the picture's GPU buffer: not after its GPU refused such ones.
 fn takes_buffer(image: &GpuImage) -> bool {
-    image
-        .texture
-        .maker()
-        .is_some_and(|maker| route::import(image.gpu.key(), maker) != Import::Refused)
+    image.texture.maker().is_some_and(|maker| match maker {
+        route::Maker::Capture => !image.gpu.through_memory(),
+        route::Maker::Display => route::import(image.gpu.key(), maker) != Import::Refused,
+    })
 }
 /// Prepare only the backend selected by this launch. A failed preparation never changes it.
 pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
@@ -352,6 +352,9 @@ fn open(
     };
     let started = Instant::now();
     let on_gpu = !in_software && image.is_some_and(takes_buffer);
+    if backend == "amf" && !on_gpu && image.is_some() && device.through_memory() {
+        warnings.set("encoder_memory", interrupted::messages::MEMORY);
+    }
     // Here, as the stream takes a first picture that lasts this long for a stalled encoder.
     let ready = if on_gpu && backend == "nvenc" {
         native::prepare_nvenc(settings.device.as_deref())

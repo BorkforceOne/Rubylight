@@ -1,11 +1,6 @@
 //! Workstation reads one private X root or one named Composite pixmap. Once a check fails,
 //! release that connection permanently, even if a later window reuses the same XID.
-use super::{
-    Device, GpuImage, compositor,
-    route::{self, Import, Maker},
-    source::Frame,
-    x11,
-};
+use super::{Device, GpuImage, compositor, source::Frame, x11};
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
 use rubylight_linux_desktop::x11::PrivateDisplay;
@@ -134,11 +129,7 @@ impl<'a> ExactWindow<'a> {
             config.get("adapter_name", ""),
             config.get("adapter_pnp_id", ""),
         )?;
-        if display.on_card() {
-            ensure!(
-                route::import(gpu.key(), Maker::Capture) != Import::Refused,
-                "the encoder can't read the desktop's memory on the graphics card"
-            );
+        if display.on_card() && !gpu.through_memory() {
             capture.stay_on(Path::new(gpu.render_node()?))?;
         }
         Ok(gpu)
@@ -228,8 +219,7 @@ impl<'a> ExactWindow<'a> {
         let image = self.checked(|feed, capture| {
             // A clean failure of the first DMA-BUF encode only changes
             // capture. Keep the selected GPU to encode the uploaded image.
-            if capture.on_card() && route::import(feed.gpu.key(), Maker::Capture) == Import::Refused
-            {
+            if capture.on_card() && feed.gpu.through_memory() {
                 capture.leave_card();
             }
             let taken = match capture.take_dirty() {

@@ -404,14 +404,16 @@ impl Shared {
 
     /// A clean refusal before the first packet changes the capture
     /// route. A second attempt uses the same AMD codec and render node.
-    fn retry_in_memory(&self, gpu: usize, maker: Option<route::Maker>) -> bool {
+    fn retry_in_memory(&self, gpu: &crate::capture::Device, maker: Option<route::Maker>) -> bool {
         let Some(warnings) = &self.amd_warnings else {
             return false;
         };
         if maker != Some(route::Maker::Capture) {
             return false;
         }
-        route::learn(gpu, route::Maker::Capture, false);
+        // Only native::refused_buffer above proves an import limitation.
+        // Never learn a permanent refusal from one busy encoder or ENOMEM.
+        gpu.retry_memory();
         warnings.set("encoder_memory", super::interrupted::messages::MEMORY);
         true
     }
@@ -909,7 +911,7 @@ impl Encoding {
                 if !native::hardware_stopped()
                     && !*finished
                     && self.spent.pictures == 0
-                    && shared.retry_in_memory(job.image.gpu.key(), maker)
+                    && shared.retry_in_memory(&job.image.gpu, maker)
                 {
                     tracing::warn!(%error, "first AMD encode failed; retrying the same encoder through system memory");
                 }
@@ -1005,17 +1007,26 @@ mod tests {
     #[test]
     fn first_amd_refusal_moves_only_capture_to_memory_and_tells_the_player() -> Result<()> {
         let mut state = Shared::new(true)?;
-        let gpu = usize::MAX - 140;
+        let mut device = crate::capture::Device::none();
+        device.luid = (810, 22);
+        let gpu = device.key();
+        let same_capture = device.clone();
+        let mut next = crate::capture::Device::none();
+        next.luid = device.luid;
         let maker = route::Maker::Capture;
         route::learn(gpu, maker, true);
-        assert!(!state.retry_in_memory(gpu, Some(maker)));
+        assert!(!state.retry_in_memory(&device, Some(maker)));
         let warnings = butterpollo_media_policy::recorded_warnings();
         state.amd_warnings = Some(warnings.clone());
-        assert!(!state.retry_in_memory(gpu, None));
-        assert!(!state.retry_in_memory(gpu, Some(route::Maker::Display)));
+        assert!(!state.retry_in_memory(&device, None));
+        assert!(!state.retry_in_memory(&device, Some(route::Maker::Display)));
         assert_eq!(route::import(gpu, maker), Import::Works);
-        assert!(state.retry_in_memory(gpu, Some(maker)));
-        assert_eq!(route::import(gpu, maker), Import::Refused);
+        assert!(state.retry_in_memory(&device, Some(maker)));
+        assert!(same_capture.through_memory());
+        assert!(!next.through_memory());
+        assert_eq!(route::import(gpu, maker), Import::Works);
+        route::learn(gpu, maker, false);
+        assert!(next.through_memory());
         assert_eq!(route::import(gpu, route::Maker::Display), Import::Untried);
         assert_eq!(warnings.snapshot()[0].code, "encoder_memory");
         Ok(())

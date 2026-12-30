@@ -2,7 +2,7 @@
 //! time, so a picture is on its way the moment the compositor shows it.
 use super::{
     Device, GpuImage, Picture, Pixel, for_cpu, instant,
-    route::{self, Import, Maker, Route},
+    route::{self, Maker, Route},
     slot::{Runner, Slot},
     source::{Frame, Source},
 };
@@ -27,7 +27,7 @@ pub struct Session {
     runner: Runner,
     cursor: Arc<AtomicBool>,
     /// The encoder's GPU.
-    encoder: usize,
+    encoder: Device,
     /// Whether the thread was last known to use GPU buffers.
     on_gpu: AtomicBool,
 }
@@ -76,11 +76,11 @@ impl Session {
         } else {
             name.to_owned()
         };
-        let encoder = device.key();
+        let encoder = device.clone();
         let cursor = Arc::new(AtomicBool::new(config.boolean("wgc_cursor_capture", true)));
         let wanted = cursor.clone();
         let software = for_cpu(config);
-        let gpu = !software && route::import(device.key(), Maker::Capture) != Import::Refused;
+        let gpu = !software && !device.through_memory();
         let options = Options {
             output: (!output.is_empty()).then_some(output),
             cursor: cursor.load(Ordering::Relaxed),
@@ -109,8 +109,7 @@ impl Session {
             };
             while !slot.stopped() {
                 let cursor = wanted.load(Ordering::Acquire);
-                let refused = options.dmabuf.is_some()
-                    && route::import(device.key(), Maker::Capture) == Import::Refused;
+                let refused = options.dmabuf.is_some() && device.through_memory();
                 let step = if refused {
                     tracing::warn!(
                         route = Route::Memory.name(),
@@ -129,7 +128,7 @@ impl Session {
                 let reopened = match error {
                     Error::Changed => {
                         // What stood against GPU buffers may be gone, such as a turned monitor.
-                        if route::import(device.key(), Maker::Capture) != Import::Refused {
+                        if !device.through_memory() {
                             options.dmabuf.clone_from(&buffers);
                         }
                         reopen(&mut options, &device, slot)
@@ -160,9 +159,7 @@ impl Session {
         }
     }
     pub fn take(&self, origin: u64) -> Result<Option<GpuImage>> {
-        if self.on_gpu.load(Ordering::Relaxed)
-            && route::import(self.encoder, Maker::Capture) == Import::Refused
-        {
+        if self.on_gpu.load(Ordering::Relaxed) && self.encoder.through_memory() {
             // The desktop may stand still; the thread must not wait for its next picture.
             self.on_gpu.store(false, Ordering::Relaxed);
             self.runner.wake();
