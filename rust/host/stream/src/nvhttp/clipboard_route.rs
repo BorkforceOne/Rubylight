@@ -656,7 +656,10 @@ pub(super) async fn file_transfer_chunk_upload(
         let progress = match crate::stream::clipboard_blobs::CLIPBOARD_BLOBS
             .chunk_progress(&device, &ticket)
         {
-            Ok(progress) => progress,
+            Ok(progress) => {
+                progress.arrived(Duration::ZERO);
+                progress
+            }
             Err("not_found") => return StatusCode::NOT_FOUND.into_response(),
             Err("forbidden") => return StatusCode::FORBIDDEN.into_response(),
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
@@ -885,6 +888,42 @@ mod tests {
         assert_eq!(offer.status(), StatusCode::OK);
         assert!(axum::body::to_bytes(offer.into_body(), 100).await.is_ok());
         store.release_device(&id);
+    }
+
+    #[tokio::test]
+    async fn clipboard_pacing_never_counts_as_a_stalled_file_upload() {
+        use crate::stream::clipboard_blobs::{CLIPBOARD_BLOBS as store, ChunkWait};
+        use axum::extract::Path;
+        let f = Fixture::new();
+        let device = f.client(u32::MAX);
+        let id = device.uuid.clone();
+        let _stream = f.session(device, Role::Stream);
+        for (key, value) in [
+            ("file_transfer", "true"),
+            ("file_transfer_stream_mbps", "1"),
+        ] {
+            let mut config = f.host.config.write().unwrap();
+            config.values.insert(key.into(), value.into());
+        }
+        let burst = crate::file_transfers::PACE_BURST;
+        let _ = f.host.file_transfers.pace(&f.host, burst);
+        const SIZE: usize = 4 * transfer::SLICE;
+        let progress = CopyProgress::new(SIZE as u64);
+        let (ticket, rx) = store.register_chunk_ticket(&id, SIZE, progress.clone());
+        // Every slice waits half a second here, longer than a device may be silent.
+        let wait = ChunkWait {
+            start: Duration::from_millis(400),
+            stall: Duration::from_millis(200),
+        };
+        let started = Instant::now();
+        let received = tokio::task::spawn_blocking(move || wait.receive(&rx, &progress, || false));
+        let request = axum::extract::Request::new(Body::from(vec![5; SIZE]));
+        let c = Extension(f.connection(true));
+        let answer =
+            file_transfer_chunk_upload(State(f.host.clone()), c, Path(ticket), request).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(received.await.unwrap().unwrap(), vec![5; SIZE]);
+        assert!(started.elapsed() > Duration::from_secs(1));
     }
 
     #[tokio::test]

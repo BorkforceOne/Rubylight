@@ -147,8 +147,8 @@ impl HttpBody for Transfer {
         let count = self.tail.len().min(SLICE);
         if self.waiting.is_none() {
             let delay = self.host.file_transfers.pace(&self.host, count as u64);
+            self.progress.arrived(delay);
             if !delay.is_zero() {
-                self.progress.add_delay(delay);
                 self.waiting = Some(Box::pin(tokio::time::sleep(delay)));
             }
         }

@@ -253,8 +253,9 @@ const BLOB_TTL: Duration = Duration::from_secs(300);
 const MAX_OFFERS_PER_DEVICE: usize = 8;
 /// Lifetime of a clipboard file offer (1 hour).
 const OFFER_TTL: Duration = Duration::from_secs(3600);
-/// Lifetime of an in-flight chunk pull ticket.
-const TICKET_TTL: Duration = Duration::from_secs(90);
+/// Lifetime of a chunk pull ticket nobody sends for. Every arriving slice starts it again,
+/// and it outlasts the wait for the first one (`ChunkWait`).
+const TICKET_TTL: Duration = Duration::from_secs(120);
 
 pub static CLIPBOARD_BLOBS: LazyLock<ClipboardBlobs> = LazyLock::new(ClipboardBlobs::new);
 
@@ -278,8 +279,8 @@ struct StoredBlob {
     created_at: Instant,
 }
 
-/// One paste can span many range requests or pull tickets. Exclude the
-/// host's own pacing delays from the worker's transfer deadline.
+/// One paste can span many range requests or pull tickets. They share the time of
+/// the last arrival, so that only a real stall ends an upload.
 #[derive(Clone)]
 pub(crate) struct CopyProgress {
     pub started: Instant,
@@ -290,7 +291,7 @@ pub(crate) struct CopyProgress {
 
 #[derive(Default)]
 struct CopyTiming {
-    delay: Duration,
+    arrived: Option<Instant>,
     last_update: Option<Instant>,
 }
 
@@ -304,8 +305,16 @@ impl CopyProgress {
         }
     }
 
-    pub fn add_delay(&self, delay: Duration) {
-        self.timing.lock().unwrap().delay += delay;
+    /// Something came from the device. While the host itself holds the transfer back
+    /// (`held`), the device cannot send, so its silence counts only from then on.
+    pub fn arrived(&self, held: Duration) {
+        self.timing.lock().unwrap().arrived = Some(Instant::now() + held);
+    }
+
+    /// When something last came from the device, if that was after `since`.
+    pub fn arrived_after(&self, since: Instant) -> Option<Instant> {
+        let arrived = self.timing.lock().unwrap().arrived;
+        arrived.filter(|at| *at > since)
     }
 
     /// Throttle the overlay across the whole paste, even for many tiny files.
@@ -320,11 +329,53 @@ impl CopyProgress {
         timing.last_update = Some(now);
         true
     }
+}
 
-    pub fn elapsed_unpaced(&self) -> Duration {
-        self.started
-            .elapsed()
-            .saturating_sub(self.timing.lock().unwrap().delay)
+/// How long the host waits for one requested chunk. A slow device or the host's own
+/// pacing may take as long as they need; silence may not.
+pub(crate) struct ChunkWait {
+    /// Until the upload starts: the device may still finish another transfer first.
+    pub start: Duration,
+    /// Without anything arriving, once it runs.
+    pub stall: Duration,
+}
+
+impl ChunkWait {
+    pub fn for_chunk(len: usize) -> Self {
+        Self {
+            // 30 s and the chunk's time at 64 KiB/s, matching Foundation Sunshine #1385.
+            start: Duration::from_secs(30 + (len as u64).div_ceil(65_536)),
+            stall: Duration::from_secs(30),
+        }
+    }
+
+    pub fn receive(
+        &self,
+        chunk: &mpsc::Receiver<Result<Vec<u8>, String>>,
+        progress: &CopyProgress,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
+        let asked = Instant::now();
+        loop {
+            match chunk.recv_timeout(Duration::from_millis(250).min(self.stall)) {
+                Ok(Ok(bytes)) => return Ok(bytes),
+                Ok(Err(error)) => bail!("client file chunk error: {error}"),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    bail!("the clipboard file chunk was given up")
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if cancelled() {
+                bail!("clipboard sync session closed or offer superseded");
+            }
+            let (since, limit) = match progress.arrived_after(asked) {
+                Some(arrived) => (arrived, self.stall),
+                None => (asked, self.start),
+            };
+            if since.elapsed() >= limit {
+                bail!("timed out waiting for clipboard file chunk");
+            }
+        }
     }
 }
 
@@ -381,9 +432,10 @@ impl ClipboardBlobs {
         inner
             .offers
             .retain(|_, o| now.saturating_duration_since(o.created_at) < OFFER_TTL);
-        inner
-            .tickets
-            .retain(|_, t| now.saturating_duration_since(t.created_at) < TICKET_TTL);
+        inner.tickets.retain(|_, t| {
+            let used = t.progress.arrived_after(t.created_at);
+            now.saturating_duration_since(used.unwrap_or(t.created_at)) < TICKET_TTL
+        });
     }
 
     /// Stores a blob owned by `device` and returns its wire [`BlobRef`].
@@ -1219,6 +1271,49 @@ mod tests {
                 .expect("waiter must wake immediately on cancel")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn an_arriving_slice_keeps_the_ticket_of_a_slow_upload() {
+        let store = ClipboardBlobs::new();
+        let slow = CopyProgress::new(8);
+        let (ticket, rx) = store.register_chunk_ticket("dev-a", 8, slow.clone());
+        let (silent, _rx) = store.register_chunk_ticket("dev-a", 8, CopyProgress::new(8));
+        // The host holds the last slice back until long after the ticket was made.
+        slow.arrived(TICKET_TTL);
+        ClipboardBlobs::prune_locked(
+            &mut store.inner.lock().unwrap(),
+            Instant::now() + TICKET_TTL + Duration::from_secs(1),
+        );
+        let done = |ticket: &str| store.complete_chunk_ticket("dev-a", ticket, Ok(vec![7; 8]));
+        assert_eq!(done(&silent), Err("not_found"));
+        assert_eq!(done(&ticket), Ok(()));
+        assert_eq!(rx.try_recv().unwrap().unwrap(), [7; 8]);
+    }
+
+    #[test]
+    fn a_silent_device_or_a_cancel_ends_the_wait_for_a_chunk() {
+        let store = ClipboardBlobs::new();
+        let progress = CopyProgress::new(8);
+        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 8, progress.clone());
+        let wait = ChunkWait {
+            start: Duration::from_millis(400),
+            stall: Duration::from_millis(50),
+        };
+        let took = |cancelled: bool| {
+            let started = Instant::now();
+            assert!(wait.receive(&rx, &progress, || cancelled).is_err());
+            started.elapsed()
+        };
+        assert!(took(false) >= wait.start, "nothing was sent yet");
+        assert!(took(true) < wait.start);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                progress.arrived(Duration::ZERO);
+            });
+            assert!(took(false) < wait.start, "it stopped after its first slice");
+        });
     }
 
     #[test]
