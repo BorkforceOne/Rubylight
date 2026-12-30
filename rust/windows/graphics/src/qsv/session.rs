@@ -387,7 +387,32 @@ impl Session {
                 "Intel Quick Sync did not read the picture on the graphics card"
             );
         }
+        // SAFETY: validate_param checked the progressive CBR encoding members returned by GetVideoParam.
+        let (mfx, enc, size, maximum, delay) = unsafe {
+            let mfx = self.base_param.__bindgen_anon_1.mfx;
+            let enc = mfx.__bindgen_anon_1.__bindgen_anon_1;
+            (
+                mfx,
+                enc,
+                mfx.FrameInfo.__bindgen_anon_1.__bindgen_anon_1,
+                enc.__bindgen_anon_3.MaxKbps,
+                enc.__bindgen_anon_1.InitialDelayInKB,
+            )
+        };
+        let scale = u32::from(mfx.BRCParamMultiplier.max(1));
         tracing::info!(
+            preset = self.stream_preset,
+            profile = mfx.CodecProfile,
+            level = mfx.CodecLevel,
+            low_power = mfx.LowPower,
+            target_usage = enc.TargetUsage,
+            references = enc.NumRefFrame,
+            surface_width = size.Width,
+            surface_height = size.Height,
+            cbr_kbps = self.applied_bitrate_kbps,
+            maximum_kbps = u32::from(maximum) * scale,
+            buffer_kb = u32::from(enc.BufferSizeInKB) * scale,
+            initial_delay_kb = u32::from(delay) * scale,
             pictures = match self.memory() {
                 Memory::Card => "stay on the graphics card",
                 Memory::Main => "go through main memory",

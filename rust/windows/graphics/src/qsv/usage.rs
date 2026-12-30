@@ -4,7 +4,34 @@
 //! those are sent too. So a stream can show 60 Mbps while its pictures have two and look blurred. A
 //! driver may also run at another rate than the one it was opened with. Neither shows elsewhere.
 
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{dvr::nal, rtsp::Negotiated};
+
+/// Inspect the first picture after reference repair, without logging any picture data.
+pub(super) fn hevc_start(bytes: &[u8]) {
+    let mut vps = false;
+    let mut pps = false;
+    let mut sps = None;
+    let mut slice = None;
+    for unit in nal::units(bytes) {
+        match nal::hevc_type(unit) {
+            Some(nal::HEVC_VPS) => vps = true,
+            Some(nal::HEVC_PPS) => pps = true,
+            Some(nal::HEVC_SPS) => sps = nal::hevc_sps(unit),
+            Some(kind @ 0..=31) => {
+                slice = Some(kind);
+                break;
+            }
+            _ => {}
+        }
+    }
+    tracing::info!(
+        vps,
+        pps,
+        ?slice,
+        ?sps,
+        "Intel Quick Sync first HEVC picture"
+    );
+}
 
 const SECONDS: u32 = 10;
 
