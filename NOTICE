@@ -1371,7 +1371,7 @@ are under their own SPDX licences (GPL-2.0-only). The Gamescope session, applica
 cleanup and bounded UDP backpressure handling in rust/linux/io/, rust/host/stream/ and
 rust/transport/ adapt ouryuk's work in #366 and #365.
 On 2026-12-30 Rubylight contributors changed Linux encoder ownership, wake handling,
-compositor discovery, window tracking, input recovery and firewall checks.
+compositor discovery, window tracking, input recovery, firewall checks and first-launch messages.
 
 macOS host backend, 2026-12-26, by Karan Misra (kidoman),
 https://github.com/RamazanKara/Rubylight/pull/397, GPL-3.0-only. rust/mac/ and the macOS parts of the host,

@@ -22,7 +22,8 @@ like: it is short.
 | SteamOS 3.8 or newer | The same file, [in your home folder](#steamos) |
 
 You need a 64-bit Intel or AMD processor and a desktop with PipeWire, which these distributions
-have. On Bazzite, Silverblue and other image-based systems the installation takes a restart.
+have. On Bazzite, Silverblue and other image-based systems, restart the PC after installation.
+If Steam starts in Game Mode, switch to Desktop Mode and open **Rubylight** there once.
 
 To install by hand, download the package from the release page and run one of these:
 
@@ -89,8 +90,12 @@ can't connect.
 
 Choose **Rubylight** in the applications menu or run `rubylight-start`. It
 starts the user service and opens the configured console, normally
-<https://localhost:47990>. Set a password and pair the client. The first launch
-also makes Rubylight start with your desktop. To stop that, run
+<https://localhost:47990>. Create your account on the PC. With both devices on the
+same network, choose **Devices → Pair a device**. Scan the code in Nightjar, or select
+the PC in Moonlight and enter its four-digit PIN in the console. Open **Desktop** on
+the client and accept any screen-sharing prompt on the PC.
+
+The first launch also makes Rubylight start with your desktop. To stop that, run
 `systemctl --user disable rubylight.service`; it stays off until you run the same with `enable`.
 
 For standalone compositors, see [session startup](linux.md#first-start).
@@ -118,7 +123,9 @@ sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm tr
   firewall warning. On a trusted network with the default ports, the streaming ports
   are TCP 47984, 47989 and 48010 and UDP 47998–48000. The admin console can stay local.
   For ufw use `sudo ufw allow 47984,47989,48010/tcp && sudo ufw allow 47998:48000/udp`.
-  For firewalld use the zone named in the console’s command.
+  If Rubylight cannot read ufw rules, check `sudo ufw status` before adding them.
+  For firewalld, match the zone in the console to the interface on your home network
+  with `firewall-cmd --get-active-zones`. Leave unrelated networks closed.
 - **No screen** — accept the local screen-sharing question if one appears. On a standalone
   compositor [import the session variables](linux.md#first-start). Without a monitor,
   use a private Gamescope game or a supported [virtual display](linux-vdisplay.md).
@@ -134,7 +141,9 @@ With systemd 249 or newer, first sign in normally, set a console password, pair 
 device and try a [private Gamescope game](linux.md#gamescope). For the same Linux user,
 enable the optional target and let systemd start that user's services at boot. This affects
 all enabled user services and keeps them available after logout. Your home, graphics render
-node and PipeWire must already be accessible without unlocking a desktop.
+node and PipeWire must already be accessible without unlocking a desktop. Check
+`ls -l /dev/dri/renderD*` and `id -nG` for that user. If the device requires the
+`render` group, ask the PC administrator for access before enabling this target.
 
 ```sh
 systemctl --user enable rubylight-boot.target

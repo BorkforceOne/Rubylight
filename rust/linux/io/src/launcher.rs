@@ -6,9 +6,9 @@ use std::{
 };
 
 pub fn show_error(error: &str) {
-    if crate::tray::try_notify("Rubylight could not start", error).is_err() {
+    if crate::tray::try_notify("Rubylight setup", error).is_err() {
         use std::io::Write;
-        let _ = writeln!(std::io::stderr(), "Rubylight could not start: {error}");
+        let _ = writeln!(std::io::stderr(), "Rubylight setup failed. {error}");
     }
 }
 
@@ -70,7 +70,9 @@ pub fn run() -> Result<()> {
                 &["--config-dir".into(), config.clone().into_os_string()],
                 crate::process::Target::User { elevated: false },
             )
-            .context("start butterpollo")?;
+            .context(
+                "Rubylight could not start. Run rubylight in a terminal on this desktop to see why",
+            )?;
         }
         let end = Instant::now() + Duration::from_secs(20);
         while !answers(console) {
@@ -88,7 +90,9 @@ pub fn run() -> Result<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    crate::tray::open_web(console)
+    crate::tray::open_web(console).with_context(|| {
+        format!("Rubylight is running. Open https://localhost:{console}/ in a browser on this PC")
+    })
 }
 
 #[test]
