@@ -718,9 +718,35 @@ impl Lease {
         policy: &Policy,
         ready: impl FnOnce(),
     ) -> Result<()> {
+        Self::acquire_with(
+            directory,
+            config,
+            policy,
+            ready,
+            state(),
+            apply_cap,
+            rtss_processes::stream_started,
+        )
+    }
+
+    fn acquire_with(
+        directory: &Path,
+        config: &Config,
+        policy: &Policy,
+        ready: impl FnOnce(),
+        shared: &Mutex<State>,
+        apply: impl FnOnce(
+            &Path,
+            &mut Journal,
+            &Path,
+            (Rate, u32),
+            &mut ManagedProcess,
+        ) -> Result<Vec<String>>,
+        stream_started: impl FnOnce(),
+    ) -> Result<()> {
         let _op = rtss_op().lock().unwrap();
         let (pending_stand_down, pending_clamp, external_state, process, lease_gen) = {
-            let mut guard = state().lock().unwrap();
+            let mut guard = shared.lock().unwrap();
             let state = &mut *guard;
             if state.users != 0 {
                 state.users += 1;
@@ -790,7 +816,7 @@ impl Lease {
             } else if pending_clamp {
                 change_clamped(&mut external, None);
             }
-            let mut guard = state().lock().unwrap();
+            let mut guard = shared.lock().unwrap();
             if let (Some(target), Some(updated)) = (guard.follow.as_mut(), external.follow) {
                 target.standing_down = updated.standing_down;
                 target.clamped_rate = updated.clamped_rate;
@@ -818,7 +844,7 @@ impl Lease {
                     rate = ?policy.rate.rational(),
                     "no signed-in user yet; RTSS frame limiter recovery and cap wait for sign-in"
                 );
-                let mut guard = state().lock().unwrap();
+                let mut guard = shared.lock().unwrap();
                 guard.process = process;
                 guard.active = "none".into();
                 guard.rate = None;
@@ -829,7 +855,7 @@ impl Lease {
                 sync_flags(&guard);
                 return Ok(());
             }
-            let mut guard = state().lock().unwrap();
+            let mut guard = shared.lock().unwrap();
             guard.process = process;
             guard.active = "rtss".into();
             guard.rate = None;
@@ -850,9 +876,9 @@ impl Lease {
         let (mut active, mut rate, mut message, mut follow, mut pending_sign_in) =
             (String::from("none"), None, String::new(), None, None);
         if use_rtss {
-            start_apply(&mut state().lock().unwrap());
+            start_apply(&mut shared.lock().unwrap());
             ready();
-            let applied = apply_cap(
+            let applied = apply(
                 directory,
                 &mut journal,
                 &root,
@@ -926,9 +952,9 @@ impl Lease {
             }
         }
         if use_rtss {
-            rtss_processes::stream_started();
+            stream_started();
         }
-        let mut guard = state().lock().unwrap();
+        let mut guard = shared.lock().unwrap();
         guard.active = active;
         guard.rate = rate;
         guard.message = message;

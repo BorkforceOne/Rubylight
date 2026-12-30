@@ -1356,34 +1356,48 @@ mod sign_in_tests {
 
     #[test]
     fn a_live_rate_change_during_the_first_apply_survives_its_completion() {
-        let root = PathBuf::from(r"C:\RTSS");
-        let state = std::sync::Mutex::new(State {
-            active: "none".into(),
-            policy: Some(sample_policy()),
-            ..Default::default()
-        });
-        let op = std::sync::Mutex::new(());
-        let applying = op.lock().unwrap();
-        start_apply(&mut state.lock().unwrap());
-        let mut policy = sample_policy();
-        policy.enabled = true;
-        policy.provider = Provider::Rtss;
-        let mut change = |rate| {
-            policy.rate = Rate(rate);
-            begin_retarget(&mut state.lock().unwrap(), &root, &policy, false, false).unwrap()
-        };
-        let old = change(90_000);
-        let generation = change(60_000);
-        assert_ne!(generation, old);
-        {
-            let mut s = state.lock().unwrap();
-            s.active = "rtss".into();
-            s.rate = Some(Rate(120_000));
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("RTSS");
+        std::fs::create_dir(&root).unwrap();
+        for file in ["RTSS.exe", "RTSSHooks64.dll"] {
+            std::fs::write(root.join(file), []).unwrap();
         }
-        drop(applying);
+        let config = Config::parse(&format!("rtss_install_path={}", root.display())).unwrap();
+        let state = std::sync::Mutex::new(State::default());
+        let mut initial = sample_policy();
+        initial.enabled = true;
+        initial.provider = Provider::Rtss;
+        initial.rate = Rate(120_000);
+        let mut policy = initial.clone();
+        let mut generation = None;
+        let handed_off = std::cell::Cell::new(false);
+        Lease::acquire_with(
+            directory.path(),
+            &config,
+            &initial,
+            || handed_off.set(movable(&state.lock().unwrap())),
+            &state,
+            |_, _, root, cap, _| {
+                assert!(handed_off.get(), "the lease must accept changes at handoff");
+                assert_eq!(cap.0, Rate(120_000));
+                let mut change = |rate| {
+                    policy.rate = Rate(rate);
+                    begin_retarget(&mut state.lock().unwrap(), root, &policy, false, false).unwrap()
+                };
+                let old = change(90_000);
+                let latest = change(60_000);
+                assert_ne!(latest, old);
+                generation = Some(latest);
+                Ok(vec![])
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(state.lock().unwrap().rate, Some(Rate(120_000)));
+        let generation = generation.unwrap();
         run_retarget_worker(
             &state,
-            &op,
+            rtss_op(),
             RetargetRequest {
                 generation,
                 root,
