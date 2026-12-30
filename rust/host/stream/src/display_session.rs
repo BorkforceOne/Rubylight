@@ -16,7 +16,7 @@ use std::sync::Arc;
 mod apply;
 mod baseline;
 #[cfg(windows)]
-mod game_windows;
+pub(crate) mod game_windows;
 pub mod launch_monitor;
 mod lifecycle;
 #[cfg(any(test, target_os = "macos"))]

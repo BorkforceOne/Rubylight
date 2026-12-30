@@ -967,3 +967,66 @@ fn same_device_can_own_a_new_display_before_the_next_stream_starts() {
     assert!(h.quick_suspend.suspended());
     resume_for(h, "test cleanup");
 }
+
+/// Windows moves a window off a monitor that goes, and the display's own
+/// teardown no longer finds the paused game. The place is saved before that,
+/// for a streamed and a local second game.
+#[cfg(windows)]
+#[test]
+fn the_first_games_window_place_is_saved_before_its_display_goes() {
+    use butterpollo_win_io::window_placement::Displaced;
+    use std::sync::Arc;
+    for streamed in [true, false] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let generation = initially_paused(&f);
+        let _turn = h.transition().unwrap();
+        let me = std::process::id();
+        let started = butterpollo_win_io::process::usage(me).unwrap().started;
+        {
+            let mut current = h.current_app.lock().unwrap();
+            let game = current.as_mut().unwrap();
+            game.set_game_for_test([(me, started)].into());
+            game.display = Some("phone's display".into());
+        }
+        let display = crate::display_session::test_support::retained_virtual(
+            h,
+            &h.config.read().unwrap(),
+            "phone's display",
+        );
+        let alive = Arc::downgrade(&display);
+        h.app_display
+            .lock()
+            .unwrap()
+            .insert("phone".into(), (display, None));
+        let attempt = Switch::park(h, &generation, "Phone".into()).unwrap();
+        let host = h.clone();
+        let seen = alive.clone();
+        crate::display_session::game_windows::CAPTURE.set(Some(Box::new(move |pids, output| {
+            assert!(pids.contains(&me));
+            assert_eq!(output, "output of phone's display");
+            assert!(seen.upgrade().is_some(), "Windows already moved the window");
+            assert!(host.quick_suspend.parked.try_lock().is_ok());
+            Some(Displaced::default())
+        })));
+        if streamed {
+            attempt.prepare_stream(h);
+            drop(attempt);
+        } else {
+            *h.current_app.lock().unwrap() =
+                Some(RunningApp::with_environment(&App::desktop(), Default::default()).unwrap());
+            attempt.commit();
+            h.stop_app(AppStop::WebUi);
+        }
+        assert!(alive.upgrade().is_none());
+        let mut current = h.current_app.lock().unwrap();
+        let game = current.as_mut().unwrap();
+        assert_eq!(game.generation, generation);
+        let (identity, _) = game.displaced.take().expect("the place was not saved");
+        assert_eq!(identity, "phone's display");
+        // The test's own process must not be closed with the game.
+        game.set_game_for_test(Default::default());
+        drop(current);
+        resume_for(h, "test cleanup");
+    }
+}

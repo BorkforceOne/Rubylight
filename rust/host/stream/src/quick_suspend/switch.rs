@@ -274,6 +274,8 @@ impl<'a> Switch<'a> {
     /// A retained layout owns the virtual display even while the game sleeps.
     /// Release it before the second launch selects a mode, outside host locks.
     pub(crate) fn prepare_stream(&self, h: &Shared) {
+        #[cfg(windows)]
+        let _ = remember_windows(h);
         let mut slot = h.quick_suspend.parked.lock().unwrap();
         let Some(parked) = slot.as_mut() else { return };
         let displays = std::mem::take(&mut parked.displays);
@@ -298,6 +300,8 @@ impl<'a> Switch<'a> {
     /// A local launch is complete once the process is running.
     pub fn commit(mut self) {
         let h = self.host;
+        #[cfg(windows)]
+        let _ = remember_windows(h);
         crate::state::drop_displays_then_audio(
             || {
                 h.quick_suspend
@@ -337,6 +341,36 @@ impl<'a> Switch<'a> {
             self.committed = true;
         }
     }
+}
+
+/// Save where the first game's windows are before its display goes. The display's
+/// own teardown cannot: the game is not the running one any more. The desktop
+/// work is done outside every host lock.
+#[cfg(windows)]
+fn remember_windows(h: &Host) -> Option<()> {
+    let slot = || {
+        h.quick_suspend
+            .parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let (identity, output) = {
+        let slot = slot();
+        let parked = slot.as_ref()?;
+        let identity = parked.app.display.clone()?;
+        let (display, _) = parked.displays.values().find(|(display, _)| {
+            !display.is_joined() && display.display_identity() == Some(&identity)
+        })?;
+        if parked.app.background || !parked.app.has_game_process() {
+            return None;
+        }
+        (identity, display.output())
+    };
+    let processes = crate::process::session_processes().ok()?;
+    let pids = slot().as_ref()?.app.window_processes_in(&processes).ok()?;
+    let windows = crate::display_session::game_windows::of_parked(&pids, &output)?;
+    slot().as_mut()?.app.displaced = Some((identity, windows));
+    Some(())
 }
 
 impl Drop for Switch<'_> {
@@ -426,7 +460,8 @@ pub(crate) fn restore(h: &Host, failed: bool) {
         return;
     }
     let Parked {
-        app,
+        #[cfg_attr(not(windows), expect(unused_mut))]
+        mut app,
         suspended,
         was_paused,
         displays,
@@ -438,6 +473,10 @@ pub(crate) fn restore(h: &Host, failed: bool) {
     *h.confirmations.lock().unwrap() = Default::default();
     h.quick_suspend.returns.fetch_add(1, Ordering::Release);
     let app_id = app.id;
+    #[cfg(windows)]
+    if let Some((_, windows)) = &mut app.displaced {
+        windows.forget_input();
+    }
     *current = Some(app);
     *slot = Some(suspended);
     h.quick_suspend.changed(&slot);

@@ -374,6 +374,7 @@ pub(crate) fn move_window(candidate: &Candidate, to: Rect) -> bool {
 
 /// Visible game windows just before their monitor leaves. A later input
 /// anywhere on this desktop gives the person at the PC the final say.
+#[derive(Default)]
 pub struct Displaced {
     input: u32,
     windows: BTreeMap<(isize, u32), (Rect, Rect)>,
@@ -388,6 +389,14 @@ impl Displaced {
             .map(|c| ((c.window.0 as isize, c.pid), (c.rect, c.monitor)))
             .collect();
         (!windows.is_empty()).then_some(Self { input, windows })
+    }
+
+    /// Input up to now was not about these windows: their game was paused
+    /// while the player was in another one.
+    pub fn forget_input(&mut self) {
+        if let Ok(input) = crate::wake::last_input_tick() {
+            self.input = input;
+        }
     }
 
     pub fn restore(self, pids: &BTreeSet<u32>, target: Rect) {

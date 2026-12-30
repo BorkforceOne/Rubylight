@@ -369,6 +369,11 @@ impl RunningApp {
         self.pair = true;
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn set_game_for_test(&mut self, processes: BTreeMap<u32, u64>) {
+        self.foreign = processes;
+    }
+
     pub(crate) fn has_game_process(&self) -> bool {
         self.steam.is_some()
             || self.playnite.is_some()

@@ -43,6 +43,17 @@ pub fn retained_output(host: &Shared, config: &Config, output: &str) -> Arc<Read
     active_output(host, config, output).display.clone()
 }
 
+/// A kept virtual display of its own with a known `identity`.
+#[cfg(all(test, windows))]
+pub(crate) fn retained_virtual(host: &Shared, config: &Config, identity: &str) -> Arc<Ready> {
+    let mut prepared = test_prepared(host);
+    prepared.identity = Some(identity.to_owned());
+    prepared.output = format!("output of {identity}");
+    prepared.virtual_mode = true;
+    let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
+    Ready::prepare((prepared, limiter)).unwrap().display.clone()
+}
+
 /// A kept physical display (`identity = None`, `virtual_mode = false`), joined as a
 /// guest or owned by a physical stream.
 pub fn retained_physical(host: &Shared, config: &Config, joined: bool) -> Arc<Ready> {

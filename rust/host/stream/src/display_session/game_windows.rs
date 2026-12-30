@@ -4,6 +4,7 @@ use crate::state::{Launch, Shared};
 use butterpollo_session::background::Rect;
 use butterpollo_win_display::display;
 use butterpollo_win_io::window_placement::Displaced;
+use std::collections::BTreeSet;
 
 fn target(output: &str) -> Option<Rect> {
     let monitor = display::monitors()
@@ -51,6 +52,24 @@ pub(super) fn remember(prepared: &Prepared) -> Option<()> {
         .filter(|a| a.generation == generation && a.display.as_ref() == Some(identity))?;
     app.displaced = Some((identity.clone(), windows));
     Some(())
+}
+
+/// The windows of a game that Pause and play took out of `current_app`, where
+/// [`remember`] looks, while its display is still there.
+pub(crate) fn of_parked(pids: &BTreeSet<u32>, output: &str) -> Option<Displaced> {
+    #[cfg(test)]
+    if let Some(capture) = CAPTURE.take() {
+        return capture(pids, output);
+    }
+    butterpollo_win_io::input::on_input_desktop(|| Displaced::capture(pids, target(output)?))
+}
+
+#[cfg(test)]
+type Capture = Box<dyn FnOnce(&BTreeSet<u32>, &str) -> Option<Displaced>>;
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the desktop in the next [`of_parked`] on this thread.
+    pub(crate) static CAPTURE: std::cell::Cell<Option<Capture>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn resume(h: &Shared, launch: &Launch, display: &Ready) -> Option<()> {
