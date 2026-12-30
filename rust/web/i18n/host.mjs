@@ -29,6 +29,7 @@ const PLACES = [
   'host/web/src/card_hdr.rs', 'host/stream/src/stream_tips.rs', 'host/stream/src/state/graphics_check.rs',
   '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
   '../client/protocol/traverse/src/overlay/messages.rs',
+  'windows/io/src/audio_route/microphone/check.rs',
   'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
   'windows/io/src/split_games.rs', 'windows/io/src/split_games/helper.rs',
   'host/stream/src/process/split_games.rs',

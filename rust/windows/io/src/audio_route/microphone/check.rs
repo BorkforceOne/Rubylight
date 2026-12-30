@@ -20,6 +20,7 @@ use windows::{
 };
 
 static USE: Mutex<()> = Mutex::new(());
+const BUSY: &str = "Microphone in use. Close voice apps and stop forwarding before testing.";
 
 pub fn forwarding() -> MutexGuard<'static, ()> {
     USE.lock().unwrap_or_else(|e| e.into_inner())
@@ -38,7 +39,8 @@ pub struct Report {
 pub fn run() -> Report {
     let mut report = Report::default();
     if let Err(e) = measure(&mut report) {
-        report.error = Some(format!("{e:#}"));
+        tracing::debug!(error = %format!("{e:#}"), "microphone check failed");
+        report.error = Some(e.to_string());
     }
     report
 }
@@ -53,7 +55,7 @@ fn idle(id: &str) -> Result<IMMDevice> {
         for i in 0..sessions.GetCount()? {
             ensure!(
                 sessions.GetSession(i)?.GetState()? != AudioSessionStateActive,
-                "Microphone in use. Close voice apps and stop forwarding before testing."
+                BUSY
             );
         }
         Ok(device)
@@ -61,10 +63,7 @@ fn idle(id: &str) -> Result<IMMDevice> {
 }
 
 fn measure(report: &mut Report) -> Result<()> {
-    let _guard = USE
-        .try_lock()
-        .ok()
-        .context("Microphone in use. Stop forwarding and try again.")?;
+    let _guard = USE.try_lock().map_err(|_| anyhow::anyhow!(BUSY))?;
     let _com = ComGuard::new()?;
     // A user can rename any endpoint. Never accept a friendly name alone.
     let steam = |flow| -> Result<_> {
@@ -93,7 +92,11 @@ fn measure(report: &mut Report) -> Result<()> {
     // Copy only the reported frames while each buffer is held.
     unsafe {
         let reader: IAudioCaptureClient = client.GetService()?;
-        client.Start()?;
+        #[cfg(not(test))]
+        let _priority = crate::os_helpers::InputPriority::enter();
+        client
+            .Start()
+            .context("Allow desktop apps to use the microphone in Windows Privacy settings.")?;
         let start = Instant::now();
         let mut sent = None;
         while start.elapsed() < Duration::from_millis(450) {
@@ -158,5 +161,17 @@ fn capture(device: &IMMDevice) -> Result<IAudioClient> {
             None,
         )?;
         Ok(client)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn microphone_check_never_opens_audio_while_forwarding() {
+        let _forwarding = super::forwarding();
+        let report = super::run();
+        assert_eq!(report.error.as_deref(), Some(super::BUSY));
+        assert!(report.endpoint.is_none());
+        assert!(report.peak_db.is_none());
     }
 }
