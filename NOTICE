@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar reloads the restored look after manual backup restore in
+client/app/src/main/java/com/limelight/backup/BackupSyncActivity.java (adapted
+from Moonlight V+ by qiin2333 and contributors, GPL-3.0, credited below).
+
 2026-12-30 — Nightjar prepares the optional Control Center look before opening
 a stream in Game.java and ui/StreamWindow.java under client/app/src/main/java/com/limelight
 (Moonlight Android, https://github.com/moonlight-stream/moonlight-android,
