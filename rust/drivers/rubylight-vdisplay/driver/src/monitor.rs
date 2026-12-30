@@ -257,9 +257,22 @@ impl Monitor {
         Ok(displaced)
     }
 
-    #[must_use]
-    pub fn take_swap(&self) -> Option<SwapChainProcessor> {
-        take(&self.swap)
+    /// The slot is empty while a callback joins the previous worker.
+    /// Keep monitor departure behind that join even when the registry
+    /// already lost this monitor (the owner closed its last handle).
+    pub fn take_swap(&self) -> Option<(Option<SwapChainProcessor>, DdiGuard<'_>)> {
+        let guard = self.ddi()?;
+        Some((take(&self.swap), guard))
+    }
+
+    /// Keep the guard through the join.
+    pub fn stop_swap(&self) -> bool {
+        let Some((worker, _guard)) = self.take_swap() else {
+            return false;
+        };
+        let had = worker.is_some();
+        drop(worker);
+        had
     }
 
     pub fn has_swap_chain(&self) -> bool {
@@ -973,7 +986,7 @@ pub fn suspend_capture() {
         // Never invoke `IddCxMonitorSetupHardwareCursor` during `EvtDeviceD0Exit`; only stop
         // the worker and drop host handles, matching `take_swap`/`take_ring`.
         monitor.clear_hardware_cursor_local(0, false);
-        drop(monitor.take_swap());
+        monitor.stop_swap();
         drop(monitor.take_ring());
     }
 }

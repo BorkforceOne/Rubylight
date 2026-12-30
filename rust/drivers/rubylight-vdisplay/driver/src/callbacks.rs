@@ -409,7 +409,7 @@ pub unsafe extern "C" fn assign_swap_chain(
     let in_args = unsafe { &*p_in };
     // SAFETY: IddCx supplies a live handle. All paths return success, so we
     // own its deletion even when no worker can be started.
-    let swap_chain = unsafe { crate::wdf::SwapChain::assigned(in_args.hSwapChain) };
+    let assignment = unsafe { crate::wdf::SwapChain::assigned(in_args.hSwapChain) };
     let render_adapter = in_args.RenderAdapterLuid;
     let luid = windows::Win32::Foundation::LUID {
         LowPart: render_adapter.LowPart,
@@ -432,7 +432,15 @@ pub unsafe extern "C" fn assign_swap_chain(
         dbglog!("[rlvd] assign_swap_chain: departed monitor; deleting swap chain immediately");
         return STATUS_SUCCESS;
     };
-    drop(entry.take_swap());
+    let Some((previous, _handoff)) = entry.take_swap() else {
+        return STATUS_SUCCESS;
+    };
+    // Drop even an unused assignment before releasing the monitor guard.
+    let swap_chain = assignment;
+    drop(previous);
+    if entry.is_gone() {
+        return STATUS_SUCCESS;
+    }
     let asked = entry.wants_copy_priority();
     if let Some(device) = crate::direct_3d_device::swap_chain_device(luid, use_d3d12, asked) {
         let d3d12 = matches!(
@@ -466,10 +474,8 @@ pub unsafe extern "C" fn unassign_swap_chain(monitor: iddcx::IDDCX_MONITOR) -> N
     if let Some(m) = &entry {
         m.on_swap_chain_unassigned();
     }
-    let had = entry.and_then(|m| m.take_swap());
-    let live = had.is_some();
     let started = std::time::Instant::now();
-    drop(had);
+    let live = entry.is_some_and(|m| m.stop_swap());
     dbglog!(
         "[rlvd] unassign_swap_chain: worker {live}, join took {} us",
         started.elapsed().as_micros()
