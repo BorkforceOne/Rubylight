@@ -479,6 +479,15 @@ fn a_transient_driver_failure_retries_only_the_missing_packed_mode() {
         f.host.packed_probe_pending.load(Ordering::Acquire),
         mode_bit(2, false)
     );
+    // Disconnecting leaves Desktop as current_app. Only the live stream
+    // should defer the remaining check.
+    let desktop = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    let running = crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let stream = f.session(f.client(u32::MAX), butterpollo_session::session::Role::Stream);
+    assert!(f.host.optional_probe_busy());
+    f.host.sessions.lock().unwrap().active.remove(&stream.launch.id);
+    assert!(!f.host.optional_probe_busy());
     assert!(f.host.reprobe_packed_modes(probe));
     assert_eq!(offered(&f), rubylight_protocol::packed444::ALL_MODES);
     assert_eq!(CALLS.load(Ordering::Acquire), 5);

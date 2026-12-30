@@ -505,10 +505,21 @@ impl Host {
         }
     }
 
+    // A disconnected Desktop session stays open but runs no game. A status
+    // read can briefly hold current_app, so distinguish it from a busy GPU.
+    fn optional_probe_idle(&self) -> Option<bool> {
+        if self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming() {
+            return Some(false);
+        }
+        match self.current_app.try_lock() {
+            Ok(app) => Some(app.as_ref().is_none_or(|app| app.is_desktop())),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(_) => Some(false),
+        }
+    }
+
     pub(crate) fn optional_probe_busy(&self) -> bool {
-        self.stop.load(std::sync::atomic::Ordering::Acquire)
-            || self.launching_or_streaming()
-            || !self.current_app.try_lock().is_ok_and(|app| app.is_none())
+        self.optional_probe_idle() != Some(true)
     }
 
     /// Makes a stream's encoder once, after a quiet spell, so that the driver has
@@ -529,10 +540,13 @@ impl Host {
         // A launch during the grace period cancels this one-shot rehearsal.
         #[cfg(windows)]
         {
-            let since = Instant::now();
-            while since.elapsed() < PROBE_IDLE {
-                if stop() {
-                    return;
+            let mut since = Instant::now();
+            loop {
+                match self.optional_probe_idle() {
+                    Some(false) => return,
+                    None => since = Instant::now(),
+                    Some(true) if since.elapsed() >= PROBE_IDLE => break,
+                    Some(true) => {}
                 }
                 std::thread::sleep(PROBE_POLL);
             }
