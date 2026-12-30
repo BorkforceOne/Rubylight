@@ -1,7 +1,7 @@
 //! Packed 4:4:4 chroma mode capability probing, settings-save reprobing, and user-session
 //! retry handling.
 
-use super::codec_probe::{PackedProbe, STANDARD_CODECS};
+use super::codec_probe::{CodecRetry, PackedProbe, STANDARD_CODECS};
 use super::*;
 
 /// The first wait before a packed 4:4:4 probe that found the signed-in
@@ -26,7 +26,7 @@ impl Host {
     /// stream has ended, as a retry pass does, and not at the same time (an AMD encoder hang).
     pub(super) fn publish_standard_codecs(&self, config: &Config, flags: u32, probe: PackedProbe) {
         self.startup_codecs.send_replace(true);
-        let streaming = || !self.sessions.lock().unwrap().idle();
+        let streaming = || self.optional_probe_busy();
         self.pass_packed_probe(config, flags, &streaming, probe);
         self.startup_packed.send_replace(true);
     }
@@ -47,14 +47,33 @@ impl Host {
         let all = rubylight_protocol::packed444::ALL_MODES;
         let live = || packed_modes_allowed(&self.config.read().unwrap());
         match probe_packed_modes(config, flags, all, busy, &live, probe) {
-            Some((found, waiting)) => {
-                self.publish_packed_modes(found, all & !waiting);
+            Some((found, waiting, failed)) => {
+                self.publish_packed_modes(found, all & !(waiting | failed));
                 self.wait_for_packed_session(waiting);
+                self.retry_packed_failure(failed);
             }
             None => {
                 self.packed_probe_pending.fetch_or(all, Ordering::AcqRel);
                 self.publish_packed_modes(0, 0);
             }
+        }
+    }
+
+    fn retry_packed_failure(&self, failed: u8) {
+        use std::sync::atomic::Ordering;
+        let failures = self.packed_failures.load(Ordering::Acquire);
+        if failed != 0 && CodecRetry::partial_delay(failures).is_some() {
+            self.packed_failures.store(failures + 1, Ordering::Release);
+            self.packed_probe_pending.fetch_or(failed, Ordering::AcqRel);
+            return;
+        }
+        self.packed_failures.store(0, Ordering::Release);
+        if failed != 0 {
+            self.publish_packed_modes(0, failed);
+            tracing::warn!(
+                modes = packed_mode_names(failed),
+                "packed 4:4:4 probe failed after retries; clients are not offered these modes"
+            );
         }
     }
 
@@ -152,7 +171,15 @@ impl Host {
                         n => (PACKED_SESSION_RETRY * (1 << (n - 1).min(4)))
                             .min(PACKED_SESSION_RETRY * 12),
                     };
-                    if !h.wait_for_session(delay, "packed 4:4:4") {
+                    let retry = h
+                        .packed_failures
+                        .load(Ordering::Acquire)
+                        .checked_sub(1)
+                        .and_then(CodecRetry::partial_delay)
+                        .unwrap_or_default();
+                    #[cfg(any(test, feature = "test-support"))]
+                    let retry = retry.min(PACKED_SESSION_RETRY);
+                    if !h.wait_for_session(delay.max(retry), "packed 4:4:4") {
                         h.packed_reprobing.store(false, Ordering::Release);
                         return;
                     }
@@ -196,7 +223,7 @@ impl Host {
         let pending = self.packed_probe_pending.swap(0, Ordering::AcqRel);
         let mut config = self.config.read().unwrap().clone();
         config.values.remove("amd_ltr_frames");
-        let busy = || !self.sessions.lock().unwrap().idle();
+        let busy = || self.optional_probe_busy();
         let live = || packed_modes_allowed(&self.config.read().unwrap());
         let codecs = self.codecs.load(Ordering::Acquire);
         let offerable = packed_modes_offerable(&config, codecs);
@@ -210,9 +237,10 @@ impl Host {
             return true;
         }
         match probe_packed_modes(&config, codecs, modes, &busy, &live, probe) {
-            Some((found, waiting)) => {
-                self.publish_packed_modes(found, modes & !waiting);
+            Some((found, waiting, failed)) => {
+                self.publish_packed_modes(found, modes & !(waiting | failed));
                 self.wait_for_packed_session(waiting);
+                self.retry_packed_failure(failed);
                 true
             }
             None => {
@@ -321,17 +349,18 @@ pub(super) fn probe_packed_modes(
     busy: &dyn Fn() -> bool,
     live: &dyn Fn() -> u8,
     probe: PackedProbe,
-) -> Option<(u8, u8)> {
+) -> Option<(u8, u8, u8)> {
     let allowed = modes & packed_modes_offerable(config, codecs);
     let mut packed_modes = 0;
     let mut waiting = 0;
+    let mut failed = 0;
     for (codec, ten_bit) in PACKED_MODES {
         let bit = rubylight_protocol::packed444::mode_bit(codec, ten_bit);
         if allowed & bit == 0 || live() & bit == 0 {
             continue;
         }
         if crate::win_bridge::encoder_stopped(config) {
-            return Some((0, 0));
+            return Some((0, 0, 0));
         }
         if busy() {
             return None;
@@ -366,17 +395,17 @@ pub(super) fn probe_packed_modes(
                 );
                 waiting |= bit;
             }
-            // Packed 4:4:4 is opt-in: a mode the user turned on but clients
-            // are not offered must show in the log.
-            Err(error) => tracing::warn!(
-                error = %format!("{error:#}"),
-                mode = packed_mode_names(bit),
-                elapsed_ms = probing.elapsed().as_millis() as u64,
-                "packed 4:4:4 probe failed; clients are not offered this mode"
-            ),
+            Err(error) => {
+                if busy() {
+                    return None;
+                }
+                failed |= bit;
+                tracing::debug!(error = %format!("{error:#}"), mode = packed_mode_names(bit),
+                    elapsed_ms = probing.elapsed().as_millis() as u64, "packed 4:4:4 probe failed");
+            }
         }
     }
-    Some((packed_modes, waiting))
+    Some((packed_modes, waiting, failed))
 }
 
 /// Names of the packed 4:4:4 modes in a `packed444Modes` mask.

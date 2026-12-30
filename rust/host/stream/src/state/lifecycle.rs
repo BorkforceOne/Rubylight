@@ -938,6 +938,7 @@ impl Host {
             packed_publish: Mutex::new(()),
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),
             packed_session_waits: std::sync::atomic::AtomicU8::new(0),
+            packed_failures: Default::default(),
             packed_codec_missing: std::sync::atomic::AtomicU8::new(0),
             pyrowave_gate: codec_probe::new_pyrowave_gate(),
             pyrowave_retrying: Default::default(),

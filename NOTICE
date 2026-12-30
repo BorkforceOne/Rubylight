@@ -1,3 +1,7 @@
+2026-12-30 — Rubylight retries the NVIDIA image enhancement capability check in
+rust/host/stream/src/nvidia_enhance.rs (Foundation Sunshine, AlkaidLab
+and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar moved the display wake movements to the control thread in
 client/protocol/client/src/{session/start.rs,control/driver.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).

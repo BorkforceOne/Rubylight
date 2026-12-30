@@ -299,7 +299,7 @@ fn packed_on(f: &Fixture) -> Config {
 /// A codec pass before anyone signs in, as when the host starts with
 /// Windows, leaves the packed modes pending instead of failing them,
 /// and they are probed and offered once a user is signed in. Other
-/// errors stay final.
+/// errors have a separate, bounded retry budget.
 #[test]
 fn a_probe_that_needs_a_signed_in_user_runs_again_after_sign_in() {
     static SIGNED_IN: AtomicBool = AtomicBool::new(false);
@@ -409,10 +409,10 @@ fn the_packed_probe_yields_to_a_launch_that_starts_meanwhile() {
     );
 }
 
-/// Only the modes that need a session wait: a mode that fails
-/// otherwise is final at once, and one that passes is offered.
+/// Sign-in and driver errors both leave work pending. Good modes
+/// are available immediately.
 #[test]
-fn only_modes_that_need_a_session_stay_pending() {
+fn modes_waiting_for_sign_in_and_driver_retry_stay_pending() {
     fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
         match (stream.codec, stream.sdr_10bit) {
             (1, false) => Err(SessionNotReady::new("helper needs a signed-in user").into()),
@@ -426,7 +426,7 @@ fn only_modes_that_need_a_session_stay_pending() {
     f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
     assert_eq!(
         f.host.packed_probe_pending.load(Ordering::Acquire),
-        mode_bit(1, false)
+        mode_bit(1, false) | mode_bit(1, true)
     );
     assert_eq!(offered(&f), mode_bit(2, false) | mode_bit(2, true));
 }
@@ -459,4 +459,83 @@ fn a_session_that_never_becomes_ready_fails_after_its_tries() {
     assert_eq!(CALLS.load(Ordering::Acquire), tries * 4);
     assert_eq!(offered(&f), 0);
     assert_eq!(log.matches("never became ready").count(), 1, "{log}");
+}
+
+#[test]
+fn a_transient_driver_failure_retries_only_the_missing_packed_mode() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        let n = CALLS.fetch_add(1, Ordering::AcqRel);
+        if n < 4 && stream.codec == 2 && !stream.sdr_10bit {
+            anyhow::bail!("driver warming up");
+        }
+        Ok(())
+    }
+    let f = off();
+    f.host.codecs.store(CODECS, Ordering::Release);
+    let config = packed_on(&f);
+    f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+    assert_eq!(
+        f.host.packed_probe_pending.load(Ordering::Acquire),
+        mode_bit(2, false)
+    );
+    assert!(f.host.reprobe_packed_modes(probe));
+    assert_eq!(offered(&f), rubylight_protocol::packed444::ALL_MODES);
+    assert_eq!(CALLS.load(Ordering::Acquire), 5);
+}
+
+#[test]
+fn a_permanent_packed_failure_warns_once_and_leaves_working_modes_alone() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        CALLS.fetch_add(1, Ordering::AcqRel);
+        anyhow::ensure!(stream.codec != 2, "driver refused");
+        Ok(())
+    }
+    let f = off();
+    f.host.codecs.store(CODECS, Ordering::Release);
+    let config = packed_on(&f);
+    let log = logged(&f.host.directory.join("failed-gpu.log"), || {
+        f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+        for _ in 0..10 {
+            f.host.reprobe_packed_modes(probe);
+        }
+    });
+    assert_eq!(offered(&f), mode_bit(1, false) | mode_bit(1, true));
+    assert_eq!(CALLS.load(Ordering::Acquire), 4 + 3 * 2);
+    assert_eq!(log.matches("failed after retries").count(), 1);
+}
+
+#[test]
+fn optional_checks_yield_to_launch_and_bound_persistent_errors() {
+    let f = off();
+    let launch = f.host.launch_transition.lock().unwrap();
+    assert!(f.host.optional_probe_busy());
+    drop(launch);
+    f.host.probing_codecs.store(false, Ordering::Release);
+    let mut attempts = Vec::new();
+    f.host.optional_check(
+        "test",
+        0,
+        || true,
+        |stop, last| {
+            assert!(!stop());
+            attempts.push(last);
+            false
+        },
+    );
+    assert_eq!(attempts, [false, false, false, true]);
+    f.host
+        .optional_check("removed", 0, || false, |_, _| panic!("removed component"));
+    let mut recovered = 0;
+    f.host.optional_check(
+        "speed",
+        1,
+        || true,
+        |_, _| {
+            recovered += 1;
+            true
+        },
+    );
+    assert_eq!(recovered, 1);
 }

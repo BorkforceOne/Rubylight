@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError, atomic::Ordering},
+    sync::{Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::Duration,
 };
 
@@ -245,10 +245,19 @@ pub fn component_for(profile: &Path) -> Result<Component> {
     })
 }
 
-/// Whether this PC has an NVIDIA GPU, asked once.
+/// Do not cache a negative result from the driver's startup forever.
 fn nvidia_gpu() -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(loader::has_nvidia_gpu)
+    use std::time::Instant;
+    static FOUND: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut cached = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((found, at)) = *cached
+        && (found || at.elapsed() < Duration::from_secs(60))
+    {
+        return found;
+    }
+    let found = loader::has_nvidia_gpu();
+    *cached = Some((found, Instant::now()));
+    found
 }
 
 /// The console's view of the component: the job's state (`missing`,
@@ -374,11 +383,11 @@ pub fn remove(h: &Shared) -> Result<(), String> {
     }
     let guard = JobGuard::begin(h, "remove")?;
     loader::set_component(None);
-    h.nvidia_enhancements.store(0, Ordering::Release);
     h.nvidia_enhancement_errors
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    h.nvidia_enhancements.store(0, Ordering::Release);
     let root = root(h);
     let result = forget(&root).map_err(|error| format!("{error:#}"));
     match &result {

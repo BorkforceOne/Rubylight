@@ -26,6 +26,12 @@ impl CodecRetry {
             warning: None,
         }
     }
+    /// One working profile, another check still missing. Three retries
+    /// after 5, 10 and 20 seconds, also used by optional GPU checks.
+    pub(super) fn partial_delay(failures: u8) -> Option<Duration> {
+        (failures < 3).then(|| CODEC_RETRY_MIN * (1 << failures))
+    }
+
     pub(super) fn completed(
         &mut self,
         flags: u32,
@@ -52,14 +58,12 @@ impl CodecRetry {
         if flags & STANDARD_CODECS != 0 {
             // A driver can still be starting even after a different profile works.
             // Don't keep waking a GPU that permanently refuses one profile.
-            if error.is_none() || self.partial >= 3 {
+            let Some(delay) = error.and_then(|_| Self::partial_delay(self.partial)) else {
                 self.next = None;
                 self.delay = CODEC_RETRY_MIN;
                 return false;
-            }
-            if self.partial == 0 {
-                self.delay = CODEC_RETRY_MIN;
-            }
+            };
+            self.delay = delay;
             self.partial += 1;
         }
         self.next = Some(now + self.delay);
@@ -323,6 +327,8 @@ impl Host {
             use std::sync::atomic::Ordering;
             let mut retry = CodecRetry::new(Instant::now());
             let mut retrying = false;
+            #[cfg(target_os = "macos")]
+            let mut checked_rates = 0;
             loop {
                 if h.stop.load(Ordering::Acquire) {
                     return;
@@ -395,6 +401,13 @@ impl Host {
                 if h.packed_probe_pending.load(Ordering::Acquire) != 0 {
                     h.start_packed_probe(crate::win_bridge::probe_packed);
                 }
+                #[cfg(target_os = "macos")]
+                {
+                    // A partial pass can find HEVC after H.264 was already
+                    // available. Start at most one retry loop per new codec.
+                    h.retry_throughput(flags & !checked_rates);
+                    checked_rates |= flags;
+                }
                 if first_success {
                     // On its own thread: a driver that never returns holds up nothing else.
                     let (host, rehearsed) = (h.clone(), config.clone());
@@ -445,6 +458,51 @@ impl Host {
             self.launch_transition.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)
         ) || !self.sessions.lock().unwrap().idle()
+    }
+
+    /// Sign-in, a launch and a game take precedence. An interrupted
+    /// attempt does not use a retry. The callback sees the last attempt
+    /// so only a lasting failure needs a warning.
+    pub(crate) fn optional_check(
+        &self,
+        name: &str,
+        mut failures: u8,
+        current: impl Fn() -> bool,
+        mut check: impl FnMut(&dyn Fn() -> bool, bool) -> bool,
+    ) {
+        while current() && !crate::win_bridge::hardware_stopped() {
+            if failures > 0 || !self.probe_session_ready() {
+                let delay = failures
+                    .checked_sub(1)
+                    .and_then(CodecRetry::partial_delay)
+                    .unwrap_or_default();
+                #[cfg(test)]
+                let delay = delay.min(PROBE_POLL);
+                if !self.wait_for_session(delay, name) || !current() {
+                    return;
+                }
+            }
+            let _probe = self.optional_probe.lock().unwrap();
+            let stop = || {
+                self.optional_probe_busy() || !current() || crate::win_bridge::hardware_stopped()
+            };
+            if stop() {
+                if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                continue;
+            }
+            let last = CodecRetry::partial_delay(failures).is_none();
+            if check(&stop, last) {
+                return;
+            }
+            if !stop() {
+                if last {
+                    return;
+                }
+                failures += 1;
+            }
+        }
     }
 
     pub(crate) fn optional_probe_busy(&self) -> bool {
@@ -643,6 +701,42 @@ impl Host {
 
     /// Keeps the throughput the encoder reports for its codec, for the WebRTC frame-rate
     /// offer. A driver that reports none leaves it 0, which limits the codec to 60 fps.
+    #[cfg(target_os = "macos")]
+    fn retry_throughput(self: &Arc<Self>, flags: u32) {
+        use std::sync::atomic::Ordering;
+        for (codec, bit) in [(0usize, 1), (1, 0x100)] {
+            if flags & bit == 0 || self.encoder_mb_rates[codec].load(Ordering::Acquire) != 0 {
+                continue;
+            }
+            let host = self.clone();
+            std::thread::spawn(move || {
+                let needed = || {
+                    host.codecs.load(Ordering::Acquire) & bit != 0
+                        && host.encoder_mb_rates[codec].load(Ordering::Acquire) == 0
+                };
+                host.optional_check("VideoToolbox speed", 1, needed, |stop, last| {
+                    let rate = butterpollo_win_graphics::encoder::Encoder::measure_codec(
+                        codec as u8,
+                        &host.directory,
+                        stop,
+                    );
+                    if let Some(rate) = rate {
+                        host.encoder_mb_rates[codec].store(rate, Ordering::Release);
+                        host.metadata.lock().unwrap().take();
+                        return true;
+                    }
+                    if last && !stop() {
+                        tracing::warn!(
+                            codec,
+                            "VideoToolbox speed measurement failed; WebRTC offers up to 60 fps"
+                        );
+                    }
+                    false
+                });
+            });
+        }
+    }
+
     fn record_throughput(&self, codec: u8, encoder: &butterpollo_win_graphics::encoder::Encoder) {
         static WARNED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
         let name = match codec {
@@ -653,12 +747,13 @@ impl Host {
         // Encoders without a throughput query (QSV, PyroWave) report none:
         // the WebRTC offer then keeps its generic 60 fps ceiling.
         #[cfg(target_os = "macos")]
-        let rate = encoder
-            .measured_throughput(&self.directory, &|| {
-                self.stop.load(std::sync::atomic::Ordering::Acquire)
-                    || self.launching_or_streaming()
-            })
-            .unwrap_or(0);
+        let Some(rate) =
+            encoder.measured_throughput(&self.directory, &|| self.optional_probe_busy())
+        else {
+            // Keep a previous good value. A missing measurement is retried
+            // independently, without re-opening the codec capability checks.
+            return;
+        };
         #[cfg(not(target_os = "macos"))]
         let rate = encoder
             .capability(name)
@@ -1126,10 +1221,10 @@ impl Host {
 
     /// A user is signed in, and no stream runs or is being launched: a
     /// launch asks for a probe, which must wait until its stream has ended.
-    fn probe_session_ready(&self) -> bool {
+    pub(crate) fn probe_session_ready(&self) -> bool {
         !(butterpollo_win_io::process::is_system()
             && !butterpollo_win_io::process::user_signed_in())
-            && self.sessions.lock().unwrap().idle()
+            && !self.optional_probe_busy()
     }
 
     /// Wait `delay`, then until a user is signed in and no stream has run or
