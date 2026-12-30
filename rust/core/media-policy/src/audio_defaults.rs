@@ -24,6 +24,10 @@ pub const ROLE_NAMES: [&str; 3] = ["console", "multimedia", "communications"];
 pub struct MicrophoneDefaults {
     pub before: Defaults,
     pub applied: String,
+    /// USB/IP removes this endpoint on process exit. An empty applied ID
+    /// means we armed recovery before Windows assigned an endpoint ID.
+    #[serde(default)]
+    pub temporary: bool,
 }
 
 impl MicrophoneDefaults {
@@ -38,7 +42,11 @@ impl MicrophoneDefaults {
             }
             _ => current[index].clone(),
         });
-        Self { before, applied }
+        Self {
+            before,
+            applied,
+            temporary: false,
+        }
     }
 
     /// Do not take a role with no previous device: Windows cannot restore an
@@ -54,14 +62,34 @@ impl MicrophoneDefaults {
             .collect()
     }
 
+    /// While the temporary endpoint is still present, a switch away from
+    /// it is a choice to keep. Relinquish only those roles.
+    pub fn observe_selection(&mut self, current: &Defaults) -> bool {
+        let mut changed = false;
+        for (saved, now) in self.before.iter_mut().zip(current) {
+            if now
+                .as_ref()
+                .is_some_and(|id| !id.eq_ignore_ascii_case(&self.applied))
+            {
+                changed |= saved.take().is_some();
+            }
+        }
+        changed
+    }
+
     /// Only undo our own selection; a user's subsequent selection wins.
     pub fn restore(&self, current: &Defaults) -> Vec<(usize, String)> {
+        self.restore_after_removal(current, false)
+    }
+
+    pub fn restore_after_removal(&self, current: &Defaults, removed: bool) -> Vec<(usize, String)> {
         (0..3)
             .filter_map(|index| {
                 let target = self.before[index].as_ref()?;
                 let restore = match current[index].as_deref() {
                     Some(now) => {
-                        now.eq_ignore_ascii_case(&self.applied) && !now.eq_ignore_ascii_case(target)
+                        (now.eq_ignore_ascii_case(&self.applied) || (self.temporary && removed))
+                            && !now.eq_ignore_ascii_case(target)
                     }
                     // The virtual device may have disappeared. Try the original
                     // and retain the journal if it is unavailable as well.
