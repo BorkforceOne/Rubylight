@@ -229,9 +229,8 @@ impl Session {
                     &*CFNumber::new_f64(1.),
                 ]);
                 // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
-                if let Err(error) =
-                    unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) }
-                {
+                let result = unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) };
+                if let Err(error) = result {
                     tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
                 }
             }
