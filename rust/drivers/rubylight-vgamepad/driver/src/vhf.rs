@@ -317,6 +317,10 @@ fn validate_write_report_len(
 
 /// Zeroes any trailing bytes inside the clamped VHF reply buffer after a shorter report so stale
 /// bytes from earlier VHF transfers are never echoed back to the caller.
+///
+/// The caller still gets the whole length it asked for as the bytes transferred (#439). The packet
+/// a callback gets is a copy: `VhfAsyncOperationComplete` sends the length `VhfUm.dll` kept for
+/// itself, so setting `reportBufferLen` changes nothing, and it takes only a status.
 #[inline]
 fn zero_pad_remainder(buf: &mut [u8], written: usize) {
     if let Some(tail) = buf.get_mut(written..) {
