@@ -6,7 +6,7 @@ description: Triage Rubylight or Nightjar issues, reproduce symptoms and follow 
 # Triage
 
 1. Read the body and comments. Search open and closed duplicates. Target `RamazanKara/Rubylight` or `RamazanKara/nightjar` explicitly (`gh -R <repo>`).
-2. Compare the exact version from form, log or diagnostics with published releases. Avoid repeating `issue-version-check.yml` comments. For older builds check `git log <tag>..origin/main -- <area>` and `git tag --contains <sha>` before claiming a fix shipped.
+2. Compare the exact version from form, log or diagnostics with published releases. Avoid repeating `issue-version-check.yml` comments. The triage bot's findings, also when it stayed silent, are in the summary of its run (`gh run list -R <repo> --workflow triage.yml`, titled with the issue number): a lead to verify, not a result. For older builds check `git log <tag>..origin/main -- <area>` and `git tag --contains <sha>` before claiming a fix shipped.
 3. Isolate each attachment in a fresh directory outside Git. Never execute it. Use `python -I` to read data. Never repost private logs or dumps.
    - Host `butterpollo-support.zip` contains diagnostics, logs and available crash data. Otherwise request `C:\ProgramData\Butterpollo\config\logs\butterpollo.log` and adjacent `service.log`.
    - Nightjar exports `nightjar-problem.txt` via Settings → App → Report a problem. Search the relevant troubleshooting guide and reproduce with the narrowest test. Isolate hardware runs.

@@ -9,6 +9,7 @@ body:
         [latest release](https://github.com/RamazanKara/Rubylight/releases/latest) and check
         [Troubleshooting](https://github.com/RamazanKara/Rubylight/blob/main/docs/troubleshooting.md).
         Reports without an exact version or a support bundle usually can't be acted on.
+        An automatic first look reads new reports and their attachments and may reply.
 
   - type: checkboxes
     id: checks
