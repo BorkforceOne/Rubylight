@@ -1126,6 +1126,19 @@ These components ship with their license texts beside them:
   - the browser players' WGSL port, rust/web/src/lib/webrtc/sharper.wgsl.ts (2026-12-25): text in
     rust/web/public/licenses/FSR1-MIT.txt, which the host serves beside them and host packages
     carry as licenses/FSR1-MIT.txt.
+- Nightjar plugin fonts in client/app/src/main/res/font/plugin_*.ttf,
+  SIL Open Font License 1.1. Static subsets, renamed and extended with symbols
+  by Rubylight contributors on 2026-12-30. See client/scripts/plugin_fonts.py
+  and client/app/src/main/assets/PluginFonts-OFL.txt.
+  - plugin_serif, Source Serif 4 © 2014 The Source Serif 4 Project Authors
+    (https://github.com/adobe-fonts/source-serif), © 2014–2021 Adobe Systems
+    Incorporated, with Reserved Font Name ‘Source’.
+  - plugin_rounded, Nunito © 2014 The Nunito Project Authors
+    (https://github.com/googlefonts/nunito).
+  - plugin_mono, JetBrains Mono © 2020 The JetBrains Mono Project Authors
+    (https://github.com/JetBrains/JetBrainsMono).
+  - plugin_pixel, Pixelify Sans © 2021 The Pixelify Sans Project Authors
+    (https://github.com/eifetx/Pixelify-Sans).
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors,
   https://github.com/erikdkennedy/figtree), in Nightjar and in the Rubylight host:
   - Nightjar's Android, desktop and website copies: text in
