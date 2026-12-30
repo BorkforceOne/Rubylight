@@ -157,15 +157,29 @@ mod tests {
             let mut scratch = Vec::new();
             let mut playout = Playout::default();
             queue.process(&mut out, 2, 0);
-            for _ in 0..50 {
-                playout.push(&vec![0.5; frames.max(PERIOD)]);
+            // The first empty wake learns the graph period before audio arrives.
+            queue.write(&mut scratch, |buffer, padding, period, samples| {
+                playout.pull(buffer, padding, period, samples)
+            });
+            queue.process(&mut out, 2, 0);
+            let mut ahead = frames.max(PERIOD) - frames;
+            for cycle in 0..50 + PERIOD.div_ceil(frames) {
+                while ahead < frames.max(PERIOD) {
+                    playout.push(&[0.5; 960]);
+                    ahead += 960;
+                }
                 queue.write(&mut scratch, |buffer, padding, period, samples| {
                     assert_eq!(period, frames.max(PERIOD));
                     assert_eq!(buffer, 2 * period);
                     playout.pull(buffer, padding, period, samples)
                 });
                 queue.process(&mut out, 2, 0);
-                assert!(out.iter().all(|&sample| sample == 0.5), "{frames}");
+                ahead -= frames;
+                // Let the initial silent padding and fade-in leave the queue.
+                if cycle >= PERIOD.div_ceil(frames) {
+                    assert!(out.iter().all(|&sample| sample == 0.5), "{frames}");
+                }
+                assert_eq!(playout.trimmed, 0, "{frames}");
             }
         }
     }
