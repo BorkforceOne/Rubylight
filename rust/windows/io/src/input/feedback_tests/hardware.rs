@@ -1,4 +1,4 @@
-//! Rumble through the installed VHF driver, read back as games do.
+//! Rumble and DualSense feature reports through the installed VHF driver, read back as games do.
 use super::super::super::native_touch_tests::{hid_paths, new_hid, wait_removed};
 use super::super::*;
 use anyhow::{Context, ensure};
@@ -8,7 +8,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use windows::Win32::Storage::FileSystem::WriteFile;
+use windows::Win32::{
+    Storage::FileSystem::{ReadFile, WriteFile},
+    System::IO::DeviceIoControl,
+};
 
 static HARDWARE: Mutex<()> = Mutex::new(());
 
@@ -235,4 +238,60 @@ fn hid_rumble_reaches_feedback_for_each_profile() -> Result<()> {
         println!("profile={profile}: HID rumble, stop and removal verified");
     }
     Ok(())
+}
+
+/// #439: how many bytes a program gets for a DualSense's feature reports. Windows' VHF completes a
+/// read with the length the caller asked for, and the driver has no way to say less, so a larger
+/// buffer comes back as full, with zeros after the report. A buffer of the report's own size gives
+/// the count a USB pad gives. Programs that read 64 bytes tell a USB pad by its input report.
+#[test]
+#[ignore = "creates a VHF DualSense; requires an idle installed host"]
+fn a_dualsense_feature_report_is_whole_in_any_buffer() -> Result<()> {
+    const GET_FEATURE: u32 = 0xB0192;
+    let _serial = HARDWARE.lock().unwrap();
+    let library = system_library("hid.dll")?;
+    let before = hid_paths()?;
+    let mut pad = TestPad::plug(6)?;
+    let access = GENERIC_READ.0 | GENERIC_WRITE.0;
+    let (path, hid) = new_hid(&before, 0x054c, 0x0ce6, access, &library)?;
+    let feature = |id: u8, room: usize| -> Result<Vec<u8>> {
+        let mut data = vec![0xAA; room];
+        data[0] = id;
+        let (buffer, mut count) = (data.as_mut_ptr(), 0);
+        // SAFETY: hid owns a synchronous handle, and buffer has `room` readable and writable bytes
+        // that live with count until the call returns; HID reads the report ID from its first.
+        unsafe {
+            DeviceIoControl(
+                hid.0,
+                GET_FEATURE,
+                Some(buffer.cast()),
+                room as u32,
+                Some(buffer.cast()),
+                room as u32,
+                Some(&mut count),
+                None,
+            )
+        }
+        .with_context(|| format!("feature report {id:#04x} into {room} bytes"))?;
+        println!("feature report {id:#04x}: {count} of {room} bytes");
+        data.truncate(count as usize);
+        Ok(data)
+    };
+    for (id, size) in [(0x05, 41), (0x09, 20), (0x20, 64)] {
+        let report = feature(id, size)?;
+        ensure!(report.len() == size && report[0] == id, "{report:02x?}");
+        let mut padded = report;
+        padded.resize(64, 0);
+        let read = feature(id, 64)?;
+        ensure!(read == padded, "{read:02x?} is not {padded:02x?}");
+    }
+    pad.0.submit(SLOT, 0x1000, 0, 0, &[0; 4])?;
+    let (mut input, mut count) = ([0; 128], 0);
+    // SAFETY: hid owns a synchronous read handle; input and count live until ReadFile returns.
+    unsafe { ReadFile(hid.0, Some(&mut input), Some(&mut count), None)? };
+    println!("input report {:#04x}: {count} bytes", input[0]);
+    ensure!((input[0], count) == (1, 64), "not a USB pad's input report");
+    drop(hid);
+    drop(pad);
+    wait_removed(&path)
 }

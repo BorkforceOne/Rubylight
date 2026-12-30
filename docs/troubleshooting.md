@@ -10,7 +10,7 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 | Connecting | [Pairing](#moonlight-cannot-find-or-pair-with-the-pc) · [Outside your network](#clients-outside-your-network-cannot-connect) · [Browser stream or guest link](#the-browser-stream-or-a-guest-link-fails-to-connect) · [os error 10035](#the-stream-disconnects-after-a-second-with-os-error-10035) · [Drops and timeouts](#the-stream-breaks-up-drops-or-times-out-on-the-network) |
 | Picture | [Stream card warnings](#what-the-stream-card-warnings-mean) · [Codec not available](#the-client-asks-for-a-codec-this-gpu-cannot-encode) · [Black screen](#black-picture-no-display-or-wgc-fails) · [HDR colour](#hdr-looks-washed-out-too-bright-or-different-between-clients) · [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu) · [Blurred PyroWave](#pyrowave-shows-blurred-grey-blocks) · [Stutter](#low-latency-is-reported-but-motion-still-stutters) · [Frozen picture](#the-picture-freezes-while-audio-and-input-continue) · [GPU reset](#the-picture-freezes-and-the-gpu-resets-during-a-stream) |
 | Displays | [Layout not restored](#monitors-stay-on-or-the-display-layout-does-not-return) · [Mode refused](#windows-refuses-the-virtual-displays-requested-mode) · [Display not active](#virtual-display-did-not-become-active-before-the-deadline) |
-| Sound and input | [Audio](#audio-cuts-out-or-lags) · [Controllers](#a-controller-or-other-input-does-nothing) · [Numeric keypad](#the-numeric-keypad-moves-the-pointer) · [reWASD](#rewasd-or-another-tool-doesnt-see-the-virtual-controller) · [Two controllers in Steam](#steam-shows-two-controllers) · [DualSense keeps vibrating](#a-dualsense-keeps-vibrating-after-steam-stops-it) · [Xbox button prompts](#games-show-xbox-button-prompts-with-a-dualsense) · [Steam Deck](#a-steam-deck-has-no-gyro-trackpads-or-back-grips) |
+| Sound and input | [Audio](#audio-cuts-out-or-lags) · [Controllers](#a-controller-or-other-input-does-nothing) · [Numeric keypad](#the-numeric-keypad-moves-the-pointer) · [reWASD](#rewasd-or-another-tool-doesnt-see-the-virtual-controller) · [RPCS3](#rpcs3-says-a-dualsense-report-has-the-wrong-size) · [Two controllers in Steam](#steam-shows-two-controllers) · [DualSense keeps vibrating](#a-dualsense-keeps-vibrating-after-steam-stops-it) · [Xbox button prompts](#games-show-xbox-button-prompts-with-a-dualsense) · [Steam Deck](#a-steam-deck-has-no-gyro-trackpads-or-back-grips) |
 | Games | [Playnite](#playnite-does-not-launch) · [RTSS](#rtss-does-not-start-or-the-game-ignores-the-cap) · [Nightjar host control](#nightjar-cannot-close-a-game-or-change-radeon-settings) |
 | Reporting | [Logs and a useful report](#logs-and-a-useful-report) |
 
@@ -380,6 +380,10 @@ With the virtual DualSense from the virtual gamepad driver, Steam's rumble stop 
 
 - Run the installer again with **Install USB audio and haptics support** selected and choose **DualSense (USB/IP, waveform haptics)** as the [controller type](configuration.md#controllers). That DualSense stops when Steam stops it.
 - Choose **DualShock 4** as the controller type.
+
+## RPCS3 says a DualSense report has the wrong size
+
+With its **DualSense** handler, RPCS3's log can say `hid_get_feature_report returned wrong size! Falling back to simple mode`. Windows tells it that the virtual DualSense filled the whole buffer, where a cabled one gives the length of its report. The driver can't change that number, and the report itself is complete. RPCS3 leaves simple mode again with the first input the controller sends and then reads its buttons, triggers and motion in full. If another program turns the controller away over this, choose **DualSense (USB/IP, waveform haptics)** as the [controller type](configuration.md#controllers): Windows sees that one as a USB controller and gives its own lengths. It needs the installer's **USB audio and haptics support**.
 
 ## Games show Xbox button prompts with a DualSense
 

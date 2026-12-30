@@ -1,0 +1,1 @@
+- **RPCS3 logs a "wrong size" for the virtual DualSense.** [Troubleshooting](https://github.com/RamazanKara/Rubylight/blob/main/docs/troubleshooting.md#rpcs3-says-a-dualsense-report-has-the-wrong-size) explains the message, and which controller type to choose if a program refuses the controller over it (#439).
