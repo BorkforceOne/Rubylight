@@ -226,7 +226,8 @@ mod tests {
         };
         // A device the owner paired with the same permission does.
         assert_eq!(status().await.unwrap().status(), StatusCode::OK);
-        assert!(offered().await);
+        // Work is never offered on macOS, even to an owner-paired device.
+        assert_eq!(offered().await, !cfg!(target_os = "macos"));
 
         f.host.paired.write().unwrap().clients[0].extra.insert(
             butterpollo_session::invites::MARKER.into(),

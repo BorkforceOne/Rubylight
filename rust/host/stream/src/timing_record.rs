@@ -384,7 +384,8 @@ mod tests {
 
     #[test]
     fn nothing_is_created_unless_the_record_is_on() {
-        let dir = std::env::temp_dir().join(format!("timing-record-{}", uuid::Uuid::new_v4()));
+        let dir = crate::state::test_support::test_temp_dir()
+            .join(format!("timing-record-{}", uuid::Uuid::new_v4()));
         assert!(attach(None, "7", meta()).is_none());
         assert!(!dir.exists());
         assert_eq!(
@@ -423,7 +424,8 @@ mod tests {
             butterpollo_session::session::Role::Stream,
         );
         let session = Session::new(launch, Default::default());
-        let dir = std::env::temp_dir().join(format!("timing-record-{}", uuid::Uuid::new_v4()));
+        let dir = crate::state::test_support::test_temp_dir()
+            .join(format!("timing-record-{}", uuid::Uuid::new_v4()));
         // What stream setup does, then an exit on the way to the normal teardown.
         let guard = Detach(session.clone());
         *session.timing_record.write().unwrap() = attach(Some(&dir), "early", meta());
@@ -473,7 +475,8 @@ mod tests {
     fn start_rejects_parent_traversal_and_existing_files() {
         assert!(start(Path::new("../escape"), "7", meta()).is_err());
 
-        let dir = std::env::temp_dir().join(format!("timing-record-{}", uuid::Uuid::new_v4()));
+        let dir = crate::state::test_support::test_temp_dir()
+            .join(format!("timing-record-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let existing = path(&dir, "dup");
         std::fs::write(&existing, "keep").unwrap();
@@ -486,7 +489,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn start_rejects_symlink_directories_and_targets() {
-        let base = std::env::temp_dir().join(format!("timing-record-{}", uuid::Uuid::new_v4()));
+        let base = crate::state::test_support::test_temp_dir()
+            .join(format!("timing-record-{}", uuid::Uuid::new_v4()));
         let real_dir = base.join("real");
         let link_dir = base.join("link");
         std::fs::create_dir_all(&real_dir).unwrap();

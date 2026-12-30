@@ -57,7 +57,7 @@
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
   import { on as flagOn } from '../lib/schema/rules.gen';
   import { GAMES_PAGE_KEY_SET } from '../lib/schema/tiers';
-  import { linuxHost } from '../lib/platform';
+  import { linuxHost, windowsHost, macHost } from '../lib/platform';
   import { SETTING as PRESET, covered, presetById, presetId, presetNotice, withPreset } from '../lib/stream-presets';
   import type { Setting } from '../lib/settings-types';
 
@@ -223,7 +223,7 @@
         // Installs and status, and the keys without a setting of their own.
         ...(active.id === 'picture' ? [{ name: INTEGRATIONS, settings: [] }] : []),
         ...(active.id === 'advanced' ? [{ name: CUSTOM_KEYS, settings: [] }] : []),
-      ],
+      ].filter((group) => !macHost || group.name !== INTEGRATIONS),
       folds,
     ),
   );
@@ -602,7 +602,7 @@
   {#if !linuxHost && setting.key === 'capture_window' && (model.value === 'window' || model.value === 'window_focus')}
     <p class="host-note">Only Windows Graphics Capture (WGC) can capture a single window.</p>
   {/if}
-  {#if !linuxHost && !inactive && recoveryBeside(setting.key, values)}
+  {#if windowsHost && !inactive && recoveryBeside(setting.key, values)}
     {@const chord = restoreChord(values.dd_snapshot_restore_hotkey)}
     <div class="host-note">
       <Button size="sm" href="/settings/picture?setting=dd_snapshot_restore_hotkey">Emergency restore hotkey</Button>
@@ -610,7 +610,7 @@
       {#if chord}Ends all streams and restores your monitors.{/if}
     </div>
   {/if}
-  {#if !linuxHost && !inactive && (setting.key === 'virtual_sink' ? virtualSinkShown : setting.key === 'play_audio_on_pc' && !virtualSinkShown)}
+  {#if windowsHost && !inactive && (setting.key === 'virtual_sink' ? virtualSinkShown : setting.key === 'play_audio_on_pc' && !virtualSinkShown)}
     <AudioRoute {values} metadata={session.metadata} />
   {/if}
   {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
@@ -636,7 +636,7 @@
 
 {#snippet rows(group: Group)}
   <div class="rows">
-    {#if !linuxHost && group.settings.some(item => item.key === 'encoder' || item.key === 'virtual_display_mode')}
+    {#if windowsHost && group.settings.some(item => item.key === 'encoder' || item.key === 'virtual_display_mode')}
       <PictureRoute {values} metadata={session.metadata} onautomatic={() => { reset('adapter_name'); reset('adapter_pnp_id'); }} />
     {/if}
     <!-- Keyed by object: a key may be listed in two categories. -->
@@ -693,9 +693,9 @@
       ontoggle={(open) => (integrationsOpen = open)}
     >
       <div class="integration-panels">
-        {#if !linuxHost}<VulkanPanel />{/if}
+        {#if windowsHost}<VulkanPanel />{/if}
         <LimiterPanel />
-        {#if !linuxHost && nvidiaShown}
+        {#if windowsHost && nvidiaShown}
           <NvidiaPanel />
         {/if}
       </div>
@@ -822,6 +822,12 @@
           </section>
         {/if}
 
+        {#if macHost && active.id === 'pc'}
+          <Panel title="Language" level={3} flush><LanguageRow /></Panel>
+          <UpdatesPanel id={groupAnchor('Updates')} />
+          <PowerPanel id={groupAnchor('Sleep and wake')} />
+        {/if}
+
         {#if tabEmpty}
           <Panel><p class="muted">None of these settings apply with the current choices.</p></Panel>
         {/if}
@@ -831,7 +837,7 @@
           </div>
         {/each}
 
-        {#if active.id === 'network'}
+        {#if active.id === 'network' && !macHost}
           <!-- Status, not settings keys: what the router mapped, how devices reach this PC and its wake relays. -->
           <InternetPlayPanel />
           <PrivateNetworks configured={toBoolean(config.internet_play) === true}

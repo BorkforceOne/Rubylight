@@ -15,7 +15,22 @@ pub fn configure_udp(socket: &UdpSocket) -> Result<()> {
     // Vibepollo's video socket buffer: 4 MiB absorbs startup keyframe and
     // initial audio bursts without the non-blocking socket refusing them.
     let socket = socket2::SockRef::from(socket);
+    #[cfg(not(target_os = "macos"))]
     socket.set_send_buffer_size(SEND_BUFFER_DEFAULT)?;
+    // Darwin rejects a request above kern.ipc.maxsockbuf instead of clamping it.
+    #[cfg(target_os = "macos")]
+    {
+        let current = socket.send_buffer_size()?;
+        let mut bytes = SEND_BUFFER_DEFAULT;
+        while bytes > current {
+            match socket.set_send_buffer_size(bytes) {
+                Ok(()) => break,
+                Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => bytes /= 2,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        tracing::debug!(granted = socket.send_buffer_size()?, "UDP send buffer");
+    }
     // Linux limits SO_SNDBUF to wmem_max and reports twice the grant, including bookkeeping.
     #[cfg(target_os = "linux")]
     if let Ok(bytes) = socket.send_buffer_size() {
@@ -114,6 +129,13 @@ pub fn receive_datagram(
     socket: &UdpSocket,
     buffer: &mut [u8],
 ) -> std::io::Result<(usize, SocketAddr)> {
+    #[cfg(target_os = "macos")]
+    {
+        // Darwin reports truncation in recvmsg's output flags only.
+        crate::platform::Receiver
+            .receive(socket, buffer)
+            .map(|(n, from, _)| (n, from))
+    }
     #[cfg(windows)]
     {
         socket.recv_from(buffer)

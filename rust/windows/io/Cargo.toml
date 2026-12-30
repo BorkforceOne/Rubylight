@@ -8,6 +8,9 @@ license.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rubylight-linux-io = { path = "../../linux/io" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rubylight-mac-io = { path = "../../mac/io" }
+
 [target.'cfg(windows)'.dependencies]
 anyhow.workspace = true
 serde.workspace = true
@@ -99,13 +102,13 @@ windows = { version = "0.62.2", features = [
 
 [features]
 # `UserFolder::unimpersonated`, for the host's file transfer tests only.
-test-folder = ["rubylight-linux-io/test-folder"]
+test-folder = ["rubylight-linux-io/test-folder", "rubylight-mac-io/test-folder"]
 # `Route::detached`, for the host's audio route lifetime tests only.
-test-route = ["rubylight-linux-io/test-route"]
+test-route = ["rubylight-linux-io/test-route", "rubylight-mac-io/test-route"]
 # `WorkerDevices::with_pads`, for the host's test of a background game's start only.
-test-devices = ["rubylight-linux-io/test-devices"]
+test-devices = ["rubylight-linux-io/test-devices", "rubylight-mac-io/test-devices"]
 # `SessionLockWatch::pretend`, for the host's tests of a lock only.
-test-session-lock = ["rubylight-linux-io/test-session-lock"]
+test-session-lock = ["rubylight-linux-io/test-session-lock", "rubylight-mac-io/test-session-lock"]
 
 [target.'cfg(windows)'.dev-dependencies]
 butterpollo-input-policy = { path = "../../core/input-policy", features = ["test-internals"] }

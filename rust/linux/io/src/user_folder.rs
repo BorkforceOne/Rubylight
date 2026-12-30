@@ -1,5 +1,6 @@
 //! The folder file transfers land in. The host runs as the signed-in user, so the kernel checks
 //! that user's rights; what is left to do here is never to follow a link out of the folder.
+use crate::shared_folder::FolderEntry;
 use butterpollo_session::file_transfer::{self, NameError};
 use std::{
     ffi::OsStr,
@@ -178,6 +179,29 @@ pub(crate) fn modified(metadata: &fs::Metadata) -> io::Result<u64> {
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         }))
+}
+/// The folders and plain files in the open folder `dir` that a device may be shown.
+pub(crate) fn listing(dir: &File) -> io::Result<Vec<FolderEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !(metadata.is_dir() || metadata.is_file())
+            || file_transfer::check_folder_name(&name).is_err()
+        {
+            continue;
+        }
+        entries.push(FolderEntry {
+            name,
+            dir: metadata.is_dir(),
+            size: if metadata.is_dir() { 0 } else { metadata.len() },
+            modified_unix_ms: modified(&metadata)?,
+        });
+    }
+    Ok(entries)
 }
 const UPLOAD_PREFIX: &str = ".rubylight-upload-";
 const RANDOM_CHARS: usize = 20;

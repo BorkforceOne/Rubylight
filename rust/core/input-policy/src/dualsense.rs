@@ -59,6 +59,7 @@ pub struct DualSense {
     audio_pending: bool,
     hid_seen: bool,
     audio_seen: bool,
+    hid_only: bool,
     audio_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     audio_out_ready: Arc<AtomicBool>,
 }
@@ -104,9 +105,16 @@ impl DualSense {
             audio_pending: false,
             hid_seen: false,
             audio_seen: false,
+            hid_only: false,
             audio_wake: None,
             audio_out_ready: Arc::new(AtomicBool::new(false)),
         }
+    }
+    /// Leaves out the audio interfaces and asks the bus for 100 mA. macOS never configures a
+    /// device that asks for the full 500 mA of a virtual port, and makes a controller's
+    /// microphone the Mac's default input.
+    pub fn hid_only(&mut self) {
+        self.hid_only = true;
     }
     /// Registers a non-blocking wake callback invoked whenever speaker or
     /// haptics PCM frames become ready to forward.
@@ -181,7 +189,7 @@ impl DualSense {
         self.audio_pending = true;
     }
     pub fn enumerated(&self) -> bool {
-        self.hid_seen && self.audio_seen
+        self.hid_seen && (self.audio_seen || self.hid_only)
     }
     pub fn audio(&mut self, kind: u16, payload: &[u8]) {
         if kind == controller_audio::CONTROL {
@@ -501,17 +509,32 @@ impl DualSense {
     }
 }
 
-impl Device for DualSense {
-    fn describe(&self) -> UsbDevice {
-        UsbDevice {
-            speed: 3,
-            vendor: 0x054c,
-            product: 0x0ce6,
-            release: 0x0100,
-            interfaces: vec![(1, 1, 0), (1, 2, 0), (1, 2, 0), (3, 0, 0)],
+impl DualSense {
+    /// The HID interface alone, as interface 0 of a configuration without audio.
+    fn control_hid_only(&mut self, s: &Setup, data: &[u8]) -> Option<Vec<u8>> {
+        const HID: std::ops::Range<usize> = 195..227;
+        let mut setup = *s;
+        match s.request_type & 0x1f {
+            1 if s.index == 0 => setup.index = 3,
+            // The audio interfaces and their endpoints are not there.
+            1 => return None,
+            2 if s.request_type & 0x60 != 0 => return None,
+            _ => {}
         }
+        let mut answer = self.control_composite(&setup, data)?;
+        if s.request_type == 0x80 && s.request == 6 && matches!(s.value >> 8, 2 | 7) {
+            let mut only = answer[..9].to_vec();
+            only.extend_from_slice(&answer[HID]);
+            let length = only.len() as u16;
+            only[2..4].copy_from_slice(&length.to_le_bytes());
+            only[4] = 1; // one interface
+            only[8] = 50; // 100 mA
+            only[11] = 0; // its number
+            answer = only;
+        }
+        Some(answer)
     }
-    fn control(&mut self, s: &Setup, data: &[u8]) -> Option<Vec<u8>> {
+    fn control_composite(&mut self, s: &Setup, data: &[u8]) -> Option<Vec<u8>> {
         let Setup {
             request_type: ty,
             request: code,
@@ -680,6 +703,28 @@ impl Device for DualSense {
             }
             _ => None,
         }
+    }
+}
+
+impl Device for DualSense {
+    fn describe(&self) -> UsbDevice {
+        UsbDevice {
+            speed: 3,
+            vendor: 0x054c,
+            product: 0x0ce6,
+            release: 0x0100,
+            interfaces: if self.hid_only {
+                vec![(3, 0, 0)]
+            } else {
+                vec![(1, 1, 0), (1, 2, 0), (1, 2, 0), (3, 0, 0)]
+            },
+        }
+    }
+    fn control(&mut self, s: &Setup, data: &[u8]) -> Option<Vec<u8>> {
+        if self.hid_only {
+            return self.control_hid_only(s, data);
+        }
+        self.control_composite(s, data)
     }
     fn interrupt(&mut self, endpoint: u8) -> Option<Vec<u8>> {
         (endpoint == 4 && self.configuration == 1).then(|| {

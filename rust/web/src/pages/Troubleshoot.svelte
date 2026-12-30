@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { linuxHost } from '../lib/platform';
+  import Unavailable from '../components/Unavailable.svelte';
+  import { linuxHost, windowsHost, MAC_UNAVAILABLE, macHost } from '../lib/platform';
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
@@ -18,7 +19,9 @@
      and RTSS. -->
 <div class="page">
   {#snippet logs()}<Button href="/logs" icon="logs">View logs</Button>{/snippet}
-  {#if linuxHost}
+  {#if macHost}
+    <PageHeader title="Troubleshoot" subtitle="Restart and settings backup." actions={logs} />
+  {:else if linuxHost}
     <PageHeader title="Troubleshoot" subtitle="Restart, displays, crash reports and settings backup." actions={logs} />
   {:else}
     <PageHeader title="Troubleshoot" subtitle="Restart, displays, co-op, crash reports and settings backup.">
@@ -28,20 +31,27 @@
   <Panel flush>
     <HostPanel />
   </Panel>
-  <DisplaysPanel />
-  {#if !linuxHost}
+  {#if !macHost}
+    <DisplaysPanel />
+  {/if}
+  {#if windowsHost}
     <Panel title="Windows and drivers" flush>
       <WindowsSessionPanel />
       <UsbipDoctorPanel />
       <CoopHelpPanel />
     </Panel>
-  {:else}
+  {:else if linuxHost}
     <Panel title="USB devices" flush><UsbipDoctorPanel /></Panel>
   {/if}
+  {#if !macHost}
   <Panel title="Reports and backup" flush>
     <CrashPanel />
     <BackupPanel />
   </Panel>
+  {:else}
+    <Unavailable title="USB devices" text={MAC_UNAVAILABLE.usb} />
+    <Panel title="Backup" flush><BackupPanel /></Panel>
+  {/if}
 </div>
 
 <style>

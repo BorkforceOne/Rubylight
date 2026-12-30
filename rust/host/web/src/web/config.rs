@@ -136,8 +136,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                     )),
                 }
             }
-            if let Err(error) =
-                butterpollo_win_graphics::vulkan::reconcile(next.boolean("vulkan_hdr_layer", true))
+            if !cfg!(target_os = "macos")
+                && let Err(error) = butterpollo_win_graphics::vulkan::reconcile(
+                    next.boolean("vulkan_hdr_layer", true),
+                )
             {
                 warnings.push(error.to_string());
             }
@@ -467,6 +469,10 @@ fn metadata(
     let game_mode = butterpollo_win_io::game_mode::active();
     #[cfg(not(target_os = "linux"))]
     let game_mode = false;
+    #[cfg(target_os = "macos")]
+    let permission = butterpollo_win_io::permission::missing();
+    #[cfg(not(target_os = "macos"))]
+    let permission: Option<&str> = None;
     let virtual_display = &inventory["virtual_display"];
     let capable = virtual_display["capable"].as_bool().unwrap_or(false);
     let config = shared.config.read().unwrap().clone();
@@ -545,6 +551,7 @@ fn metadata(
             "displays": inventory["displays"],
             "error": inventory["display_error"],
             "game_mode": game_mode,
+            "permission": permission,
         },
         "virtual_display": virtual_display,
         "gpus": inventory["gpus"],
@@ -554,7 +561,8 @@ fn metadata(
         "audio_enabled": config.boolean("stream_audio", true),
         "features": {
             "rust_host": true,
-            "hdr": true,
+            // macOS has no HDR encoding yet.
+            "hdr": !cfg!(target_os = "macos"),
             "pyrowave": codecs & 0x800000 != 0,
             "virtual_display": capable,
             "virtual_display_os": virtual_display_os,

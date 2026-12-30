@@ -1,5 +1,6 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
+  import Unavailable from '../Unavailable.svelte';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
@@ -11,7 +12,7 @@
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { ago, marked, when } from '../../lib/format';
   import { link } from '../../lib/router.svelte';
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, MAC_UNAVAILABLE, macHost } from '../../lib/platform';
   import { refreshMetadata, session } from '../../lib/session.svelte';
   import { localTime, reason } from './util';
 
@@ -78,6 +79,7 @@
     finally { acting = null; }
   }
   onMount(() => {
+    if (macHost) return;
     const visibility = () => {
       clearTimeout(timer);
       if (document.hidden) requestId++;
@@ -89,6 +91,9 @@
   });
 </script>
 
+{#if macHost}
+  <Unavailable {title} {id} text={MAC_UNAVAILABLE.updates} />
+{:else}
 <Panel {title} {id} level={3}>
   {#snippet actions()}
     {#if available}<StatusPill status="warning" label="Update available" />
@@ -170,6 +175,7 @@
     </div>
   {:else}<LoadState error={loadError} what="the update status" onretry={load} />{/if}
 </Panel>
+{/if}
 
 <style>
   /* Setting rows reach the panel's edges, above the status. */

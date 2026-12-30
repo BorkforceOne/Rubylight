@@ -11,7 +11,7 @@
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
   import { returnFocus } from '../lib/design/focus';
-  import { linuxHost } from '../lib/platform';
+  import { windowsHost } from '../lib/platform';
   import { link } from '../lib/router.svelte';
 
   let catalog = $state<LibraryDiscovery | null>(null);
@@ -153,7 +153,7 @@
     {#snippet actions()}
       <Button icon="refresh" onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>
       <Button href="/library/new">Choose a program</Button>
-      {#if !linuxHost}<Button href="/library/new?pair=games">Two games on one TV</Button>{/if}
+      {#if windowsHost}<Button href="/library/new?pair=games">Two games on one TV</Button>{/if}
     {/snippet}
   </PageHeader>
 

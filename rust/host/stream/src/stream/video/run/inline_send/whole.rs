@@ -112,6 +112,15 @@ impl InlineSender {
         // bitrates) costs that frame and a keyframe, not the
         // session.
         let packetize_started = Instant::now();
+        // The Mac's encoder hands a picture over later than the turn that submitted it; the time it
+        // worked on it counts too.
+        #[cfg(target_os = "macos")]
+        let processing_started = frame
+            .ready_at
+            .and_then(|ready| ready.checked_sub(encode))
+            .map_or(processing_started, |submitted| {
+                submitted.min(processing_started)
+            });
         let processing = micros(packetize_started.saturating_duration_since(processing_started));
         let options = ctx
             .s

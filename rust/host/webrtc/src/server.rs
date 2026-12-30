@@ -626,6 +626,18 @@ fn capabilities(h: &Host, access: Option<Access>, console: bool) -> (ServerMessa
     body.extensions.continue_here = (console && access.is_some_and(|a| a.launch)).then_some(true);
     body.extensions.pause_and_play = access.is_some_and(|a| a.launch).then_some(true);
     body.extensions.targeted_quit = access.is_some_and(|a| a.launch).then_some(true);
+    if cfg!(target_os = "macos") {
+        body.video_modes.clear();
+        body.resolutions.clear();
+        body.frame_rates.clear();
+        body.codecs.clear();
+        body.extensions.codec_frame_rates.clear();
+        body.audio.clear();
+        body.audio_sample_rate = 0;
+        body.bitrates_kbps.clear();
+        body.hdr = false;
+        body.extensions.continue_here = None;
+    }
     body.extensions.access = access;
     (ServerMessage::Capabilities(body), (probe, offer, access))
 }

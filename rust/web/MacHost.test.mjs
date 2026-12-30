@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createTestServer, visible } from './test-server.mjs';
+
+globalThis.location = new URL('http://localhost/');
+globalThis.window = new EventTarget();
+
+/** The platform module as a build for `target` defines it. */
+async function platformFor(defines) {
+  Object.assign(globalThis, { __RUBYLIGHT_LINUX__: false, __RUBYLIGHT_MACOS__: false }, defines);
+  const server = await createTestServer();
+  return { server, platform: await server.ssrLoadModule('/src/lib/platform.ts') };
+}
+const flags = ({ hostPlatform, windowsHost, linuxHost, macHost, posixHost }) => [hostPlatform, windowsHost, linuxHost, macHost, posixHost];
+
+// Each build's globals are read as its module loads, so all of them load before the first test.
+const onWindows = (await platformFor({})).platform;
+const onLinux = (await platformFor({ __RUBYLIGHT_LINUX__: true })).platform;
+const { server, platform } = await platformFor({ __RUBYLIGHT_MACOS__: true });
+const { render } = await server.ssrLoadModule('svelte/server');
+const load = (path) => server.ssrLoadModule(path);
+const page = async (path, props = {}) => visible(render((await load(path)).default, { props }).body);
+const otherSystems = /Windows|Linux|Playnite|RTSS|Lossless Scaling|Gamescope/;
+const says = (body, text) => assert.ok(body.replaceAll('&#39;', "'").includes(text), `${text} is missing from ${body}`);
+
+test('the platform is one of Windows, Linux and macOS', () => {
+  assert.deepEqual(flags(onWindows), ['windows', true, false, false, false]);
+  assert.deepEqual(flags(onLinux), ['linux', false, true, false, true]);
+  assert.deepEqual(flags(platform), ['macos', false, false, true, true]);
+});
+
+test('a Mac build quotes paths as POSIX does', async () => {
+  const { commandFor } = await load('/src/lib/paths.ts');
+  assert.equal(commandFor('/Applications/A B/a'), '"/Applications/A B/a"');
+});
+
+test('pages with nothing behind them on a Mac say so and offer nothing', async () => {
+  const { MAC_UNAVAILABLE } = platform;
+  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work], ['Stream', MAC_UNAVAILABLE.browser], ['Clips', MAC_UNAVAILABLE.clips]]) {
+    const body = await page(`/src/pages/${name}.svelte`);
+    says(body, text);
+    assert.doesNotMatch(body, /<button|<input|<select/, name);
+    assert.doesNotMatch(body, otherSystems, name);
+  }
+});
+
+test('Troubleshoot on a Mac keeps restart and backup only', async () => {
+  const body = await page('/src/pages/Troubleshoot.svelte');
+  says(body, platform.MAC_UNAVAILABLE.usb);
+  says(body, 'Restart and settings backup.');
+  assert.doesNotMatch(body, /USB\/IP driver|Crash reports|Disconnect|Co-op/);
+  assert.doesNotMatch(body, otherSystems);
+});
+
+test('the update and power panels show the host’s own words', async () => {
+  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates], ['PowerPanel', platform.MAC_UNAVAILABLE.power]]) {
+    const body = await page(`/src/components/maintenance/${panel}.svelte`);
+    says(body, text);
+    assert.doesNotMatch(body, /<button|<input|<select/, panel);
+  }
+});
+
+test('Home checks picture, display and sound on a Mac', async () => {
+  const { hostChecks, isProblem } = await load('/src/lib/host-readiness.ts');
+  const checks = hostChecks({
+    encoder_status: { state: 'ready', h264: true, hevc: true, av1: false, pyrowave: false, yuv444: [] },
+    virtual_display: { capable: true, ready: true, reason: '' },
+    capture_status: { configured_backend: 'auto', virtual_display_configured: true, displays: [], error: '', game_mode: false },
+    audio_enabled: true, audio_error: null, audio_sinks: [{ id: 'a', name: 'Mac mini Speakers', default: true, virtual_sink: false }],
+  });
+  assert.deepEqual(checks.slice(0, 3).map((check) => [check.id, check.state]),
+    [['encoder', 'Ready'], ['virtual-display', 'Ready'], ['audio', 'Ready']]);
+  assert.ok(!checks.slice(0, 3).some(isProblem));
+  for (const { text } of checks) assert.doesNotMatch(text, otherSystems);
+  const refused = hostChecks({
+    encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
+    capture_status: { virtual_display_configured: true, displays: [], permission: 'Allow it.' },
+  }).at(-1);
+  assert.deepEqual([refused.id, refused.blocking, refused.text], ['capture', true, 'Allow it.']);
+});
+
+test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
+  const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
+  const keys = new Set(schema.settings.map((setting) => setting.key));
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+    'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
+    assert.ok(!keys.has(key), key);
+    assert.ok(otherPlatform.has(key), `${key} stays a known key`);
+  }
+  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
+    'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+  // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
+  assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);
+  assert.equal(platform.MAC_UNAVAILABLE.controllers, undefined);
+  for (const { key, label, description, details } of schema.settings) {
+    assert.doesNotMatch(`${label} ${description ?? ''} ${details ?? ''}`, otherSystems, key);
+  }
+});

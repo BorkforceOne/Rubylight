@@ -745,7 +745,16 @@ fn staging_base_dir() -> Result<PathBuf> {
         }
         bail!("signed-in user environment has no TEMP or LOCALAPPDATA directory");
     }
-    Ok(std::env::temp_dir())
+    let base = std::env::temp_dir();
+    // Resolve only Darwin's system aliases. A link further down TMPDIR
+    // must still fail the staging directory's ancestor checks.
+    #[cfg(target_os = "macos")]
+    for alias in [Path::new("/var"), Path::new("/tmp")] {
+        if let Ok(rest) = base.strip_prefix(alias) {
+            return Ok(alias.canonicalize()?.join(rest));
+        }
+    }
+    Ok(base)
 }
 
 fn ensure_real_dir(path: &Path) -> Result<Option<fs::File>> {
@@ -1169,7 +1178,7 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
+            let dir = crate::state::test_support::test_temp_dir().join(format!(
                 "rl-clip-blobs-{label}-{}-{}",
                 std::process::id(),
                 &random_hex_64()[..16]

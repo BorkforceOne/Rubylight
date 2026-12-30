@@ -26,13 +26,13 @@ impl Filter {
     }
 }
 /// Programs the app editor can run.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn executable(_: &Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o111 != 0
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn executable(path: &Path, _: &std::fs::Metadata) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -40,7 +40,8 @@ fn executable(path: &Path, _: &std::fs::Metadata) -> bool {
 }
 /// Whether `path` asks for the list of drives rather than a folder.
 pub fn root(path: &str) -> bool {
-    matches!(path.trim(), "" | "\\") || (!cfg!(target_os = "linux") && path.trim() == "/")
+    matches!(path.trim(), "" | "\\")
+        || (!cfg!(any(target_os = "linux", target_os = "macos")) && path.trim() == "/")
 }
 /// The listing of drives, e.g. `C:\`.
 pub fn drives(drives: &[String]) -> Value {
@@ -132,7 +133,7 @@ mod tests {
         std::fs::create_dir(d.path().join("apps")).unwrap();
         for file in ["readme.txt", "Game.EXE", "start.bat", "setup.msi"] {
             std::fs::write(d.path().join(file), b"x").unwrap();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if matches!(file, "Game.EXE" | "start.bat") {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(
@@ -209,7 +210,10 @@ mod tests {
     }
     #[test]
     fn an_empty_path_or_a_slash_lists_the_drives() {
-        assert_eq!(root("/"), !cfg!(target_os = "linux"));
+        assert_eq!(
+            root("/"),
+            !cfg!(any(target_os = "linux", target_os = "macos"))
+        );
         for path in ["", " ", "\\"] {
             assert!(root(path));
         }

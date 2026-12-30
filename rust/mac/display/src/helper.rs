@@ -1,0 +1,174 @@
+//! Short-lived copies of the host that change displays in its place.
+//!
+//! macOS shows a process that completed a display change only snapshots of the display list from
+//! then on. The host has to see its virtual displays come and go, so it never changes one itself.
+
+use anyhow::{Context, Result, ensure};
+use objc2_core_graphics::{
+    CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
+    CGConfigureOption, CGDisplayConfigRef, CGError,
+};
+use std::{
+    io::Read,
+    os::fd::AsRawFd,
+    process::{Child, Command, Stdio},
+    ptr,
+    time::{Duration, Instant},
+};
+
+/// How long a killed helper holds up the display owner before another thread waits for it.
+const END_BUDGET: Duration = Duration::from_millis(500);
+const DONE: &str = "done";
+
+/// The helper's side: tells the host how the change went.
+#[allow(clippy::print_stdout)]
+pub(crate) fn answer(done: Result<()>) -> Result<()> {
+    match &done {
+        Ok(()) => println!("{DONE}"),
+        Err(error) => println!("{error:#}"),
+    }
+    done
+}
+
+/// Makes the changes `set` asks for in one transaction, for as long as `option` says. Only in a
+/// helper process.
+pub(crate) fn configure(
+    option: CGConfigureOption,
+    set: impl FnOnce(CGDisplayConfigRef) -> CGError,
+) -> Result<()> {
+    let mut transaction: CGDisplayConfigRef = ptr::null_mut();
+    // SAFETY: A writable out pointer is provided. CoreGraphics owns the transaction until
+    // it is passed to Complete or Cancel exactly once.
+    let begin = unsafe { CGBeginDisplayConfiguration(&mut transaction) };
+    ensure!(
+        begin == CGError::Success && !transaction.is_null(),
+        "macOS could not start the display configuration ({})",
+        begin.0
+    );
+    let set = set(transaction);
+    if set != CGError::Success {
+        // SAFETY: The pending transaction has not yet been completed or cancelled.
+        unsafe { CGCancelDisplayConfiguration(transaction) };
+        anyhow::bail!("macOS refused the display change ({})", set.0);
+    }
+    // SAFETY: This is the live transaction. Complete consumes it even when the request fails.
+    let completed = unsafe { CGCompleteDisplayConfiguration(transaction, option) };
+    ensure!(
+        completed == CGError::Success,
+        "macOS could not change the displays ({})",
+        completed.0
+    );
+    Ok(())
+}
+
+/// A helper that did its work. Dropping it ends it.
+pub(crate) struct Helper(Option<Child>);
+
+impl Helper {
+    /// Runs this program with `flag` and its `numbers` until it says that it is done.
+    pub fn of_host(flag: &str, numbers: &[u32], until: Instant) -> Result<Self> {
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg(flag)
+            .args(numbers.iter().map(ToString::to_string));
+        Self::start(&mut command, until)
+    }
+
+    fn start(command: &mut Command, until: Instant) -> Result<Self> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("could not start the display helper")?;
+        let answers = child.stdout.take();
+        // Ends the helper when the rest fails.
+        let helper = Self(Some(child));
+        let mut answers = answers.context("the display helper has no output")?;
+        let mut wait = libc::pollfd {
+            fd: answers.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let left = until.saturating_duration_since(Instant::now()).as_millis() as i32;
+        // SAFETY: `wait` is one live pollfd and its descriptor is open through the call.
+        let ready = unsafe { libc::poll(&mut wait, 1, left) };
+        ensure!(ready > 0, "the display helper did not answer in time");
+        let mut answer = [0; 256];
+        let length = answers.read(&mut answer)?;
+        let answer = String::from_utf8_lossy(&answer[..length]);
+        ensure!(
+            answer.trim() == DONE,
+            "the display helper could not do it: {}",
+            answer.trim()
+        );
+        Ok(helper)
+    }
+
+    /// Whether it ended by itself.
+    pub fn ended(&mut self) -> bool {
+        self.0
+            .as_mut()
+            .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        let _ = child.kill();
+        let until = Instant::now() + END_BUDGET;
+        while let Ok(None) = child.try_wait() {
+            if Instant::now() >= until {
+                tracing::warn!("the display helper has not ended yet");
+                std::thread::spawn(move || child.wait());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn script(script: &str, budget: Duration) -> Result<Helper> {
+    let mut command = Command::new("/bin/sh");
+    Helper::start(command.args(["-c", script]), Instant::now() + budget)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLENTY: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_helper_lives_until_it_is_dropped() {
+        let mut held = script("echo done; exec cat", PLENTY).unwrap();
+        assert!(!held.ended());
+        let pid = held.0.as_ref().unwrap().id() as i32;
+        drop(held);
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+
+    #[test]
+    fn a_helper_that_ends_by_itself_is_noticed() {
+        let mut held = script("echo done", PLENTY).unwrap();
+        let until = Instant::now() + PLENTY;
+        while !held.ended() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_helper_that_refuses_ends_or_hangs_is_an_error_in_time() {
+        let error = |text, budget| script(text, budget).err().unwrap().to_string();
+        assert!(error("echo the display is not on; exec cat", PLENTY).contains("is not on"));
+        assert!(error("exit 1", PLENTY).contains("could not do it"));
+        let began = Instant::now();
+        assert!(error("exec sleep 60", Duration::from_millis(100)).contains("in time"));
+        assert!(began.elapsed() < PLENTY);
+    }
+}

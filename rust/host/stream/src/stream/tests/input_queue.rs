@@ -129,6 +129,8 @@ fn the_stream_thread_skips_its_game_look_while_another_thread_holds_the_app() {
     // Free again, the look goes through.
     assert!(observe_foreground_game(&f.host, "client", "game.exe", 4242));
 }
+// macOS watches no windows yet, so no look can name a game there.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_program_another_program_started_is_checked_off_the_stream_thread() {
     use crate::state::test_support::Fixture;

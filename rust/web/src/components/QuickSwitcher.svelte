@@ -6,7 +6,7 @@
   // the arrows move through the results, Enter opens or runs one. Games and devices load each time it
   // opens; nothing polls. What it lists is quick-switch-70.ts's.
   import { onDestroy, tick, untrack } from 'svelte';
-  import { linuxHost } from '../lib/platform';
+  import { posixHost } from '../lib/platform';
   import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
   import AppCover from './library/AppCover.svelte';
@@ -258,7 +258,7 @@
   async function sync() {
     notify('Syncing your games with the launchers…');
     const [playnite, discovery] = await Promise.all([
-      linuxHost ? null : api.playnite.status().catch(() => null),
+      posixHost ? null : api.playnite.status().catch(() => null),
       api.library.discovery().catch(() => null),
     ]);
     const steamSource = discovery?.sources?.find((source) => source.source === 'steam');

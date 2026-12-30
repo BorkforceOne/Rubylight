@@ -1,0 +1,514 @@
+//! The encoder's thread and its queues.
+//!
+//! VideoToolbox's low-latency control works on one picture inside the call that takes it, for up
+//! to 15 ms at 4K. That, the colour conversion and a second attempt at an oversize picture stay
+//! off the stream's thread.
+
+use super::{
+    Encoded, Unit,
+    annexb::Picture,
+    convert::Converter,
+    limit::Limit,
+    plan::{Control, Plan},
+    session::{Answer, Session},
+};
+use crate::{capture::GpuImage, overlay::Overlay, timing::Signal};
+use anyhow::{Error, Result, anyhow};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+/// How long closing waits for a picture under way. A driver that hangs must not take the stream's
+/// thread with it: its encoder is then left to end by itself.
+const CLOSING: Duration = Duration::from_secs(1);
+/// Low-latency control leaves pictures out to keep to a very low bitrate, one or two at a time.
+/// This many in a row means that no picture will ever come.
+const MOST_LEFT_OUT: u64 = 60;
+/// How a keyframe of the streaming control compares with the bitrate's share for one picture.
+const STREAMING_KEYFRAME: f64 = 14.;
+
+pub(super) struct Job {
+    pub image: GpuImage,
+    pub idr: bool,
+    pub kbps: u32,
+    /// The most bytes the host wants a picture to take.
+    pub cap: Option<u64>,
+    /// The host's own bound for a scene cut's inter picture, 0 when it has none.
+    pub cut: u64,
+    pub overlay: Option<Overlay>,
+    pub submitted: Instant,
+}
+
+#[derive(Default)]
+struct Input {
+    jobs: VecDeque<Job>,
+    stop: bool,
+}
+
+#[derive(Default)]
+struct Output {
+    ready: Vec<Encoded>,
+    error: Option<Error>,
+    /// The session failed; only a new encoder goes on.
+    failed: bool,
+    ended: bool,
+}
+
+pub(super) struct Shared {
+    input: Mutex<Input>,
+    work: Condvar,
+    output: Mutex<Output>,
+    ended: Condvar,
+    signal: Signal,
+    /// Submitted and not finished.
+    backlog: AtomicUsize,
+    /// The next picture has to be a keyframe: the encoder left one out.
+    owes_keyframe: AtomicBool,
+    left_out: AtomicU64,
+    keyframes_over_cap: AtomicU64,
+    reencoded: AtomicU64,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) struct Worker(Arc<Shared>);
+
+impl Worker {
+    pub fn start(plan: Plan, session: Session) -> Result<Self> {
+        let shared = Arc::new(Shared {
+            input: Mutex::default(),
+            work: Condvar::new(),
+            output: Mutex::default(),
+            ended: Condvar::new(),
+            signal: Signal::new()?,
+            backlog: AtomicUsize::new(0),
+            owes_keyframe: AtomicBool::new(true),
+            left_out: AtomicU64::new(0),
+            keyframes_over_cap: AtomicU64::new(0),
+            reencoded: AtomicU64::new(0),
+        });
+        let state = shared.clone();
+        std::thread::Builder::new()
+            .name("encoder".into())
+            .spawn(move || {
+                interactive();
+                let ran = objc2::rc::autoreleasepool(|_| run(plan, session, &state));
+                if let Err(error) = ran {
+                    state.fail(error);
+                }
+                lock(&state.output).ended = true;
+                state.ended.notify_all();
+            })?;
+        Ok(Self(shared))
+    }
+
+    pub fn submit(&self, job: Job) -> Result<()> {
+        // Checked first, so the reason reaches the host with the call that finds out.
+        let mut output = lock(&self.0.output);
+        if output.failed {
+            return Err(output
+                .error
+                .take()
+                .unwrap_or_else(|| anyhow!("the video encoder has stopped")));
+        }
+        drop(output);
+        // Counted under the same lock as it is queued: a thread that ends takes every job it
+        // finds back off the count.
+        let mut input = lock(&self.0.input);
+        anyhow::ensure!(!input.stop, "the video encoder has stopped");
+        self.0.backlog.fetch_add(1, Ordering::AcqRel);
+        input.jobs.push_back(job);
+        drop(input);
+        self.0.work.notify_one();
+        Ok(())
+    }
+
+    pub fn backlog(&self) -> usize {
+        self.0.backlog.load(Ordering::Acquire)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.backlog() > 0 || {
+            let output = lock(&self.0.output);
+            !output.ready.is_empty() || output.error.is_some()
+        }
+    }
+
+    pub fn signal(&self) -> &Signal {
+        &self.0.signal
+    }
+
+    /// Clears the event, unless it tells of something that was not taken yet. Output is stored
+    /// before the event is set, so none is missed.
+    pub fn arm(&self) {
+        let output = lock(&self.0.output);
+        if output.ready.is_empty() && output.error.is_none() {
+            let _ = self.0.signal.reset();
+        }
+    }
+
+    pub fn take(&self) -> Result<Vec<Encoded>> {
+        let mut done = Vec::new();
+        self.take_into(&mut done)?;
+        Ok(done)
+    }
+
+    pub fn take_into(&self, done: &mut Vec<Encoded>) -> Result<()> {
+        let mut output = lock(&self.0.output);
+        if output.ready.is_empty()
+            && let Some(error) = output.error.take()
+        {
+            return Err(error);
+        }
+        done.append(&mut output.ready);
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Result<Vec<Encoded>> {
+        let timer = crate::timing::Timer::new()?;
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.backlog() > 0 {
+            anyhow::ensure!(Instant::now() < until, "the encoder does not answer");
+            self.0.signal.reset()?;
+            if self.backlog() > 0 {
+                let turn = Instant::now() + Duration::from_millis(100);
+                timer.until_or_signal(turn, &self.0.signal)?;
+            }
+        }
+        self.take()
+    }
+
+    pub fn keyframes_over_cap(&self) -> u64 {
+        self.0.keyframes_over_cap.load(Ordering::Relaxed)
+    }
+
+    pub fn reencoded(&self) -> u64 {
+        self.0.reencoded.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        {
+            let mut input = lock(&self.0.input);
+            input.stop = true;
+            input.jobs.clear();
+        }
+        self.0.work.notify_one();
+        let (output, _) = self
+            .0
+            .ended
+            .wait_timeout_while(lock(&self.0.output), CLOSING, |output| !output.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        if !output.ended {
+            tracing::warn!("the video encoder does not answer; it is left to close by itself");
+        }
+    }
+}
+
+impl Shared {
+    fn next(&self) -> Option<Job> {
+        let mut input = lock(&self.input);
+        loop {
+            if input.stop {
+                return None;
+            }
+            if let Some(job) = input.jobs.pop_front() {
+                return Some(job);
+            }
+            input = self
+                .work
+                .wait(input)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        lock(&self.input).stop
+    }
+
+    /// Ends one picture. The encoder counts as free in the same moment its output is there:
+    /// whoever takes it, or waits for the encoder to finish, sees both or neither.
+    fn end(&self, result: Result<Option<Encoded>>) {
+        // A stream that ends drops what the encoder still worked on; that is no fault.
+        let stopped = self.stopped();
+        let mut output = lock(&self.output);
+        match result {
+            Ok(Some(encoded)) => {
+                self.left_out.store(0, Ordering::Relaxed);
+                output.ready.push(encoded);
+            }
+            Ok(None) => {
+                let row = self.left_out.fetch_add(1, Ordering::Relaxed) + 1;
+                if row >= MOST_LEFT_OUT && !output.failed {
+                    output.failed = true;
+                    output.error = Some(anyhow!(
+                        "the Mac's video encoder left out {row} pictures in a row"
+                    ));
+                }
+            }
+            Err(error) if !output.failed => {
+                if !stopped {
+                    tracing::warn!(error = %format!("{error:#}"), "a picture could not be encoded");
+                }
+                output.failed = true;
+                output.error = Some(error);
+            }
+            Err(_) => {}
+        }
+        self.backlog.fetch_sub(1, Ordering::AcqRel);
+        drop(output);
+        let _ = self.signal.set();
+    }
+
+    /// Ends the encoder: also the pictures that nobody will encode now.
+    fn fail(&self, error: Error) {
+        let mut output = lock(&self.output);
+        if !output.failed {
+            output.failed = true;
+            output.error = Some(error);
+        }
+        drop(output);
+        let left = {
+            let mut input = lock(&self.input);
+            input.stop = true;
+            std::mem::take(&mut input.jobs).len()
+        };
+        self.backlog.fetch_sub(left, Ordering::AcqRel);
+        let _ = self.signal.set();
+    }
+}
+
+/// What of a job its output needs, once the captured picture is given back.
+#[derive(Clone, Copy)]
+struct Asked {
+    submitted: Instant,
+    presentation: Instant,
+    cap: Option<u64>,
+}
+
+impl Asked {
+    fn output(self, picture: Picture, reencoded: bool, shared: &Shared) -> Encoded {
+        if picture.keyframe && self.cap.is_some_and(|cap| picture.bytes.len() as u64 > cap) {
+            shared.keyframes_over_cap.fetch_add(1, Ordering::Relaxed);
+        }
+        Encoded {
+            bytes: picture.bytes,
+            framing: None,
+            unit: Unit::Whole,
+            idr: picture.keyframe,
+            after_invalidation: false,
+            ltr_marked: false,
+            // VideoToolbox has no limit for one picture to read back.
+            frame_cap_bytes: None,
+            reencoded,
+            frame_cap_target: self.cap,
+            latency: Some(self.submitted.elapsed()),
+            ready_at: Some(Instant::now()),
+            presentation: Some(self.presentation),
+        }
+    }
+}
+
+/// A picture that VideoToolbox works on by itself. One it loses must not count as pending
+/// forever, so whatever drops this ends the picture.
+struct Ticket {
+    shared: Arc<Shared>,
+    asked: Asked,
+    keyframe: bool,
+    answered: AtomicBool,
+}
+
+impl Ticket {
+    fn answer(&self, answer: Answer) {
+        if self.answered.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if self.keyframe && matches!(answer, Ok(None)) {
+            self.shared.owes_keyframe.store(true, Ordering::Release);
+        }
+        self.shared.end(
+            answer.map(|picture| {
+                picture.map(|picture| self.asked.output(picture, false, &self.shared))
+            }),
+        );
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.answer(Err(anyhow!("the Mac's video encoder lost a picture")));
+    }
+}
+
+fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
+    let mut converter = Converter::new(plan)?;
+    let mut limit = Limit::new(plan.width, plan.height, plan.fps());
+    while let Some(job) = shared.next() {
+        // Converted pictures and options are autoreleased in part.
+        objc2::rc::autoreleasepool(|_| -> Result<()> {
+            let picture = match converter.convert(&job.image, job.overlay.as_ref()) {
+                Ok(picture) => picture,
+                Err(error) => {
+                    shared.end(Err(error));
+                    return Err(anyhow!("a picture could not be converted"));
+                }
+            };
+            let asked = Asked {
+                submitted: job.submitted,
+                presentation: job.image.captured,
+                cap: job.cap,
+            };
+            // The capture has only a few pictures to fill. This one is copied by now.
+            let Job {
+                image,
+                idr,
+                kbps,
+                cap,
+                cut,
+                ..
+            } = job;
+            drop(image);
+            let keyframe = shared.owes_keyframe.swap(false, Ordering::AcqRel) || idr;
+            match plan.control {
+                Control::Streaming => {
+                    let ticket = Ticket {
+                        shared: shared.clone(),
+                        asked,
+                        keyframe,
+                        answered: AtomicBool::new(false),
+                    };
+                    let rate = if keyframe {
+                        keyframe_kbps(kbps, cap, plan.fps())
+                    } else {
+                        kbps
+                    };
+                    session.set_kbps(rate)?;
+                    session.encode(&picture, keyframe, asked.submitted, move |answer| {
+                        ticket.answer(answer);
+                    })
+                }
+                Control::Bounded => {
+                    let made = session.set_kbps(kbps).and_then(|()| {
+                        bounded(
+                            &mut session,
+                            &mut limit,
+                            &picture,
+                            keyframe,
+                            asked,
+                            cut,
+                            shared,
+                        )
+                    });
+                    let failed = made.is_err();
+                    shared.end(made);
+                    if failed {
+                        return Err(anyhow!("a picture could not be encoded"));
+                    }
+                    Ok(())
+                }
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// The bitrate for one keyframe of the streaming control. It cuts a keyframe to about half.
+fn keyframe_kbps(kbps: u32, cap: Option<u64>, fps: f64) -> u32 {
+    let Some(cap) = cap.filter(|&cap| cap > 0) else {
+        return kbps;
+    };
+    let fits = cap as f64 * 8. * fps / STREAMING_KEYFRAME / 1000.;
+    (fits as u32).clamp((kbps / 20).max(1), kbps.max(1))
+}
+
+/// Encodes one picture and waits for it, again and coarser while it is too large.
+fn bounded(
+    session: &mut Session,
+    limit: &mut Limit,
+    picture: &objc2_core_video::CVPixelBuffer,
+    mut keyframe: bool,
+    asked: Asked,
+    cut: u64,
+    shared: &Shared,
+) -> Result<Option<Encoded>> {
+    let mut floor = limit.floor(keyframe, asked.cap);
+    let mut attempt = 0;
+    let mut before = None;
+    loop {
+        session.set_floor(floor)?;
+        let (send, answers) = mpsc::channel();
+        session.encode(picture, keyframe, asked.submitted, move |answer| {
+            let _ = send.send(answer);
+        })?;
+        let Some(made) = wait(&answers, shared)? else {
+            // Also when it only became one here: the picture it replaces was never sent.
+            if keyframe {
+                shared.owes_keyframe.store(true, Ordering::Release);
+            }
+            return Ok(None);
+        };
+        let bytes = made.bytes.len() as u64;
+        if let Some(large) = before.take() {
+            limit.compared(large, (floor, bytes));
+        }
+        if let Some(coarser) = limit.again(attempt, keyframe, floor, bytes, asked.cap, cut) {
+            tracing::debug!(bytes, cap = ?asked.cap, floor, coarser, keyframe, "a picture is too large; encoding it again");
+            butterpollo_media_policy::frame_pool::give(made.bytes);
+            before = keyframe.then_some((floor, bytes));
+            (floor, keyframe) = (coarser, true);
+            attempt += 1;
+            shared.reencoded.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        limit.sent(made.keyframe, floor, bytes, asked.cap);
+        return Ok(Some(asked.output(made, attempt > 0, shared)));
+    }
+}
+
+fn wait(answers: &mpsc::Receiver<Answer>, shared: &Shared) -> Answer {
+    loop {
+        match answers.recv_timeout(Duration::from_millis(100)) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Timeout) if !shared.stopped() => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(anyhow!("the Mac's video encoder lost a picture"));
+            }
+        }
+    }
+}
+
+/// The stream waits for this thread: it must not run on the slow cores behind other work.
+fn interactive() {
+    // SAFETY: Sets the class of the calling thread only.
+    let status = unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
+    };
+    if status != 0 {
+        tracing::debug!(status, "the encoder thread keeps its ordinary priority");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_streaming_keyframe_gets_a_lower_rate_only_where_the_cap_asks_for_it() {
+        assert_eq!(keyframe_kbps(20_000, None, 60.), 20_000);
+        // Fourteen shares or more: nothing to hold back.
+        assert_eq!(keyframe_kbps(20_000, Some(700_000), 60.), 20_000);
+        assert_eq!(keyframe_kbps(20_000, Some(280_000), 60.), 9_600);
+        assert_eq!(keyframe_kbps(20_000, Some(10), 60.), 1_000);
+        assert_eq!(keyframe_kbps(0, Some(10), 60.), 1);
+    }
+}

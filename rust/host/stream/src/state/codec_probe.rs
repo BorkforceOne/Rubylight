@@ -191,6 +191,7 @@ fn native_444_refusal(backend: &str, codec: u8) -> Option<&'static str> {
         }
         "nvenc" => butterpollo_media_policy::nvenc::sdk_444_refusal(codec),
         "qsv" => Some("Intel Quick Sync encodes 4:2:0 only; PyroWave can stream 4:4:4"),
+        "videotoolbox" => Some("This Mac streams 4:2:0 only"),
         _ => Some(butterpollo_media_policy::codec_support::AMF_NATIVE_444),
     }
 }
@@ -431,7 +432,10 @@ impl Host {
     /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
         if crate::win_bridge::hardware_stopped()
-            || !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf")
+            || !matches!(
+                *self.probed_encoder.lock().unwrap(),
+                "nvenc" | "amf" | "videotoolbox"
+            )
         {
             return;
         }
@@ -687,6 +691,10 @@ impl Host {
                 crate::win_bridge::GPU_STOPPED
             );
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
+            // The Mac host streams SDR only. Its encoder's refusal would read as a missing codec.
+            if cfg!(target_os = "macos") && hdr {
+                continue;
+            }
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
             if matches!(codec, 1 | 2) && mode == 1 {
                 outcomes.push((probed, Outcome::Disabled));
@@ -825,6 +833,7 @@ impl Host {
         let mut retry_pyrowave = None;
         if !self.stop.load(std::sync::atomic::Ordering::Acquire)
             && !crate::win_bridge::hardware_stopped()
+            && !cfg!(target_os = "macos")
         {
             let (optional, retry) = self.pass_pyrowave_probe(
                 config,

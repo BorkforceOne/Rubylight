@@ -387,6 +387,13 @@ impl Actor {
                 "This device may not start streams",
             ));
         }
+        if cfg!(target_os = "macos") {
+            return Err(error(
+                kind,
+                ErrorCode::UnsupportedSettings,
+                butterpollo_stream::MACOS_BROWSER_STREAM_UNAVAILABLE,
+            ));
+        }
         let offer = server::frame_rate_offer(&self.h.config.read().unwrap());
         let capabilities = HostCapabilities::new(server::host_probe(&self.h), offer);
         let settings = capabilities

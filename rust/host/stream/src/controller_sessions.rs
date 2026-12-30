@@ -653,16 +653,28 @@ fn prepare_with_timeout(
         }
         pads.send(event);
     }
+    // On a Mac another author's app makes the controllers, in a quarter of a second when it works.
+    let timeout = if cfg!(target_os = "macos") {
+        timeout.min(Duration::from_secs(3))
+    } else {
+        timeout
+    };
     let ready = pads.wait_ready(mask, timeout);
     if ready {
         prepared.vhf_xbox = pads.prepared_vhf_xbox(mask);
     }
     let refused = !ready && pads.refused_for_good();
+    let keep_late = keep_late || cfg!(target_os = "macos");
     let late = !ready && keep_late && pads.may_come(mask);
     pads.park();
     // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
     drop(pads);
+    if !ready && !late && cfg!(target_os = "macos") {
+        // That app is missing or does not work. The stream starts with keyboard and mouse, its
+        // card says what is wrong, and a controller in use is tried again.
+        return Ok(None);
+    }
     if refused {
         bail!(NEEDS_ADMINISTRATOR);
     }
@@ -699,6 +711,7 @@ mod tests {
     use super::*;
     use butterpollo_session::session::Role;
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn another_clients_parked_controllers_are_released_when_a_client_connects() {
         let f = crate::state::test_support::Fixture::new();
@@ -738,6 +751,7 @@ mod tests {
     /// app that starts its own .exe and a Nucleus Co-op launch of the Steam game do not. The
     /// answer reaches the pool through [`acquire_for`], and the client's parked controllers are
     /// not handed to a launch with the other answer.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn controllers_know_whether_the_launch_starts_through_steam() {
         use butterpollo_session::{session::Seat, state::App, steam};
@@ -817,6 +831,7 @@ mod tests {
     /// #164 / H3: a running game's owner keeps its parked player-1 pad while reconnecting even
     /// if a guest device connects meanwhile, whereas a profile change unplugs the old pad before
     /// opening the replacement.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn running_app_owner_keeps_parked_controllers_when_guest_connects() {
         let f = crate::state::test_support::Fixture::new();
@@ -871,6 +886,7 @@ mod tests {
 
     /// #56: a desktop stream's parked controller held XInput slot 0, and the
     /// background game that started next read it instead of the player's.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn parked_controllers_are_released_for_a_nucleus_launch_and_held_ones_stay() {
         let f = crate::state::test_support::Fixture::new();
@@ -977,6 +993,25 @@ mod tests {
         assert!(prepare(&f.host, &launch, "16:1:4096:0").is_err());
     }
 
+    /// A handheld could not start a stream at all on a Mac without the separate app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_launch_goes_on_without_controllers_when_the_mac_has_no_helper_app() {
+        if butterpollo_win_io::input::check_controller("auto").is_ok() {
+            eprintln!("skipped: this Mac has MacUSBIP, and the test would attach a controller");
+            return;
+        }
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let started = std::time::Instant::now();
+        assert!(prepare(&f.host, &launch, "0:1:4096:0").unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(6), "it waited");
+        assert!(!f.host.controller_sessions.has_entries());
+        let warnings = launch.warnings.snapshot();
+        let said = warnings.iter().find(|w| w.code == "input_gamepad");
+        assert!(said.is_some_and(|w| w.message.contains("MacUSBIP")));
+    }
+
     #[test]
     fn a_device_that_may_only_watch_starts_without_its_controllers() {
         let f = crate::state::test_support::Fixture::new();
@@ -1002,6 +1037,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn prepared_controllers_guard_unplugs_on_drop_and_unplug_device_clears_all_roles() {
         let f = crate::state::test_support::Fixture::new();
@@ -1072,6 +1108,7 @@ mod tests {
 
     /// Lifting the lock screen's curtain takes up to 4.4 s. In the pads' own time it used up the
     /// 1.2 s stock Moonlight's have, and they were thrown away.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_launch_raises_the_sign_in_screen_before_it_asks_for_new_controllers() {
         let f = crate::state::test_support::Fixture::new();
@@ -1133,10 +1170,15 @@ mod tests {
         let prepare =
             |keep_late| prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, keep_late, || ());
         assert!(prepare(true).unwrap().is_some());
-        assert!(prepare(false).is_err(), "Nightjar's never goes on without");
+        if cfg!(target_os = "macos") {
+            assert!(prepare(false).unwrap().is_some(), "a Mac's always goes on");
+        } else {
+            assert!(prepare(false).is_err(), "Nightjar's never goes on without");
+        }
         gate.open();
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn acquire_wakes_registered_control_socket_for_abandoned_launch_expiry() {
         let f = crate::state::test_support::Fixture::new();

@@ -100,6 +100,9 @@ fn change(generation: u64, previous: &Topology, desired: &Topology) -> Mutation 
         resource: "child-rdp-panel".into(),
         #[cfg(target_os = "linux")]
         resource: "linux-private-panel".into(),
+        // Work never starts on macOS, so no journal holds this name.
+        #[cfg(target_os = "macos")]
+        resource: "unavailable-panel".into(),
         previous: serde_json::json!(previous.displays()),
         desired: serde_json::json!(desired.displays()),
     }
@@ -185,6 +188,8 @@ impl DesktopServices {
             }
             #[cfg(target_os = "linux")]
             return self.private_desktop_closed();
+            #[cfg(target_os = "macos")]
+            anyhow::bail!("Work display recovery isn't available on macOS yet.");
         };
         let (current, _) = self
             .snapshot(&session)
@@ -382,7 +387,7 @@ mod tests {
             let [panel] = after.displays() else {
                 panic!("one panel");
             };
-            let height = if for_game && cfg!(windows) {
+            let height = if for_game && !cfg!(target_os = "linux") {
                 to.1
             } else {
                 to.1 & !1

@@ -113,6 +113,35 @@ fn a_probe_stopped_before_it_starts_starts_no_worker() {
     let error = pyrowave_with(&Config::default(), &|| true, &DummyLauncher).unwrap_err();
     assert!(error.is::<Interrupted>());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_codec_probes_finish_without_spawning_helpers() {
+    let error = pyrowave_with(&Config::default(), &|| false, &DummyLauncher).unwrap_err();
+    assert!(error.is::<NoUsableMode>(), "{error:#}");
+    let mode = Negotiated {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        bitrate_kbps: 20_000,
+        codec: 1,
+        chroma_packing: rubylight_protocol::packed444::VERSION,
+        ..Default::default()
+    };
+    let error = packed_with(&Config::default(), &mode, &|| false, &DummyLauncher).unwrap_err();
+    assert!(
+        error.to_string().contains("macOS"),
+        "expected macOS refusal, got: {error:#}"
+    );
+    let outcome = check_with(
+        &Config::default(),
+        butterpollo_media_policy::graphics_check::cases(1)[0],
+        &|| false,
+        &DummyLauncher,
+    )
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+}
 fn warnings(check: impl FnOnce()) -> String {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("probe.log");

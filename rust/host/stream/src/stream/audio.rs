@@ -155,6 +155,9 @@ fn route_upkeep(
 ) -> String {
     match route.maintain_default() {
         Ok(()) => warnings.clear("audio_default"),
+        #[cfg(target_os = "macos")]
+        Err(error) => warnings.set("audio_default", format!("Could not keep the Mac quiet ({error:#}); it may play the stream's sound too. Check the sound output in System Settings.")),
+        #[cfg(not(target_os = "macos"))]
         Err(error) => warnings.set("audio_default", format!("Could not keep the streaming playback device as default ({error:#}); game audio may go to another device. Check the Windows default playback device.")),
     }
     match route.capture_sink(config) {
@@ -657,7 +660,7 @@ impl Media {
                     // driver reset, format change or temporary disconnect.
                     if capture.is_none() && (!private_game || !sink.is_empty()) {
                         let formatted = route.set_channels(capture_channels);
-                        #[cfg(target_os = "linux")]
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
                         let opened =
                             route.open_capture(capture_channels, target_rate, &sink, trace);
                         #[cfg(windows)]
@@ -673,13 +676,22 @@ impl Media {
                                 // Loopback maps whatever its mix format has to it.
                                 let device =
                                     opened.as_ref().map_or(applied, |value| value.source().0);
-                                match surround_shortfall(
+                                let shortfall = surround_shortfall(
                                     capture_channels,
                                     device,
                                     client_channels,
                                     private_game,
                                     s.launch.guest().is_some(),
-                                ) {
+                                )
+                                .map(|message| {
+                                    // No other device would change what macOS gives a capture.
+                                    if cfg!(target_os = "macos") {
+                                        "A Mac streams its sound in stereo.".to_owned()
+                                    } else {
+                                        message
+                                    }
+                                });
+                                match shortfall {
                                     Some(message) => {
                                         s.launch.warnings.set("audio_surround", message)
                                     }
@@ -695,7 +707,13 @@ impl Media {
                                     source_channels = value.source().0,
                                     source_mask = %format_args!("{:#x}", value.source().1),
                                     event_driven = value.event_driven(),
-                                    backend = if cfg!(windows) { "WASAPI" } else { "PipeWire" },
+                                    backend = if cfg!(windows) {
+                                        "WASAPI"
+                                    } else if cfg!(target_os = "macos") {
+                                        "ScreenCaptureKit"
+                                    } else {
+                                        "PipeWire"
+                                    },
                                     "audio capture started"
                                 );
                                 capture = Some(value);
@@ -706,7 +724,16 @@ impl Media {
                             Err(error) => {
                                 let detail = format!("{error:#}");
                                 if audio_error.as_ref() != Some(&detail) {
-                                    s.launch.warnings.set("audio_capture", format!("Audio capture failed ({detail}); sending silence while retrying. Check that the playback device is available and reconnect if it does not recover."));
+                                    let message = if cfg!(target_os = "macos") {
+                                        format!(
+                                            "Audio capture failed ({detail}); sending silence while retrying. Check in System Settings, Privacy & Security that Rubylight may record the screen and system audio, and reconnect if it does not recover."
+                                        )
+                                    } else {
+                                        format!(
+                                            "Audio capture failed ({detail}); sending silence while retrying. Check that the playback device is available and reconnect if it does not recover."
+                                        )
+                                    };
+                                    s.launch.warnings.set("audio_capture", message);
                                     audio_error = Some(detail);
                                 }
                             }

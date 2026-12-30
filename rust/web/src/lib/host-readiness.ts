@@ -1,4 +1,4 @@
-import { linuxHost } from './platform';
+import { linuxHost, windowsHost, macHost, posixHost } from './platform';
 import type { Metadata, PowerStatus } from './api';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger';
@@ -52,6 +52,10 @@ const CAPTURE: Record<string, string> = {
   amd: 'AMD Direct Capture',
 };
 
+const ENCODER_HELP = macHost
+  ? undefined
+  : 'Check Video encoder and Graphics card in Encoder settings: Automatic suits most PCs. If both are right, update or reinstall the graphics driver.';
+
 function encoder(meta: Metadata): Check {
   const base = { id: 'encoder', title: 'Video encoder', href: '/settings/picture', settings: 'Encoder settings' };
   const status = meta.encoder_status;
@@ -61,7 +65,7 @@ function encoder(meta: Metadata): Check {
       ...base, tone: 'danger', state: 'Retrying', blocking: true,
       headline: 'The video encoder can’t start',
       text: 'The video encoder could not start. Rubylight keeps retrying.',
-      help: 'Check Video encoder and Graphics card in Encoder settings: Automatic suits most PCs. If both are right, update or reinstall the graphics driver.',
+      help: ENCODER_HELP,
       detail: warning.message,
     };
   }
@@ -82,7 +86,7 @@ function encoder(meta: Metadata): Check {
       blocking: true,
       headline: 'No video encoder',
       text: 'No video encoder available. Rubylight keeps retrying.',
-      help: 'Check Video encoder and Graphics card in Encoder settings: Automatic suits most PCs. If both are right, update or reinstall the graphics driver.',
+      help: ENCODER_HELP,
     };
   }
   const full = yuv444(status.yuv444);
@@ -121,7 +125,7 @@ function virtualDisplay(meta: Metadata): Check {
   if (driver.ready) {
     return on
       ? { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: 'Streams use a virtual display.' }
-      : { ...base, tone: 'neutral', state: 'Off', headline: 'Off', text: 'The driver is ready. Streams use a physical display.' };
+      : { ...base, tone: 'neutral', state: 'Off', headline: 'Off', text: macHost ? 'Streams use a physical display.' : 'The driver is ready. Streams use a physical display.' };
   }
   if (driver.capable) {
     return {
@@ -177,14 +181,17 @@ function capture(meta: Metadata): Check {
   const backend = status.configured_backend || 'auto';
   const method = backend === 'auto'
     ? 'Rubylight picks the capture method by itself.'
-    : !linuxHost && backend === 'idd-push'
+    : windowsHost && backend === 'idd-push'
       ? `Prefers ${CAPTURE[backend]} on Rubylight virtual displays, with Windows capture as fallback.`
       : `Uses ${CAPTURE[backend] ?? 'the configured capture method'}.`;
   if (status.error) {
     return {
       ...base, tone: 'danger', state: 'Error', blocking: true, headline: 'Displays can’t be read',
-      text: linuxHost ? 'The desktop did not list any displays.' : "Windows didn't list this PC's displays.", detail: status.error,
+      text: posixHost ? 'The desktop did not list any displays.' : "Windows didn't list this PC's displays.", detail: status.error,
     };
+  }
+  if (status.permission) {
+    return { ...base, tone: 'danger', state: 'Not allowed', blocking: true, headline: 'macOS doesn’t allow streaming yet', text: status.permission };
   }
   const displays = monitors(meta);
   if (displays && status.game_mode) {
@@ -251,7 +258,7 @@ const WARNING_TITLES: Record<string, string> = {
   codec_support: 'Codecs missing',
   games_uncapped: 'No frame limiter for games',
   pyrowave_check: 'Codecs missing',
-  firewall_blocked: linuxHost ? 'A firewall blocks Rubylight' : 'Windows Firewall blocks Rubylight',
+  firewall_blocked: posixHost ? 'A firewall blocks Rubylight' : 'Windows Firewall blocks Rubylight',
   webrtc_server: 'Browser streaming can’t start',
   update_failed: 'The automatic update failed',
   display_driver_not_updated: 'The virtual display driver is not set up for this version',
@@ -286,7 +293,7 @@ export const warningKey = (warning: { code: string; message: string }) => `${war
 
 /** The checks; with the wake status, also whether devices can wake this PC. */
 export function hostChecks(metadata: Metadata, power?: PowerStatus | null): Check[] {
-  const wake = power ? wakeCheck(power) : null;
+  const wake = power && !macHost ? wakeCheck(power) : null;
   return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata), ...(wake ? [wake] : [])];
 }
 

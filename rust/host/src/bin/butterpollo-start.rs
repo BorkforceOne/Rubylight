@@ -5,7 +5,7 @@ fn main() {
     let result = butterpollo_win_io::launcher::run(
         butterpollo_stream::state::Host::reset_credentials_in_profile,
     );
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     let result = butterpollo_win_io::launcher::run();
     if let Err(error) = result {
         butterpollo_win_io::launcher::show_error(&format!("{error:#}"));

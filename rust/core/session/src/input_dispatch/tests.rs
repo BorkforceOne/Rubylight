@@ -136,7 +136,7 @@ pub(super) fn recording() -> Injector {
         reject_virtual: false,
     })
 }
-/// Tests for the primary button and modifiers share process-wide held state.
+/// Tests for the primary button, button 5 and modifiers share process-wide held state.
 fn shared_controls() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock()

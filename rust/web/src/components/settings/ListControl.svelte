@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { windowsHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
@@ -97,7 +97,7 @@
           />
         </label>
         <div class="command-foot">
-          {#if !linuxHost || row.elevated}
+          {#if windowsHost || row.elevated}
             <label class="check">
               <input
                 type="checkbox"
@@ -143,7 +143,7 @@
           />
         </label>
         <div class="command-foot">
-          {#if !linuxHost || row.elevated}
+          {#if windowsHost || row.elevated}
             <label class="check">
               <input
                 type="checkbox"

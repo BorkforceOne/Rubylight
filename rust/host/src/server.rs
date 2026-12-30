@@ -302,12 +302,16 @@ enum ExitAction {
 }
 
 pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     anyhow::ensure!(
         !butterpollo_win_io::process::elevated()?,
         "Start Rubylight as your desktop user. The host cannot run as root."
     );
     let supervised = args.service_stop_source.is_some();
+    anyhow::ensure!(
+        !cfg!(target_os = "macos") || !supervised,
+        "A host service isn't available on macOS."
+    );
     let stop_signal =
         butterpollo_win_io::process::StopSignal::new(args.service_stop_source.as_deref())?;
     let directory = match &args.config_dir {
@@ -324,6 +328,9 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         };
         butterpollo_stream::timing_record::set_directory(resolved);
     }
+    // Before anything reads or changes the profile.
+    #[cfg(target_os = "macos")]
+    butterpollo_win_display::display_recovery::own(&directory)?;
     let startup_writer = StartupWriter::new();
     {
         use tracing_subscriber::prelude::*;
@@ -440,6 +447,24 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// Ends the streams once another user has the screen.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stop_inactive_login(h: &state::Shared) -> impl Fn() + Send + 'static {
+    let host = Arc::downgrade(h);
+    move || {
+        butterpollo_win_io::input::UsbipDriver::revoke();
+        if let Some(host) = host.upgrade() {
+            let canceled = host
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .request_stop(None);
+            drop(canceled);
+            tracing::info!("the graphical login became inactive, stopping its streams");
+        }
+    }
+}
+
 /// The boot service has no desktop environment. Let systemd supply it on
 /// the next start, once the last game (including a paused game) has ended.
 #[cfg(target_os = "linux")]
@@ -485,6 +510,8 @@ async fn run_logged(
     crash_reporting: Option<anyhow::Error>,
     display_recovery: Option<anyhow::Error>,
 ) -> Result<ExitAction> {
+    #[cfg(target_os = "macos")]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     if let Some((path, error)) = unusable_log {
         tracing::warn!(
             path = %path.display(),
@@ -515,12 +542,16 @@ async fn run_logged(
         );
     }
     // A service give-up episode from an earlier run shows once here.
-    surface_service_restart_limit(&h);
+    if !cfg!(target_os = "macos") {
+        surface_service_restart_limit(&h);
+    }
     // Games a host that stopped mid-suspend left frozen run again first.
     crate::suspend_recovery::at_start(&h.directory);
     // Once logging runs: an unreadable file says so.
     butterpollo_win_display::display_arrangement::initialize_remembered(&h.directory);
-    if let Err(error) = butterpollo_win_io::audio_app_route::recover(&h.directory) {
+    if !cfg!(target_os = "macos")
+        && let Err(error) = butterpollo_win_io::audio_app_route::recover(&h.directory)
+    {
         tracing::warn!(
             error = format!("{error:#}"),
             "game audio devices from an interrupted stream were not all restored; retrying"
@@ -539,15 +570,21 @@ async fn run_logged(
     }
     // NVIDIA's power profile for this executable before any GPU device opens in this process: the
     // driver reads it when the process first loads there, and NVENC at idle clocks encodes slower.
-    let nvidia_config = h.config.read().unwrap().clone();
     // The driver panel controls the settings of the GPU the host streams from: Radeon's or
-    // NVIDIA's. It is chosen once per host start.
-    let panel_driver = tokio::task::spawn_blocking(move || {
-        butterpollo_win_graphics::nvidia_profile::apply_configured(&nvidia_config);
-        butterpollo_win_graphics::capture::panel_driver(&nvidia_config)
-    })
-    .await
-    .unwrap_or_default();
+    // NVIDIA's. It is chosen once per host start. A Mac has neither.
+    let panel_driver = if cfg!(target_os = "macos") {
+        None
+    } else {
+        let nvidia_config = h.config.read().unwrap().clone();
+        Some(
+            tokio::task::spawn_blocking(move || {
+                butterpollo_win_graphics::nvidia_profile::apply_configured(&nvidia_config);
+                butterpollo_win_graphics::capture::panel_driver(&nvidia_config)
+            })
+            .await
+            .unwrap_or_default(),
+        )
+    };
     // With the NVIDIA component installed, the GPU and driver are asked which image enhancements
     // they offer, after the power profile, off startup's path: serverinfo and the console read
     // the answer. An adapter from an earlier host version is replaced first.
@@ -558,16 +595,18 @@ async fn run_logged(
     // Radeon settings a crashed run left changed are put back by the Radeon worker thread, which
     // owns every later Radeon write too and queues them behind the recovery. Startup does not
     // wait for it, and with no journal it never touches ADLX. The worker logs failures and retries.
-    tracing::info!(
-        driver = panel_driver.name(),
-        "the driver settings panel controls this GPU maker's driver"
-    );
-    if let Err(error) = radeon_session::start(&h.radeon, &h.directory, panel_driver) {
-        tracing::error!(
-            error = %error,
+    if let Some(panel_driver) = panel_driver {
+        tracing::info!(
             driver = panel_driver.name(),
-            "the driver settings worker could not start; settings from an interrupted session stay in the journal"
+            "the driver settings panel controls this GPU maker's driver"
         );
+        if let Err(error) = radeon_session::start(&h.radeon, &h.directory, panel_driver) {
+            tracing::error!(
+                error = %error,
+                driver = panel_driver.name(),
+                "the driver settings worker could not start; settings from an interrupted session stay in the journal"
+            );
+        }
     }
     // Where RTSS is missing, the NVIDIA driver holds games to the stream's rate instead.
     #[cfg(windows)]
@@ -584,11 +623,13 @@ async fn run_logged(
     // What a Nucleus Co-op session left for the user at the console when an
     // earlier host stopped mid-session is put back before a stream can start
     // a new one.
-    service_tasks::restore_nucleus_at_start(
-        supervised,
-        &h.directory,
-        butterpollo_win_io::service::restore_nucleus_layers,
-    );
+    if !cfg!(target_os = "macos") {
+        service_tasks::restore_nucleus_at_start(
+            supervised,
+            &h.directory,
+            butterpollo_win_io::service::restore_nucleus_layers,
+        );
+    }
     let installed = butterpollo_win_io::service::is_installed_host(&h.directory);
     // The service's settings, keys, backups, state and crash dumps: SYSTEM and Administrators only,
     // also after a profile was copied in or restored from a backup.
@@ -612,9 +653,11 @@ async fn run_logged(
     if installed && let Err(error) = butterpollo_session::port_file::write(&h.directory, &ports) {
         tracing::warn!(error = %format!("{error:#}"), "the port could not be saved for Start Rubylight");
     }
-    if let Err(error) = butterpollo_win_graphics::vulkan::reconcile(
-        h.config.read().unwrap().boolean("vulkan_hdr_layer", true),
-    ) {
+    if !cfg!(target_os = "macos")
+        && let Err(error) = butterpollo_win_graphics::vulkan::reconcile(
+            h.config.read().unwrap().boolean("vulkan_hdr_layer", true),
+        )
+    {
         tracing::warn!(%error, "Vulkan HDR registration could not be reconciled");
     }
     let bind = network::bind_address(&h.config.read().unwrap(), args.bind)?;
@@ -634,7 +677,9 @@ async fn run_logged(
     let port_forward = network::port_forward(h.clone(), bind);
     let internet_play = internet_play::start(h.clone(), bind);
     let invite_sweep = invites::start(h.clone());
-    let (tray, actions) = if args.no_tray || !h.config.read().unwrap().boolean("system_tray", true)
+    let (tray, actions) = if cfg!(target_os = "macos")
+        || args.no_tray
+        || !h.config.read().unwrap().boolean("system_tray", true)
     {
         (None, None)
     } else {
@@ -665,19 +710,7 @@ async fn run_logged(
         wait_for_desktop(&h)?;
         None
     } else {
-        let host = Arc::downgrade(&h);
-        let watch = butterpollo_win_io::process::SeatWatch::start(move || {
-            butterpollo_win_io::input::UsbipDriver::revoke();
-            if let Some(host) = host.upgrade() {
-                let canceled = host
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .request_stop(None);
-                drop(canceled);
-                tracing::info!("the graphical login became inactive, stopping its streams");
-            }
-        });
+        let watch = butterpollo_win_io::process::SeatWatch::start(stop_inactive_login(&h));
         if butterpollo_win_io::process::boot::needs_seat() {
             Some(watch.context("The boot service requires an active local desktop")?)
         } else {
@@ -686,6 +719,12 @@ async fn run_logged(
             }).ok()
         }
     };
+    #[cfg(target_os = "macos")]
+    let _seat = butterpollo_win_io::process::SeatWatch::start(stop_inactive_login(&h))
+        .inspect_err(
+            |error| tracing::warn!(%error, "switching to another user does not end streams"),
+        )
+        .ok();
     let media = stream::Media::new(h.clone(), bind)?;
     #[cfg(windows)]
     log_encoder_gpu_check();
@@ -798,7 +837,7 @@ async fn run_logged(
     // overrides the installer's allow rule: say so rather than leave users to
     // open ports by hand. Only a host listening on the network is affected.
     // The console shows it as a host warning; setting it logs it.
-    if bind.is_unspecified() {
+    if !cfg!(target_os = "macos") && bind.is_unspecified() {
         let h = h.clone();
         std::thread::spawn(move || {
             let Ok(program) = std::env::current_exe() else {
@@ -836,6 +875,13 @@ async fn run_logged(
             butterpollo_stream::usb_doctor::check_driver(&h);
         });
     }
+    // A host that crashed can have left controllers attached. Removing one can take
+    // seconds, so the start does not wait for it.
+    #[cfg(target_os = "macos")]
+    {
+        let h = h.clone();
+        std::thread::spawn(move || butterpollo_stream::gamepad_driver::look(&h));
+    }
     // Only this host gets a successor when Windows moves the console to another session.
     if supervised {
         butterpollo_win_io::process::serve_console();
@@ -845,7 +891,9 @@ async fn run_logged(
     // also sends the end-session messages at sign-out to this host, which runs with SYSTEM's
     // token, is unverified; without them a sign-out ends the host as before.
     let session_end = std::sync::Arc::new(session_end::SessionEnd::default());
-    let session_end_watch = {
+    let session_end_watch = if cfg!(target_os = "macos") {
+        None
+    } else {
         let session_end = session_end.clone();
         butterpollo_win_io::session_end::SessionEndWatch::start(move |ending| {
             tracing::info!(
@@ -864,16 +912,23 @@ async fn run_logged(
                     "the host had not finished with its clients, displays and virtual input devices when the session's end went on"
                 );
             }
-        })
-    };
-    let session_end_watch = session_end_watch
-        .inspect_err(|error| {
+        }).inspect_err(|error| {
             tracing::warn!(%error, "session end notifications are unavailable. Clients will disconnect on timeout")
         })
-        .ok();
+        .ok()
+    };
+    #[cfg(target_os = "macos")]
+    let terminate = terminate.recv();
+    #[cfg(not(target_os = "macos"))]
+    let terminate = std::future::pending::<Option<()>>();
     let mut session_ended = false;
     let stop_source: Option<&'static str>;
     let outcome: Result<()> = tokio::select! {
+        _=terminate=>{
+            tracing::info!("SIGTERM received; host shutting down");
+            stop_source = Some("sigterm");
+            Ok(())
+        },
         signal=tokio::signal::ctrl_c()=>{
             match signal {
                 Ok(()) => {
@@ -1007,7 +1062,8 @@ async fn run_logged(
     let releasing = h.clone();
     if !displays_then_devices(
         |step| left(session_end.time_for(step)),
-        h.has_displays_to_release()
+        // On macOS one that a finished stream used may still be on its way out.
+        (cfg!(target_os = "macos") || h.has_displays_to_release())
             .then_some(move || releasing.release_displays_for_shutdown()),
         butterpollo_win_io::input::remove_virtual_devices_at_host_end,
     )

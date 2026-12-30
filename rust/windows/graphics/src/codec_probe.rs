@@ -26,8 +26,10 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// A packed probe takes about 0.4 s per mode; a hardware encoder call over 2 s
 /// has hung. PyroWave's Vulkan probe takes about 2 s when healthy and is not
 /// judged.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const HANG: Duration = Duration::from_secs(2);
 const FLAGS: u32 = 0x0780_0000;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const STATUS_DLL_INIT_FAILED: u32 = 0xC000_0142;
 
 /// The probe could not run in the signed-in user's session yet: nobody is
@@ -108,6 +110,7 @@ impl Crashed {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn early_exit(code: u32) -> anyhow::Error {
     let message = format!("optional codec probe exited before replying (0x{code:08x})");
     if code == STATUS_DLL_INIT_FAILED {
@@ -119,6 +122,7 @@ fn early_exit(code: u32) -> anyhow::Error {
 /// A pipe that breaks before the reply means the worker ended. Its exit code
 /// says how; the pipe's own error ("The pipe has been ended") said neither,
 /// which left issue #94 without the code of the fault.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn ended(worker: &dyn UserChild, error: anyhow::Error) -> anyhow::Error {
     match worker.wait(Duration::from_secs(1)) {
         Ok(code) => early_exit(code),
@@ -129,9 +133,11 @@ fn ended(worker: &dyn UserChild, error: anyhow::Error) -> anyhow::Error {
 /// or before the request. A worker still running [`HANG`] after it when a
 /// stream stops it may hold an encoder call that hung, and the stream opens
 /// the encoder at once: that is warned about.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn hang_watch(packed: Option<&Negotiated>) -> Option<Instant> {
     packed.map(|_| Instant::now())
 }
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn check_worker(
     exit_code: Option<u32>,
     now: Instant,
@@ -322,7 +328,27 @@ fn run(
     }
 }
 
+/// The other probes ask about modes macOS does not have here yet; no helper process is needed
+/// to say so.
+#[cfg(target_os = "macos")]
+fn ask(request: &Request, stop: &dyn Fn() -> bool, _: &dyn UserLauncher) -> Result<Reply> {
+    if stop() {
+        return Err(Interrupted.into());
+    }
+    Ok(if request.check.is_some() {
+        Reply::Error {
+            message: "This video mode isn't available on macOS yet".into(),
+        }
+    } else {
+        Reply::Done {
+            flags: 0,
+            errors: vec!["This video mode isn't available on macOS yet".into()],
+        }
+    })
+}
+
 /// Starts a child, hands it `request` and returns its answer.
+#[cfg(not(target_os = "macos"))]
 fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
     #[cfg(target_os = "linux")]
     crate::device_loss::DeviceLost::check()?;
@@ -637,7 +663,7 @@ fn end_without_teardown(open: Vec<Encoder>) -> ! {
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::process_info::exit_worker();
     #[cfg(windows)]
     std::process::exit(0)

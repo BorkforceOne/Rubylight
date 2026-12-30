@@ -407,7 +407,7 @@ mod opt_tests {
     #[test]
     fn tune_never_blocks_when_current_app_is_held_and_applies_background_updates() {
         let f = crate::state::test_support::Fixture::new();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let display = butterpollo_win_graphics::capture::Display::default();
         #[cfg(windows)]
         let display = butterpollo_win_graphics::capture::Display {

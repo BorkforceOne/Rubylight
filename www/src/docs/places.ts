@@ -36,6 +36,7 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
       ['docs/getting-started.md', 'Install and first stream'],
       ['docs/linux.md', 'Stream from Linux'],
       ['docs/linux-install.md', 'Install on Linux'],
+      ['docs/macos.md', 'Stream from a Mac'],
     ],
     'everyday-use': [
       ['docs/everyday-use.md', 'Games, devices and sharing'],

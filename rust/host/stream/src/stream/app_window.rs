@@ -62,6 +62,12 @@ impl AppWindow {
         settings: Settings,
         first_wait: Duration,
     ) -> std::io::Result<Self> {
+        if cfg!(target_os = "macos") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Window capture isn't available on macOS yet.",
+            ));
+        }
         tracing::info!(
             client = %s.launch.client.name,
             exe = ?settings.exe,

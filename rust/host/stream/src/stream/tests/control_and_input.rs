@@ -501,6 +501,15 @@ fn enet_control_answers_from_the_address_the_client_reached() {
         ..Default::default()
     };
     let addresses = butterpollo_win_io::net::unicast_addresses().unwrap();
+    // Include loopback so a Mac with one LAN address can exercise source pinning too.
+    #[cfg(target_os = "macos")]
+    let addresses = [
+        std::net::Ipv4Addr::LOCALHOST.into(),
+        std::net::Ipv6Addr::LOCALHOST.into(),
+    ]
+    .into_iter()
+    .chain(addresses)
+    .collect::<Vec<std::net::IpAddr>>();
     // A client address that reaches another address of this PC.
     let pair = addresses.iter().find_map(|&client_ip| {
         addresses.iter().find_map(|&reached| {
@@ -511,6 +520,17 @@ fn enet_control_answers_from_the_address_the_client_reached() {
             (client_ip != reached && client_ip.is_ipv6() == reached.is_ipv6()).then_some(())?;
             client.send_to(b"ping", host.local_addr().ok()?).ok()?;
             host.recv_from(&mut [0u8; 16]).ok()?;
+            // A tunnel can deliver the ping yet drop even an explicitly bound reply.
+            // Require a working round trip before testing the wildcard host's pin.
+            #[cfg(target_os = "macos")]
+            {
+                client
+                    .set_read_timeout(Some(Duration::from_millis(300)))
+                    .ok()?;
+                host.send_to(b"pong", client.local_addr().ok()?).ok()?;
+                let (_, from) = client.recv_from(&mut [0u8; 16]).ok()?;
+                (from == host.local_addr().ok()?).then_some(())?;
+            }
             Some((client_ip, reached))
         })
     });

@@ -2,7 +2,6 @@
 //! is a fake. The host, its sessions and the media sockets are real.
 use super::*;
 use crate::{
-    process::RunningApp,
     state::test_support::Fixture,
     workstation::games::fake::{PICTURE, Pc, SOUND, World},
 };
@@ -527,8 +526,10 @@ fn a_refusal_opens_nothing_and_touches_no_other_stream() {
 }
 
 /// The game reads every controller of the PC's own session, also one that waits for a device.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_stream_that_is_over_gives_up_its_controller_and_an_interrupted_one_keeps_it() {
+    use crate::process::RunningApp;
     let none = Default::default();
     for (player, runs, waits) in [
         // Its app was closed, so nothing calls that device back.

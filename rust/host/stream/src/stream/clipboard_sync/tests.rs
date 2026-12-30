@@ -659,7 +659,7 @@ fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
     );
 
     // Host-copied file -> KIND_FILES offer when files_read is true.
-    let tmp_dir = std::env::temp_dir().join(format!(
+    let tmp_dir = crate::state::test_support::test_temp_dir().join(format!(
         "rl-clip-sync-test-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()

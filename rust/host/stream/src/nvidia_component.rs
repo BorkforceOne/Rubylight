@@ -344,6 +344,9 @@ impl Drop for JobGuard {
 /// The user's download: refused during a stream, whose bandwidth it would
 /// take, and on a PC without an NVIDIA GPU.
 pub fn install(h: &Shared) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        return Err("The NVIDIA component isn't available on macOS.".into());
+    }
     if !nvidia_gpu() {
         return Err("This PC has no NVIDIA graphics card.".into());
     }
@@ -363,6 +366,9 @@ pub fn install(h: &Shared) -> Result<(), String> {
 /// Forgets the component and deletes its files; refused during a stream,
 /// which may have it loaded.
 pub fn remove(h: &Shared) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        return Err("The NVIDIA component isn't available on macOS.".into());
+    }
     if crate::updater::streaming(h) {
         return Err("End the stream first: it may be using the NVIDIA components.".into());
     }
@@ -412,6 +418,9 @@ fn exists(path: &Path) -> Result<bool> {
 /// checked and asked what the GPU and driver offer, and an earlier version's
 /// adapter is kept while this version's is fetched ([`update`]).
 pub fn start(h: &Shared) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let h = h.clone();
     tokio::spawn(async move {
         // Held from the first step: a download the user starts meanwhile

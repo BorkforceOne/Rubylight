@@ -773,7 +773,16 @@ mod tests {
         // on block 0 returns Err and aborts block 1 immediately.
         let mut fatal_sender = test_inline_sender(&session, None);
         seed_streaming(&mut fatal_sender, 2, 400 * 1008);
+        #[cfg(any(windows, target_os = "linux"))]
         let invalid_peer: SocketAddr = "[::1]:12345".parse().unwrap();
+        // Darwin can report the family mismatch as a transient route error.
+        // A connected UDP socket refuses sendto with EISCONN instead.
+        #[cfg(target_os = "macos")]
+        let invalid_peer = {
+            let peer = receiver.local_addr().unwrap();
+            socket.connect(peer).unwrap();
+            peer
+        };
         let res = fatal_sender.push_sliced_unit(
             &session,
             &f.host,

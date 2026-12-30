@@ -134,6 +134,17 @@ This table has the areas whose files are named differently, and what their heade
 | Packages, installer and updates | `packaging/linux/package.sh`, `packaging/linux/install.sh`, `rust/host/stream/src/updater/package.rs`, `rust/host/src/bin/rubylight-update.rs`; `packaging/linux/check-package.sh` tries a package in a container. |
 | Build and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
 
+### macOS host
+
+| Change | Start here |
+| --- | --- |
+| What a Mac host can do | [Stream from a Mac](macos.md). `rust/mac/graphics/src/capture.rs`, `rust/mac/graphics/src/encoder.rs` and `rust/mac/io/src/input.rs` refuse by name what is missing. |
+| Processes, folders and IPC | `rust/mac/io/src/process.rs`, `rust/mac/io/src/user_folder.rs`, `rust/mac/io/src/ipc.rs`. Files that need no change come from `rust/linux/io` by `#[path]`. |
+| Sound | Capture: `rust/mac/io/src/audio.rs` and `audio/capture.rs`. Keeping the Mac quiet: `rust/mac/io/src/audio_route.rs` and `audio_route/mute.rs`, over the devices in `core_audio.rs`. `cargo test -p rubylight-mac-io audio`; the live check is the ignored `live_output_is_muted_and_changed`. |
+| Controllers | `rust/mac/io/src/input/gamepads.rs` (each client controller as a USB DualSense, attached aside) over `rust/mac/io/src/input/usb_helper.rs` (finding and checking MacUSBIP, one watched helper process per device, clean-up after a crashed host). The pad is `rust/core/input-policy/src/dualsense.rs` with `hid_only`. Status for the console: `rust/host/stream/src/gamepad_driver/macos.rs`. `cargo test -p rubylight-mac-io input::gamepads input::usb_helper`; the live check is the ignored `live_a_dualsense_attaches_plays_and_leaves`, which wakes the screen. |
+| Displays and network | `rust/mac/display/src/cg.rs`, `rust/mac/io/src/net/interfaces.rs` and `rust/transport/src/linux.rs`, which serves both systems. |
+| Console and check | `rust/web/src/lib/platform.ts` and `rust/web/src/lib/schema/macos.ts`; build it with `RUBYLIGHT_TARGET=macos`, then run `tests/mac/start.py`. |
+
 ### Workstation, Work and background games
 
 The plan and what still needs a Windows check are in [Workstation mode](designs/32-workstation-mode.md). The decisions are in `rust/core/session/src/workstation/`, Windows in `rust/windows/io/src/workstation/`, Linux in `rust/linux/io/src/workstation/`, the wiring in `rust/host/stream/src/workstation/`: `python tools/code_map.py index <folder>` says what each file does. On the wire and in Nightjar the files are `work_*.rs` in `client/protocol/{wire,client}/src/` and `client/protocol/policy/src/workstation/`; [how to drive the channels](designs/00-protocol-reservations.md#private-work-controller-bindings).

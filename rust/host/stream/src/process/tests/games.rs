@@ -32,11 +32,22 @@ impl Folder {
         }
         // By `cp`: a copy this process wrote could still be open in a program another test
         // starts right then, and Linux refuses to run a file open for writing.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(
             Command::new("cp")
                 .args(["-L", "/bin/sleep"])
                 .arg(&program)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // macOS ends a copy of its own programs that still has Apple's signature.
+        #[cfg(target_os = "macos")]
+        assert!(
+            Command::new("codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(&program)
+                .stderr(Stdio::null())
                 .status()
                 .unwrap()
                 .success()
@@ -51,7 +62,7 @@ impl Folder {
             use std::os::windows::process::CommandExt;
             command.args(ARGUMENTS).creation_flags(0x0800_0000);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         command.arg("30");
         let child = command
             .stdin(Stdio::null())

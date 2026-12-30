@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { windowsHost } from '../../lib/platform';
   import { lower } from '../../lib/i18n';
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
@@ -23,7 +23,7 @@
         spellcheck="false"
         bind:value={row.cmd}
       />
-      {#if !linuxHost || row.elevated}
+      {#if windowsHost || row.elevated}
         <label class="command-check">
           <input type="checkbox" bind:checked={row.elevated} />
           As administrator

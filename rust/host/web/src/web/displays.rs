@@ -88,6 +88,9 @@ pub(super) fn handle(
                 h.config.read().unwrap().boolean("vulkan_hdr_layer", true),
             )
         }
+        ("GET", "/api/clients/hdr-profiles") if cfg!(target_os = "macos") => {
+            anyhow::bail!("Stream HDR profiles aren't available on macOS yet.");
+        }
         ("GET", "/api/clients/hdr-profiles") => {
             let path = std::path::PathBuf::from(
                 std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()),
@@ -101,7 +104,13 @@ pub(super) fn handle(
             let monitors = butterpollo_win_io::input::on_input_desktop(
                 butterpollo_win_display::display::monitors,
             )
-            .map_err(|error| anyhow::anyhow!("Windows display enumeration failed ({error:#}). If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry"))?;
+            .map_err(|error| {
+                if cfg!(target_os = "macos") {
+                    error.context("Could not list macOS displays")
+                } else {
+                    anyhow::anyhow!("Windows display enumeration failed ({error:#}). If Windows is at the sign-in screen or an RDP session was disconnected, sign in to and unlock the console session, then retry")
+                }
+            })?;
             // With where each display sits (read-only: the console draws its display map from it).
             serde_json::to_value(butterpollo_win_display::display::placed(&monitors))?
         }

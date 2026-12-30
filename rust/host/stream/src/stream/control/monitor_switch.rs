@@ -192,6 +192,19 @@ mod tests {
         MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, VK_CONTROL, VK_F1, VK_MENU, VK_SHIFT,
     };
 
+    fn assert_woken(socket: &UdpSocket) {
+        // Darwin can complete the loopback send before the datagram reaches
+        // the receive queue. Wait only where a wake is expected.
+        #[cfg(target_os = "macos")]
+        {
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            socket.set_nonblocking(false).unwrap();
+        }
+        assert!(socket.recv(&mut [0; 4]).is_ok());
+    }
+
     #[test]
     fn filter_input_queues_switches_swallows_fkeys_and_ignores_open_couch_menu() {
         let f = crate::state::test_support::Fixture::new();
@@ -374,7 +387,7 @@ mod tests {
         assert_eq!(*owner.output.read().unwrap(), r"\\.\DISPLAY2");
         assert_eq!(*guest.output.read().unwrap(), r"\\.\DISPLAY2");
         assert_eq!(*remote.output.read().unwrap(), r"\\.\DISPLAY1");
-        assert!(wake_rx.recv(&mut [0; 4]).is_ok());
+        assert_woken(&wake_rx);
 
         // A dual-screen secondary session does not move guests when it switches monitors.
         let mut screen2_client = f.client(u32::MAX);
@@ -635,6 +648,6 @@ mod tests {
         assert_eq!(resumed_prep.display.output(), r"\\.\DISPLAY2");
         assert_eq!(*resumed_owner.output.read().unwrap(), r"\\.\DISPLAY2");
         assert_eq!(*peer.output.read().unwrap(), r"\\.\DISPLAY2");
-        assert!(wake_rx.recv(&mut [0; 4]).is_ok());
+        assert_woken(&wake_rx);
     }
 }

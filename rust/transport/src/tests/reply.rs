@@ -238,7 +238,7 @@ fn reply_sources(
         3 * 256
     );
     sent("segmented");
-    assert!(batch.offload, "segmentation stays on");
+    assert_eq!(batch.offload, !cfg!(target_os = "macos"));
     expected.extend(video.iter().cloned());
     batch.offload = false;
     pin();

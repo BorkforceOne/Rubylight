@@ -475,6 +475,9 @@ fn spawn_watcher(
 
 /// Capabilities JSON for the guest room picker (`GET /api/guests`).
 pub(crate) fn capabilities_json(h: &Shared, username: Option<&str>) -> Value {
+    if cfg!(target_os = "macos") {
+        return json!({ "enabled": false, "capabilities": Value::Null, "error": butterpollo_stream::MACOS_BROWSER_STREAM_UNAVAILABLE });
+    }
     let enabled = h.config.read().unwrap().webrtc_server();
     if !enabled {
         return json!({ "enabled": false, "capabilities": Value::Null });
@@ -515,6 +518,11 @@ pub(crate) fn start(
     username: &str,
     request: GuestRoomRequest,
 ) -> std::result::Result<GuestRoomInfo, GuestRoomError> {
+    if cfg!(target_os = "macos") {
+        return Err(GuestRoomError::Unavailable(
+            butterpollo_stream::MACOS_BROWSER_STREAM_UNAVAILABLE.into(),
+        ));
+    }
     if !h.config.read().unwrap().webrtc_server() {
         return Err(GuestRoomError::Conflict(
             "Turn on the WebRTC server in Settings to open this PC to guests.".into(),

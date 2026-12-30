@@ -2,7 +2,7 @@
 //!
 //! Every sender uses the same packet boundaries, deadline and error policy.
 //! The platform modules own native socket calls, control messages and timers.
-#![cfg(any(windows, target_os = "linux"))]
+#![cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod batch;
@@ -11,7 +11,7 @@ mod error;
 mod reply;
 
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(any(target_os = "linux", target_os = "macos"), path = "linux.rs")]
 mod platform;
 
 pub use batch::{Batch, BatchDropDelta, BatchDrops, Segments, Sent};

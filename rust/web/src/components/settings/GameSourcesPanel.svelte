@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { posixHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
 
@@ -10,7 +10,7 @@
 <Panel {id} {title} level={3} flush>
   <div class="sources">
     <p class="muted">
-      {#if linuxHost}
+      {#if posixHost}
         Manage Steam, Heroic, local games and ROMs on the Games page.
       {:else}
         Steam, Epic Games, Battle.net, Microsoft Store and Xbox, EA app, Ubisoft Connect and GOG: what each adds, and its options, are on the

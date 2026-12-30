@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macHost } from '../../lib/platform';
   import type { Snippet } from 'svelte';
   import Banner from '../Banner.svelte';
   import Panel from '../Panel.svelte';
@@ -78,18 +79,20 @@
   {/if}
 {/each}
 
-<Panel flush>
-  <WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />
-</Panel>
+{#if !macHost}
+  <Panel flush>
+    <WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />
+  </Panel>
 
-<Panel title="For one game or device" level={3} flush>
-  <PlaceList
-    places={[
-      { href: '/library', icon: 'library', name: 'Games', about: 'Open a game and choose Edit. The other games keep these settings.' },
-      { href: '/devices', icon: 'devices', name: 'Devices', about: 'Open a device and choose Settings. A game’s own settings come first.' },
-    ]}
-  />
-</Panel>
+  <Panel title="For one game or device" level={3} flush>
+    <PlaceList
+      places={[
+        { href: '/library', icon: 'library', name: 'Games', about: 'Open a game and choose Edit. The other games keep these settings.' },
+        { href: '/devices', icon: 'devices', name: 'Devices', about: 'Open a device and choose Settings. A game’s own settings come first.' },
+      ]}
+    />
+  </Panel>
+{/if}
 
 <style>
   .list > :global(.setting + .setting),

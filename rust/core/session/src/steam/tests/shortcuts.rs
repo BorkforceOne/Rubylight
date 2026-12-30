@@ -55,7 +55,7 @@ fn crc32_ieee_matches_standard_check_value_and_sets_shortcut_high_bit() {
 
 #[test]
 fn binary_shortcuts_vdf_parses_valid_entries_filters_invalid_and_handles_legacy_ids() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
     let steam = temp.path().join("Steam");
     let game_dir = temp.path().join("Games").join("Retro");
     let start_dir = temp.path().join("Games").join("RetroStart");
@@ -197,7 +197,7 @@ fn empty_and_malformed_shortcuts_vdf_are_told_apart() {
 
 #[test]
 fn shortcut_discovery_dedups_users_preserves_store_games_and_finds_grid_art() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
     let steam = temp.path().join("Steam");
     let apps = steam.join("steamapps");
     let store_dir = apps.join("common").join("Dota 2");
@@ -374,7 +374,7 @@ fn include_shortcuts_setting_controls_selection_and_clean_reconcile_removal() {
 
 #[test]
 fn unreadable_shortcuts_vdf_preserves_synced_shortcuts_without_blocking_clean_libraries() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
     let steam = temp.path().join("Steam");
     let apps_dir = steam.join("steamapps");
     std::fs::create_dir_all(apps_dir.join("common")).unwrap();
@@ -468,7 +468,7 @@ fn is_shortcut_app_recognizes_manual_and_hand_authored_64bit_rungameid() {
 
 #[test]
 fn library_stamp_changes_when_shortcuts_vdf_changes() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
     let steam = temp.path().join("Steam");
     std::fs::create_dir_all(steam.join("steamapps").join("common")).unwrap();
     let roots = [steam.clone()];
@@ -487,7 +487,7 @@ fn library_stamp_changes_when_shortcuts_vdf_changes() {
 #[cfg(windows)]
 #[test]
 fn shortcuts_and_artwork_reject_reparse_point_junctions() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
     let steam = temp.path().join("Steam");
     let target_dir = temp.path().join("TargetDir");
     let plain_dir = temp.path().join("PlainDir");

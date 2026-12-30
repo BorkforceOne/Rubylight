@@ -13,19 +13,23 @@
 //! opted in via CLI flags or host configuration.
 
 use std::collections::BTreeMap;
+#[cfg(any(test, not(target_os = "macos")))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{
     Arc, Mutex, OnceLock, RwLock, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 
 use butterpollo_config::config::Config;
 use butterpollo_session::mcp_bridge::{
     BitrateFaultSnapshot, DesktopRect, DevFaultState, ExecutionGuard, HostMcpBackend,
     HostMcpDispatcher, SpectatorDisplayLeaseInfo, SpectatorMonitorIdentity, SpectatorSnapshot,
-    TextKeyEvent, build_text_events, chunk_text_events, dev_config_diff, dev_config_switch_profile,
-    dev_config_validate_and_patch, dev_config_verify_migration, display_geometry_from_metrics,
-    sanitize_config_json, unix_time_ms, vk_from_key_name,
+    dev_config_diff, dev_config_switch_profile, dev_config_validate_and_patch,
+    dev_config_verify_migration, display_geometry_from_metrics, sanitize_config_json, unix_time_ms,
+    vk_from_key_name,
 };
+#[cfg(any(test, not(target_os = "macos")))]
+use butterpollo_session::mcp_bridge::{TextKeyEvent, build_text_events, chunk_text_events};
 use rubylight_native_api::mcp_ipc::{
     AgentGuardConfig, AgentHudSnapshot, AgentState, BridgeInfo, DevConfigAction, DevFaultKind,
     DevLogEntry, DisplayGeometry, HeldRelease, McpErrorCode, McpIpcError, McpTarget,
@@ -37,6 +41,14 @@ use crate::state::Host;
 
 #[cfg(target_os = "linux")]
 mod linux;
+
+#[cfg(target_os = "macos")]
+fn unavailable(feature: &str) -> McpIpcError {
+    McpIpcError::new(
+        McpErrorCode::Unsupported,
+        format!("{feature} isn't available on macOS yet."),
+    )
+}
 
 /// Changes the saved settings as the console does: serialized with its saves,
 /// written before they take effect. Returns the new configuration version.
@@ -155,6 +167,10 @@ pub fn sync_bridge(host: &Arc<Host>, start: &BridgeStart) -> Result<(), McpIpcEr
     };
     config.enabled |= start.control;
     let wanted = start.force || start.control || start.dev || config.enabled || troubleshoot;
+    #[cfg(target_os = "macos")]
+    if config.enabled {
+        return Err(unavailable("Host AI control"));
+    }
     match active_bridge(host) {
         Some(bridge) => {
             let _ = bridge.update_config(config);
@@ -325,7 +341,7 @@ type SpectatorRecoverySlot = Arc<
 
 enum SpectatorArrangementLease {
     #[cfg_attr(
-        target_os = "linux",
+        any(target_os = "linux", target_os = "macos"),
         expect(
             dead_code,
             reason = "only Windows can acquire the isolated display, but lease checks and release are shared"
@@ -558,12 +574,14 @@ pub fn check_spectator_scroll_cursor(
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 const TEXT_INPUT_CHUNK_SIZE: usize = 64;
 
 /// Runs UTF-16/virtual-key text injection chunk by chunk, re-running
 /// `pre_chunk_check` (spectator lease token/generation, foreground monitor, and
 /// human preemption epoch) before EVERY chunk so mid-text preemption or
 /// focus/lease loss fails closed before injecting further input.
+#[cfg(any(test, not(target_os = "macos")))]
 fn send_text_guarded_chunks(
     text: &str,
     max_chunk: usize,
@@ -698,6 +716,7 @@ impl HotkeyLivenessTracker {
         }
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
     fn attach(&self, alive: Arc<AtomicBool>) {
         let is_alive = alive.load(Ordering::Acquire);
         *self
@@ -1248,6 +1267,7 @@ pub struct StreamMcpBackend {
     endpoint: RwLock<String>,
     allow_dev: AtomicBool,
     watchdog_swept: AtomicBool,
+    #[cfg(not(target_os = "macos"))]
     frame_seq: AtomicU64,
     #[cfg(windows)]
     next_spectator_token: AtomicU64,
@@ -1275,6 +1295,7 @@ impl StreamMcpBackend {
             endpoint: RwLock::new(default_host_endpoint()),
             allow_dev: AtomicBool::new(false),
             watchdog_swept: AtomicBool::new(false),
+            #[cfg(not(target_os = "macos"))]
             frame_seq: AtomicU64::new(1),
             #[cfg(windows)]
             next_spectator_token: AtomicU64::new(1),
@@ -1433,6 +1454,7 @@ impl StreamMcpBackend {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn active_stream_output(&self, session: Option<&crate::state::Session>) -> Option<String> {
         let output = session?.output.read().ok()?.clone();
         (!output.is_empty() && !output.starts_with("window:")).then_some(output)
@@ -2359,6 +2381,8 @@ impl HostMcpBackend for StreamMcpBackend {
         {
             self.capture_linux(guard)
         }
+        #[cfg(target_os = "macos")]
+        Err(unavailable("Screen capture"))
     }
 
     fn inject_mouse(
@@ -2415,6 +2439,11 @@ impl HostMcpBackend for StreamMcpBackend {
         {
             self.linux_mouse(req, geom, guard)
         }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = (req, geom);
+            Err(unavailable("Mouse input"))
+        }
     }
 
     fn inject_text(&self, text: &str) -> Result<(), McpIpcError> {
@@ -2435,6 +2464,11 @@ impl HostMcpBackend for StreamMcpBackend {
         #[cfg(target_os = "linux")]
         {
             self.linux_text(text, guard)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = text;
+            Err(unavailable("Keyboard input"))
         }
     }
 
@@ -2460,9 +2494,18 @@ impl HostMcpBackend for StreamMcpBackend {
         {
             self.linux_hotkey(keys, guard)
         }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = keys;
+            Err(unavailable("Keyboard input"))
+        }
     }
 
     fn release_held(&self, release: &HeldRelease) {
+        // macOS holds no input down for a caller yet, so there is none to let go.
+        #[cfg(target_os = "macos")]
+        let _ = release;
+        #[cfg(not(target_os = "macos"))]
         if release.is_empty() {
             return;
         }
@@ -2530,7 +2573,7 @@ impl HostMcpBackend for StreamMcpBackend {
             self.check_linux_desktop(guard)?;
             submit().map_err(failed)
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             guard.check_human_epoch()?;
             butterpollo_win_io::clipboard::write(text).map_err(failed)
@@ -2870,6 +2913,7 @@ impl BridgeServerHandle {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Default)]
 struct HotkeyWatcherState {
     registered_spec: Option<String>,
@@ -2896,6 +2940,7 @@ pub struct StreamMcpBridge {
     server_running: AtomicBool,
     panic_hotkey: HotkeyLivenessTracker,
     raw_input_watcher_active: Arc<AtomicBool>,
+    #[cfg(not(target_os = "macos"))]
     hotkey_watcher: Mutex<HotkeyWatcherState>,
     raw_input_watcher: Mutex<RawInputWatcherState>,
 }
@@ -2926,6 +2971,7 @@ impl StreamMcpBridge {
             server_running: AtomicBool::new(false),
             panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
             raw_input_watcher: Mutex::new(RawInputWatcherState::default()),
         }
@@ -2950,6 +2996,7 @@ impl StreamMcpBridge {
             server_running: AtomicBool::new(false),
             panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
             raw_input_watcher: Mutex::new(RawInputWatcherState::default()),
         }
@@ -3019,6 +3066,7 @@ impl StreamMcpBridge {
             server_running: AtomicBool::new(true),
             panic_hotkey: HotkeyLivenessTracker::new(),
             raw_input_watcher_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_os = "macos"))]
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
             raw_input_watcher: Mutex::new(RawInputWatcherState::default()),
         });
@@ -3207,6 +3255,12 @@ impl StreamMcpBridge {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn sync_panic_hotkey_only(&self, _: bool, _: &str) {
+        self.panic_hotkey.clear();
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn sync_panic_hotkey_only(&self, enabled: bool, spec: &str) {
         let desired_spec = enabled
             .then(|| spec.trim())
@@ -3377,6 +3431,7 @@ impl StreamMcpBridge {
         {
             let _ = join.join();
         }
+        #[cfg(not(target_os = "macos"))]
         {
             let mut hk = self
                 .hotkey_watcher

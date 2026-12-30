@@ -668,7 +668,7 @@ impl Session {
         locked(&self.shared.wanted).now.profile.target_fps
     }
     /// One in `state` that starts nothing and touches no settings.
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn standing(options: Options, state: State) -> Self {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
@@ -686,12 +686,12 @@ impl Session {
         }
     }
     /// [`Self::standing`], without a hotkey Rubylight could press.
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn left_to_the_person(self) -> Self {
         locked(&self.shared.wanted).leave_to_the_person();
         self
     }
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn options(&self) -> Options {
         locked(&self.shared.wanted).now.clone()
     }
@@ -1056,6 +1056,12 @@ fn monitor_with(
 /// Verifies that no existing component in `path` is a reparse point (junction or
 /// symlink) before the host (often running elevated) reads or writes it.
 fn refuse_reparse_points(path: &Path) -> Result<()> {
+    // Lossless Scaling doesn't exist for macOS: refuse rather than skip the check.
+    #[cfg(target_os = "macos")]
+    anyhow::bail!(
+        "Lossless Scaling isn't available on macOS: {}",
+        path.display()
+    );
     #[cfg(any(windows, target_os = "linux"))]
     {
         use butterpollo_win_io::os::fs::MetadataExt;
@@ -1084,8 +1090,8 @@ fn refuse_reparse_points(path: &Path) -> Result<()> {
                 }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Runs a Lossless Scaling file operation as the signed-in Windows user so

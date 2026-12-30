@@ -196,7 +196,7 @@ pub(super) fn refuse_path(exe_path: &str) -> Result<(), Missing> {
 
 /// Folder probes, including a test helper's catalogue, use the local filesystem.
 /// The real Linux backend reports no installed co-op helper.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn refuse_path(exe_path: &str) -> Result<(), Missing> {
     let path = Path::new(exe_path);
     if path.is_absolute()

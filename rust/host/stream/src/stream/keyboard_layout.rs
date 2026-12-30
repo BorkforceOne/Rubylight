@@ -34,7 +34,7 @@ pub(super) struct PeerLayout {
 }
 
 impl PeerLayout {
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     fn with_layouts(layouts: Layouts) -> Self {
         Self {
             layouts,
@@ -139,7 +139,8 @@ impl PeerLayout {
     }
 }
 
-#[cfg(test)]
+// The native keyboard backend loads the layouts these tests switch between.
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -261,4 +262,23 @@ mod tests {
         peer.refresh();
         assert_eq!(klid(peer.take()), Some(Some(0x0407)));
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn an_unavailable_client_layout_warns_until_the_device_withdraws_it() {
+    let warnings = Warnings::default();
+    let mut peer = PeerLayout::default();
+    let now = Instant::now();
+    peer.follow(1, &warnings, now, || Some(0x0407), || Ok(Config::default()));
+    assert_eq!(peer.take(), Some(None));
+    assert!(
+        warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == WARNING && w.message.contains("macOS"))
+    );
+    peer.report(None, &warnings, now);
+    assert_eq!(peer.take(), Some(None));
+    assert!(warnings.snapshot().iter().all(|w| w.code != WARNING));
 }

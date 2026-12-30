@@ -1,10 +1,10 @@
-//! Native Linux datagrams. Cached control buffers go directly to sendmsg and
+//! Native Unix datagrams. Cached control buffers go directly to sendmsg and
 //! sendmmsg. No per-packet translation, extra copy, or heap allocation.
 use crate::error::Code;
 pub(super) use std::os::fd::RawFd as RawSocket;
 use std::{
     io::{self, IoSlice},
-    mem::{MaybeUninit, size_of},
+    mem::size_of,
     net::{IpAddr, SocketAddr, UdpSocket},
     os::fd::AsRawFd,
     time::{Duration, Instant},
@@ -33,6 +33,19 @@ fn option(socket: &UdpSocket, level: i32, key: i32, value: i32) -> io::Result<()
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn set_dont_fragment(socket: &UdpSocket, enabled: bool) -> anyhow::Result<()> {
+    // Darwin netinet6/in6.h, not yet exported by libc.
+    const IPV6_DONTFRAG: i32 = 62;
+    if socket.local_addr()?.is_ipv6() {
+        option(socket, libc::IPPROTO_IPV6, IPV6_DONTFRAG, enabled.into())?;
+    } else {
+        option(socket, libc::IPPROTO_IP, libc::IP_DONTFRAG, enabled.into())?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn set_dont_fragment(socket: &UdpSocket, enabled: bool) -> anyhow::Result<()> {
     let v4 = if enabled {
         libc::IP_PMTUDISC_DO
@@ -127,6 +140,7 @@ impl Default for Ancillary {
 impl Ancillary {
     /// Linux UDP_SEGMENT takes a native-endian u16, IP_PKTINFO an in_pktinfo
     /// with the local source in ipi_spec_dst.
+    #[cfg(target_os = "linux")]
     pub(super) fn segment(&mut self, size: u32) {
         self.push(libc::IPPROTO_UDP, libc::UDP_SEGMENT, size as u16);
     }
@@ -179,6 +193,27 @@ impl Ancillary {
     }
 }
 
+// Once Darwin caches a route, IP_PKTINFO can accept a source even after
+// that address is gone. Verify each IPv4 pin locally, amortized over the
+// same interval as the receiver's route check.
+#[cfg(target_os = "macos")]
+pub(super) fn check_source(ip: IpAddr) -> Result<(), Code> {
+    use std::cell::Cell;
+    thread_local! {
+        static VERIFIED: Cell<Option<(IpAddr, Instant)>> = const { Cell::new(None) };
+    }
+    if ip.is_ipv4()
+        && !VERIFIED
+            .get()
+            .is_some_and(|(last, at)| ip == last && at.elapsed() < crate::reply::ROUTE_CHECK)
+    {
+        UdpSocket::bind((ip, 0))
+            .map_err(|e| Code(e.raw_os_error().unwrap_or(libc::EADDRNOTAVAIL)))?;
+        VERIFIED.set(Some((ip, Instant::now())));
+    }
+    Ok(())
+}
+
 pub(super) fn send_message(
     socket: &UdpSocket,
     buffers: &[IoSlice<'_>],
@@ -215,6 +250,7 @@ pub(super) fn send_message(
 
 /// Only retire the prefix actually submitted. Retry or report the first
 /// unsent datagram using the remaining budget of this same frame.
+#[cfg(target_os = "linux")]
 pub(super) fn send_many<'a>(
     socket: &UdpSocket,
     peer: SocketAddr,
@@ -223,6 +259,7 @@ pub(super) fn send_many<'a>(
 ) -> usize {
     let peer = socket2::SockAddr::from(peer);
     let mut control = Ancillary::default();
+    use std::mem::MaybeUninit;
     let mut vectors = [MaybeUninit::<libc::iovec>::uninit(); 64];
     let mut messages = [MaybeUninit::<libc::mmsghdr>::uninit(); 64];
     // SAFETY: zero is a valid initial value for every field in mmsghdr.
@@ -262,6 +299,13 @@ pub(super) struct Receiver;
 impl Receiver {
     pub(super) fn new(socket: &UdpSocket) -> io::Result<Self> {
         let local = socket.local_addr()?.ip();
+        // Darwin reports IPv4-mapped destinations as IPV6_PKTINFO and
+        // rejects IPv4 socket options on an IPv6 socket.
+        #[cfg(target_os = "macos")]
+        if local.is_ipv6() {
+            option(socket, libc::IPPROTO_IPV6, libc::IPV6_RECVPKTINFO, 1)?;
+            return Ok(Self);
+        }
         if local.is_ipv4()
             || local.to_canonical().is_ipv4()
             || (local.is_unspecified() && !socket2::SockRef::from(socket).only_v6()?)
@@ -310,6 +354,15 @@ impl Receiver {
             return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
         }
         let peer = peer.as_socket().ok_or(io::ErrorKind::InvalidData)?;
+        // A socket bound to a mapped address can report an AF_INET
+        // sender, but accepts only AF_INET6 destinations on reply.
+        #[cfg(target_os = "macos")]
+        let peer = match peer {
+            SocketAddr::V4(v4) if socket.local_addr()?.is_ipv6() => {
+                SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port())
+            }
+            _ => peer,
+        };
         // SAFETY: recvmsg filled the live, aligned control buffer. Walk
         // only kernel-reported messages, checking each payload's size.
         let local = unsafe {
@@ -323,10 +376,11 @@ impl Receiver {
                         if info.cmsg_len
                             >= libc::CMSG_LEN(size_of::<libc::in_pktinfo>() as _) as _ =>
                     {
-                        let ip = data
-                            .cast::<libc::in_pktinfo>()
-                            .read_unaligned()
-                            .ipi_spec_dst;
+                        let packet = data.cast::<libc::in_pktinfo>().read_unaligned();
+                        #[cfg(target_os = "linux")]
+                        let ip = packet.ipi_spec_dst;
+                        #[cfg(target_os = "macos")]
+                        let ip = packet.ipi_addr;
                         address = Some(IpAddr::from(ip.s_addr.to_ne_bytes()));
                         break;
                     }
@@ -346,13 +400,16 @@ impl Receiver {
         Ok((size, peer, local))
     }
 }
-/// Sleeps to a deadline with the kernel's high-resolution timer. The thread's timer slack
+/// Sleeps to a deadline. On Linux the thread's timer slack
 /// (50 us by default) is cut to the minimum when the timer is created.
 pub struct Timer(());
 impl Timer {
     pub fn new() -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
         // SAFETY: PR_SET_TIMERSLACK only changes the calling thread's own slack.
-        unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1usize) };
+        unsafe {
+            libc::prctl(libc::PR_SET_TIMERSLACK, 1usize)
+        };
         Ok(Self(()))
     }
     pub fn until(&self, deadline: Instant) {

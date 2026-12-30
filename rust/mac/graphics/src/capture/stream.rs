@@ -1,0 +1,210 @@
+//! One display filter and a serial ScreenCaptureKit output, independent of the main run loop.
+
+use super::{Device, WGC_START_TIMEOUT, output::Output};
+use crate::timing::Timer;
+use anyhow::{Context, Result, anyhow, bail};
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
+use objc2::{
+    AnyThread,
+    rc::{Retained, Weak, autoreleasepool},
+    runtime::ProtocolObject,
+};
+use objc2_core_graphics::kCGColorSpaceSRGB;
+use objc2_core_media::kCMTimeZero;
+use objc2_core_video::kCVPixelFormatType_32BGRA;
+use objc2_foundation::{NSArray, NSError};
+use objc2_screen_capture_kit::{
+    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutputType,
+};
+use std::{sync::mpsc, time::Instant};
+
+struct Filter(Retained<SCContentFilter>);
+
+// SAFETY: The filter is initialized on ScreenCaptureKit's completion queue and then
+// transferred to one owner. No code mutates it or uses AppKit objects.
+unsafe impl Send for Filter {}
+
+fn filter(id: u32, deadline: Instant) -> Result<Filter> {
+    let (tx, rx) = mpsc::channel();
+    let completion = RcBlock::new(
+        move |content: *mut SCShareableContent, error: *mut NSError| {
+            let result = autoreleasepool(|_| {
+                // SAFETY: ScreenCaptureKit lends the nullable content and error for this block.
+                // The filter retains its selected display beyond the block's lifetime.
+                unsafe {
+                    if let Some(error) = error.as_ref() {
+                        bail!("ScreenCaptureKit could not list displays: {error}");
+                    }
+                    let displays = content.as_ref().context("No shareable content")?.displays();
+                    let display = displays
+                        .iter()
+                        .find(|d| d.displayID() == id)
+                        .with_context(|| format!("ScreenCaptureKit cannot see display {id}"))?;
+                    Ok(Filter(SCContentFilter::initWithDisplay_excludingWindows(
+                        SCContentFilter::alloc(),
+                        &display,
+                        &NSArray::new(),
+                    )))
+                }
+            });
+            let _ = tx.send(result);
+        },
+    );
+    // SAFETY: ScreenCaptureKit copies the heap block, which owns its sender even on timeout.
+    unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&completion) };
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .context("Timed out listing ScreenCaptureKit displays")?
+}
+
+fn configuration(width: u32, height: u32, cursor: bool) -> Retained<SCStreamConfiguration> {
+    // SAFETY: The new configuration is private until passed to SCStream. Both framework
+    // constants are available on every supported macOS version.
+    unsafe {
+        let config = SCStreamConfiguration::new();
+        config.setWidth(width as usize);
+        config.setHeight(height as usize);
+        config.setPixelFormat(kCVPixelFormatType_32BGRA);
+        config.setColorSpaceName(kCGColorSpaceSRGB);
+        config.setShowsCursor(cursor);
+        // Zero follows the display, avoiding the default 60 Hz cap and fractional
+        // refresh rounding. Eight is Apple's upper limit. The encoder and consumers
+        // can still hold earlier surfaces while the next one is being drawn.
+        config.setMinimumFrameInterval(kCMTimeZero);
+        config.setQueueDepth(8);
+        config
+    }
+}
+
+pub(super) struct Stream {
+    stream: Retained<SCStream>,
+    filter: Filter,
+    pub(super) output: Retained<Output>,
+    _queue: DispatchRetained<DispatchQueue>,
+}
+
+// SAFETY: SCStream has no main-thread affinity. All control calls are serialized by
+// ownership. The only objects accessed concurrently are the thread-safe callback ivars.
+unsafe impl Send for Stream {}
+
+impl Stream {
+    pub(super) fn open(id: u32, gpu: &Device, cursor: bool) -> Result<Self> {
+        autoreleasepool(|_| {
+            let deadline = Instant::now() + WGC_START_TIMEOUT;
+            let filter = filter(id, deadline)?;
+            Self::start(filter, gpu, cursor, deadline)
+        })
+    }
+
+    /// Use a fresh output so even a frame already queued with the old cursor policy
+    /// cannot leak into the new stream. Keep the original display selection.
+    pub(super) fn with_cursor(&self, gpu: &Device, cursor: bool) -> Result<Self> {
+        autoreleasepool(|_| {
+            Self::start(
+                Filter(self.filter.0.clone()),
+                gpu,
+                cursor,
+                Instant::now() + WGC_START_TIMEOUT,
+            )
+        })
+    }
+
+    fn start(filter: Filter, gpu: &Device, cursor: bool, deadline: Instant) -> Result<Self> {
+        let output = Output::new(gpu.clone())?;
+        let queue = DispatchQueue::new("org.rubylight.capture", DispatchQueueAttr::SERIAL);
+        let config = configuration(gpu.display.width, gpu.display.height, cursor);
+        // SAFETY: All inputs are live, the configuration is local and the output and
+        // its serial callback queue live with the stream. No main queue is involved.
+        let stream = unsafe {
+            let stream = SCStream::initWithFilter_configuration_delegate(
+                SCStream::alloc(),
+                &filter.0,
+                &config,
+                Some(ProtocolObject::from_ref(&*output)),
+            );
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    SCStreamOutputType::Screen,
+                    Some(&queue),
+                )
+                .map_err(|e| anyhow!("Cannot attach ScreenCaptureKit output: {e}"))?;
+            stream
+        };
+        let session = Self {
+            stream,
+            output,
+            filter,
+            _queue: queue,
+        };
+        let (tx, rx) = mpsc::channel();
+        let starting = Weak::from_retained(&session.stream);
+        let completion = RcBlock::new(move |error: *mut NSError| {
+            let result = autoreleasepool(|_| {
+                // SAFETY: The completion borrows a nullable NSError until it returns.
+                unsafe { error.as_ref() }.map_or(Ok(()), |e| {
+                    Err(anyhow!("Cannot start ScreenCaptureKit: {e}"))
+                })
+            });
+            // Stop may have been requested before the asynchronous start finished.
+            // A weak reference avoids a stream -> completion -> stream retain cycle.
+            if let Err(mpsc::SendError(Ok(()))) = tx.send(result)
+                && let Some(stream) = starting.load()
+            {
+                // SAFETY: The weak load retained a live stream that just started.
+                autoreleasepool(|_| unsafe { stream.stopCaptureWithCompletionHandler(None) });
+            }
+        });
+        // SAFETY: The completion is copied by SCStream and owns its sender.
+        unsafe {
+            session
+                .stream
+                .startCaptureWithCompletionHandler(Some(&completion))
+        };
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .context("Timed out starting ScreenCaptureKit")??;
+        // A successful start alone does not promise a usable image. Keep that first
+        // image in the slot and share the original deadline with both asynchronous calls.
+        Timer::new()?.until_or_signal(deadline, session.output.signal())?;
+        session.output.ready()?;
+        Ok(session)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        autoreleasepool(|_| {
+            // SAFETY: Both objects remain owned through deregistration. In-flight callbacks
+            // own their receiver and never borrow this Stream or its capture worker.
+            unsafe {
+                let _ = self.stream.removeStreamOutput_type_error(
+                    ProtocolObject::from_ref(&*self.output),
+                    SCStreamOutputType::Screen,
+                );
+                self.stream.stopCaptureWithCompletionHandler(None);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_rate_and_cursor_policy_reach_the_screen_configuration() {
+        autoreleasepool(|_| {
+            for cursor in [false, true] {
+                let config = configuration(2560, 1440, cursor);
+                // SAFETY: Reading the private configuration starts no stream.
+                unsafe {
+                    assert_eq!((config.width(), config.height()), (2560, 1440));
+                    assert_eq!(config.pixelFormat(), kCVPixelFormatType_32BGRA);
+                    assert_eq!(config.minimumFrameInterval(), kCMTimeZero);
+                    assert_eq!(config.showsCursor(), cursor);
+                    assert_eq!(config.queueDepth(), 8);
+                }
+            }
+        });
+    }
+}

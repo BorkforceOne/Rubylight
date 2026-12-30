@@ -57,6 +57,14 @@ pub struct Args {
     #[cfg(target_os = "linux")]
     #[arg(long, hide = true, exclusive = true)]
     pairing_popup: bool,
+    /// Keeps this display the main one until standard input closes. The host runs it for a stream.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, value_name = "ID")]
+    hold_main_display: Option<u32>,
+    /// Switches a virtual display to this mode, in millihertz.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, num_args = 4, value_names = ["ID", "WIDTH", "HEIGHT", "MHZ"])]
+    pick_display_mode: Option<Vec<u32>>,
     /// The NVIDIA component's check of NGX, in a process of its own; the
     /// value is the profile folder, for the component and its crash report.
     #[arg(long, hide = true, value_name = "PROFILE")]
@@ -156,6 +164,14 @@ pub fn run() -> Result<()> {
     if args.pairing_popup {
         // The helper uses its own main thread for SDL. It never loads a profile.
         std::process::exit(butterpollo_win_io::pairing_popup::run_helper());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(display) = args.hold_main_display {
+        return butterpollo_win_display::display_arrangement::hold_main_display(display);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(numbers) = &args.pick_display_mode {
+        return butterpollo_win_display::display::pick_display_mode(numbers);
     }
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();
@@ -302,6 +318,16 @@ pub fn run() -> Result<()> {
             && let Some(prefix) = butterpollo_win_io::service::installation_prefix(package)
         {
             return prefix.join("share/rubylight/assets/web");
+        }
+        #[cfg(target_os = "macos")]
+        if !beside.join("index.html").is_file()
+            && package.ends_with("Contents/MacOS")
+            && let Some(contents) = package.parent()
+        {
+            let bundled = contents.join("Resources/assets/web");
+            if bundled.join("index.html").is_file() {
+                return bundled;
+            }
         }
         beside
     });
