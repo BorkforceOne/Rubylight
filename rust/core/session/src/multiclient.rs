@@ -159,6 +159,8 @@ pub enum Refusal {
     /// A device paired from an invite (`crate::invites`) asked for anything but joining the game
     /// someone plays: no game runs, another app, or a stream of another kind.
     InvitedJoinsOnly,
+    /// A paired guest tried to launch another game before leaving.
+    LeaveFirst,
 }
 
 impl Refusal {
@@ -173,6 +175,7 @@ impl Refusal {
             Self::Revoked => REVOKED,
             Self::Kicked => KICKED,
             Self::InvitedJoinsOnly => INVITED_JOINS_ONLY,
+            Self::LeaveFirst => "You are playing as a guest on this PC. Leave the game first.",
         }
     }
 
@@ -182,7 +185,7 @@ impl Refusal {
             Self::Full => 503,
             Self::Denied | Self::Revoked | Self::Kicked => 403,
             Self::Unanswered => 408,
-            Self::GameEnded | Self::InvitedJoinsOnly => 409,
+            Self::GameEnded | Self::InvitedJoinsOnly | Self::LeaveFirst => 409,
         }
     }
 }

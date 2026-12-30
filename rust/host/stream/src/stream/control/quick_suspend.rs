@@ -173,9 +173,12 @@ pub(super) fn request(
         return;
     };
     let on = crate::extensions::quick_suspend(&config);
-    let op = permitted(on, request.op, s.launch.guest().is_some(), || {
-        h.quick_suspend.suspended_now()
-    });
+    let op = permitted(
+        on,
+        request.op,
+        h.device_guests.session_guest(h, s).is_some(),
+        || h.quick_suspend.suspended_now(),
+    );
     if op != request.op {
         tracing::debug!("Quick Suspend action unavailable for this stream");
     }
@@ -238,9 +241,8 @@ pub(super) fn send(
         let on = p
             .config(h, s)
             .is_ok_and(|config| crate::extensions::quick_suspend(&config));
-        let op = permitted(on, op, s.launch.guest().is_some(), || {
-            h.quick_suspend.suspended_now()
-        });
+        let guest = h.device_guests.session_guest(h, s).is_some();
+        let op = permitted(on, op, guest, || h.quick_suspend.suspended_now());
         let ids = waited.into_iter().map(|(id, _)| id).collect();
         run(h, control_wake, &mut p.quick_suspend, s, op, ids);
     }

@@ -572,3 +572,25 @@ fn guest_rights_follow_the_grant_and_never_add_input_or_pc_controls() {
         assert_eq!(device.perm, butterpollo_session::native::VIEW);
     }
 }
+
+#[test]
+fn guest_rights_apply_to_input_on_an_earlier_remote_session() {
+    let f = Fixture::new();
+    let mut device = f.client(u32::MAX);
+    device.uuid = "friend".into();
+    let remote = f.session(device.second_screen(), Role::InputOnly);
+    let allowed = || {
+        f.host.device_guests.admits(
+            &remote,
+            butterpollo_input_policy::input::KEYBOARD_PERMISSION,
+        )
+    };
+    assert!(allowed() && f.host.device_guests.full_access(&remote));
+    let (_, guest) = guest_session(&f, "friend", Permission::Controller);
+    assert!(!allowed() && !f.host.device_guests.full_access(&remote));
+    assert!(
+        f.host
+            .device_guests
+            .admits(&guest, Permission::Controller.input_mask())
+    );
+}

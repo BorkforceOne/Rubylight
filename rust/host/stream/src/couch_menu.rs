@@ -853,7 +853,7 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
         })
         .cloned()
         .ok_or_else(|| Failure::new(ErrorCode::NotPaired, not_paired))?;
-    if let Some(id) = s.launch.guest() {
+    if let Some(id) = h.device_guests.session_guest(h, s) {
         h.device_guests.restrict_guest(&mut client, id);
     }
     Ok(if client.uuid == s.launch.client.uuid {

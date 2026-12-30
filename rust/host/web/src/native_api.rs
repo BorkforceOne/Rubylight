@@ -720,6 +720,13 @@ mod tests {
             assert!(!caller.allows_restart_shutdown());
             assert!(!caller.allows_usb());
             assert!(!caller.has_folders());
+            for error in [
+                require(&caller, LAUNCH, "Launch apps").unwrap_err(),
+                require_host_control(&caller).unwrap_err(),
+            ] {
+                assert!(error.message.contains("as a guest"));
+                assert!(!error.message.contains("Turn on"));
+            }
         }
         guest.stop();
         let normal = caller(&f.host, &c).unwrap();

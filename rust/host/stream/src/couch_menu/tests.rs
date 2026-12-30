@@ -1011,7 +1011,10 @@ fn guest_rights_disconnect_only_the_requesting_stream() {
         joins_game: false,
         plain: false,
     };
-    assert!(f.host.device_guests.gate(&f.host, &join).is_err());
+    assert!(matches!(
+        f.host.device_guests.gate(&f.host, &join),
+        Err(butterpollo_session::multiclient::Refusal::LeaveFirst)
+    ));
     act(&f.host, &guest, &Action::Disconnect, &text).unwrap();
     assert!(guest.stopping());
     assert!(!second.stopping());
@@ -1091,4 +1094,38 @@ fn a_delayed_couch_exit_cannot_touch_the_game_or_stream_that_came_back() {
     act(&f.host, &current, &Action::CloseGame, &text).unwrap();
     assert!(current.stopping());
     assert!(f.host.current_app.lock().unwrap().is_none());
+}
+
+#[test]
+fn guest_rights_cover_an_earlier_monitor_without_disconnecting_the_other_screen() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let monitor = f.session(client.clone(), Role::RemoteMonitor);
+    let second = f.guest_stream(client.clone().second_screen());
+    let text = strings("en", &[]).unwrap();
+    assert!(
+        !super::client(&f.host, &monitor, "")
+            .unwrap()
+            .allows(1 << 20)
+    );
+    act(&f.host, &monitor, &Action::Disconnect, &text).unwrap();
+    assert!(monitor.stopping() && !second.stopping());
+    let disconnect =
+        || session_actions::session_action(&f.host, &client, session_actions::Action::Disconnect);
+    assert_eq!(disconnect().unwrap_err().code, ErrorCode::NoSession);
+    assert!(!second.stopping());
+    let mut pending = f.launch(client.clone(), Role::Stream);
+    pending.options.insert(
+        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+        "1".into(),
+    );
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(pending.id.clone(), pending);
+    disconnect().unwrap();
+    assert!(f.host.sessions.lock().unwrap().pending.is_empty());
+    assert!(!second.stopping());
 }

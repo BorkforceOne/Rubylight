@@ -1450,3 +1450,95 @@ fn a_browser_quit_only_stops_the_stream_that_confirmed_it() {
     worker.join().unwrap();
     assert!(f.host.current_app.lock().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
+    use crate::{
+        multiclient::{Gate, Join},
+        state::test_support::Fixture,
+    };
+    use butterpollo_session::{
+        multiclient::{JOIN_SETTING, LAUNCH_OPTION},
+        session::Role,
+    };
+
+    let f = Fixture::new();
+    let h = &f.host;
+    let client = f.client(u32::MAX);
+    let mut owner = client.clone();
+    owner.uuid = "owner".into();
+    running_app(&f, &owner.uuid);
+    let playing = f.session(owner, Role::Stream);
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert(JOIN_SETTING.into(), "allow".into());
+    let Gate::Guest { id, .. } = h
+        .device_guests
+        .gate(
+            h,
+            &Join {
+                client: &client,
+                joins_game: true,
+                plain: true,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a guest")
+    };
+    let mut launch = f.launch(client.clone(), Role::Stream);
+    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    assert!(h.device_guests.joined(id, &launch));
+    let guest = crate::state::Session::new(launch, Default::default());
+    h.sessions
+        .lock()
+        .unwrap()
+        .active
+        .insert(guest.launch.id.clone(), guest.clone());
+    guest.stop();
+    crate::multiclient::sweep(h);
+    assert!(super::terminate_refused(h, &client.uuid));
+    assert!(super::terminate_refused(
+        h,
+        &client.clone().second_screen().uuid
+    ));
+    assert_cancel(
+        super::quit::cancel_app(h.clone(), f.connection(true), super::QuitTarget::capture(h)),
+        403,
+    )
+    .await;
+    assert!(!playing.stopping());
+    assert_eq!(
+        h.current_app.lock().unwrap().as_ref().unwrap().owner,
+        "owner"
+    );
+
+    // A replacement has another generation, even before the guest sweeper runs.
+    running_app(&f, "someone else");
+    assert!(!super::terminate_refused(h, &client.uuid));
+    running_app(&f, &client.uuid);
+    assert!(!super::terminate_refused(h, &client.uuid));
+    assert!(!super::terminate_refused(h, &client.second_screen().uuid));
+}
+
+#[test]
+fn guest_rights_keep_the_disconnect_monitor_and_input_tiles_available() {
+    use butterpollo_session::session::Role;
+    let f = crate::state::test_support::Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, "owner");
+    let other = f.guest_stream(client.clone().second_screen());
+    for (appid, role) in [
+        ("2147483502", Role::RemoteMonitor),
+        ("2147483503", Role::InputOnly),
+    ] {
+        let local = f.session(client.clone(), role);
+        let args = super::Args::from([("appid".into(), appid.into())]);
+        let _ = super::launch::start(f.host.clone(), f.connection(true), args, false);
+        assert!(local.stopping());
+        assert!(!other.stopping());
+        assert!(f.host.current_app.lock().unwrap().is_some());
+    }
+}

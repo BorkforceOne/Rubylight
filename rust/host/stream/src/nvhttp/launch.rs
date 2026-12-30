@@ -246,17 +246,25 @@ fn start_received(
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || (control.is_none() && names_game(&h, requested, active_now.as_ref()));
-        let guest = match h.device_guests.gate(
-            &h,
-            &crate::multiclient::Join {
-                client: &client,
-                joins_game,
-                plain,
-            },
+        // These two tiles only disconnect the caller's own peripheral session.
+        let guest = if matches!(
+            control,
+            Some(Control::DisconnectMonitor | Control::DisconnectInput)
         ) {
-            Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
-            Ok(crate::multiclient::Gate::NotGuest) => None,
-            Err(refusal) => return refuse_guest(refusal),
+            None
+        } else {
+            match h.device_guests.gate(
+                &h,
+                &crate::multiclient::Join {
+                    client: &client,
+                    joins_game,
+                    plain,
+                },
+            ) {
+                Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
+                Ok(crate::multiclient::Gate::NotGuest) => None,
+                Err(refusal) => return refuse_guest(refusal),
+            }
         };
         // The device's earlier launch that still prepares is given up for this one, as its
         // queued launch is (`Sessions::supersede`), rather than waited for.

@@ -44,6 +44,15 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            if !same_device(&game.owner, &client.uuid)
+                && h.device_guests.knows_in(&game.generation, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             #[cfg(target_os = "linux")]
             if butterpollo_win_io::process::gamescope::reserved()
                 && !same_device(&game.owner, &client.uuid)
