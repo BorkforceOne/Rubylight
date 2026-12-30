@@ -1,0 +1,1 @@
+- Work explains when another program handles Remote Desktop and distinguishes a connection failure from a Windows sign-in failure.
