@@ -5,6 +5,11 @@
 2026-12-28 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 
+2026-12-30 — Nightjar added an optional packet-size trial in
+client/protocol/client/src/session/{mod.rs,start.rs,shared.rs} and the Android
+launch path in client/app/src/main/java/com/limelight/nvstream/NvConnectionPreflight.java.
+The moonlight-common-c and Moonlight Android credits below apply.
+
 2026-12-30 — Nightjar updated the stream activity based on Moonlight Android
 (https://github.com/moonlight-stream/moonlight-android, Cameron Gutman and
 contributors, GPL-3.0). Under client/app/src/main/java/com/limelight, Game.java,
