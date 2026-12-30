@@ -86,14 +86,15 @@ void main()
 		uvec4 y, cb, cr;
 		// Fixed indices let the driver fold the two chroma weight vectors.
 		[[unroll]] for (int i = 0; i < 4; i++) {
-			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
+			vec3 sampleValue;
+			vec3 colour = pixelAndChroma(vec2(at.x + i, at.y) + .5, sampleValue);
 			y[i] = coded(p.luma, colour);
 			if (FULL_CHROMA) {
 				cb[i] = coded(p.cb, colour);
 				cr[i] = coded(p.cr, colour);
 			} else {
-				first += colour * vec4(.25, .125, 0., 0.)[i];
-				second += colour * vec4(0., .125, .25, .125)[i];
+				first += sampleValue * vec4(.25, .125, 0., 0.)[i];
+				second += sampleValue * vec4(0., .125, .25, .125)[i];
 			}
 		}
 		if (at.y >= p.height) break;
@@ -113,8 +114,10 @@ void main()
 	} else {
 		// Of this picture's pixels, as in convert.comp
 		vec2 left = vec2(max(corner.x, 1u), corner.y) + vec2(-.5, .5);
-		first += (rgb(left) + rgb(left + vec2(0, 1))) * .125;
+		first += (chromaAt(left) + chromaAt(left + vec2(0, 1))) * .125;
 	}
+	first = chromaCode(first);
+	second = chromaCode(second);
 	store(corner.x, p.height + corner.y / 2,
 	      uvec4(coded(p.cb, first), coded(p.cr, first), coded(p.cb, second), coded(p.cr, second)));
 }

@@ -77,3 +77,53 @@ fn pyrowave_centres_chroma_and_standard_codecs_keep_left_siting() {
         }
     }
 }
+
+#[test]
+fn pq_downscale_averages_light_before_encoding_luma() {
+    // Halving both dimensions covers two near-1000 nit whites and two blacks.
+    // Reducing by 3:2 covers one whole white and half a black in every column.
+    for (width, period, expected) in [(WIDTH * 2, 2, 500.), (WIDTH * 3 / 2, 3, 675.)] {
+        let stripes: Vec<_> = (0..width * width / 2)
+            .map(|i| [if i % period == 1 { 0 } else { 192 }; 3])
+            .collect();
+        for buffer in [false, true] {
+            let Some(out) = from_pq(buffer, 16, &stripes, width) else {
+                return;
+            };
+            for &code in &out[..SIZE] {
+                let pq = (f64::from(code) - 64.) / 876.;
+                let q = pq.powf(1. / 78.84375);
+                let nits = 10000.
+                    * ((q - 0.8359375).max(0.) / (18.8515625 - 18.6875 * q))
+                        .powf(1. / 0.1593017578125);
+                assert!(
+                    (nits - expected).abs() < 15.,
+                    "width {width}, code {code}, {nits} nits"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hdr_text_chroma_averages_the_three_columns_in_light() {
+    // Black, red, white at about 203 nits. The left-sited filter sees
+    // three quarters red light and a quarter each of green and blue.
+    let mut edge = [[0; 3]; SIZE];
+    for row in edge.as_chunks_mut::<WIDTH>().0 {
+        row[8] = [148, 0, 0];
+        row[9..].fill([148; 3]);
+    }
+    for buffer in [false, true] {
+        for (transfer, cb, cr) in [(16, 498, 561), (18, 482, 620)] {
+            let Some(out) = from_pq(buffer, transfer, &edge, WIDTH) else {
+                return;
+            };
+            let pair = &out[SIZE + 8..][..2];
+            assert!(
+                pair[0].abs_diff(cb) <= 1 && pair[1].abs_diff(cr) <= 1,
+                "transfer {transfer}, {pair:?}"
+            );
+        }
+    }
+}

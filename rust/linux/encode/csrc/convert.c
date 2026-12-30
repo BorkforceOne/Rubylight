@@ -164,9 +164,9 @@ static VkResult build(struct rl_convert *c, unsigned index)
 		buffer ? sizeof(rl_convert_buffer_code) : sizeof(rl_convert_code) };
 	const struct shader *shader = warp ? &passes[index] : &rgb;
 	const uint32_t choices[] = { c->full_chroma, buffer ? c->parameters.code != 1.f / 255 : c->target == RL_PLANAR, c->packing,
-		index };
-	const VkSpecializationMapEntry entries[] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
-	const VkSpecializationInfo constants = { 4, entries, sizeof(choices), choices };
+		index, c->transfer };
+	const VkSpecializationMapEntry entries[] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
+	const VkSpecializationInfo constants = { 5, entries, sizeof(choices), choices };
 	VkShaderModule module;
 	VkResult r = c->CreateShaderModule(c->vk, &(VkShaderModuleCreateInfo){
 		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = shader->bytes, .pCode = shader->code },

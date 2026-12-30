@@ -1,0 +1,1 @@
+- **Clearer HDR from Linux.** Small bright details stay bright when the stream is smaller than the desktop. HDR text has less colour fringing in 4:2:0. Shrinking an HDR picture can take a little more GPU time.
