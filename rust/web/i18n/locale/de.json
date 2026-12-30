@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Deckt physische Monitore beim Streamen mit Schwarz oder einem Poster ab. Das verfügbare Tastenkürzel wird in der Übersicht angezeigt.",
+"Dismiss curtain <dismissShortcut/>": "Sichtschutz aufheben <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Beende den Stream, um den Sichtschutz aufzuheben.",
 "\n\nOther saved permissions include ": "\n\nWeitere gespeicherte Berechtigungen: ",
 " Restored devices need new approval for Work access.": " Wiederhergestellte Geräte müssen für „Arbeit“ neu zugelassen werden.",
 " of {value}": " von {value}",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Cover-Raster",
 "Cover of {name}": "Cover von {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Physische Monitore außerhalb des Streams abdecken. Aufgenommene oder gespiegelte Bildschirme bleiben sichtbar.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Deckt physische Monitore beim Streamen mit einem schwarzen Bildschirm oder Posterbild ab, das im Stream nicht zu sehen ist. Strg+Alt+Esc oder das „Notfallkürzel zum Wiederherstellen“ hebt den Sichtschutz auf.",
 "Cover removed. Save to keep the change.": "Cover entfernt. Speichere, damit es dabei bleibt.",
 "Coverage unconfirmed": "Abdeckung unbestätigt",
 "Covers": "Cover",

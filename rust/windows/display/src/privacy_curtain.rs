@@ -16,13 +16,17 @@
 
 use anyhow::{Context, Result};
 use butterpollo_session::privacy_curtain::{
-    Coverage, MonitorRect, PrivacyCurtainMode, select_target_monitors,
+    Coverage, DismissKey, MonitorRect, PrivacyCurtainMode, select_target_monitors,
     supports_exclude_from_capture,
 };
 use std::{
     ffi::c_void,
     mem::size_of,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -41,7 +45,7 @@ use windows::{
         System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
         UI::{
             Input::KeyboardAndMouse::{
-                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
+                HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
             },
             WindowsAndMessaging::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -136,6 +140,7 @@ pub struct CurtainSpec {
 
 /// Shared immutable paint state read by every curtain window on the curtain thread.
 struct PaintState {
+    hint: String,
     mode: PrivacyCurtainMode,
     poster: Option<PosterBitmap>,
 }
@@ -151,6 +156,8 @@ pub struct CurtainHandle {
 
 #[derive(Default)]
 struct Observation {
+    shortcut: Option<DismissKey>,
+    registered: Arc<AtomicBool>,
     sample: Coverage,
     // Preserve a gap even when SetWindowPos or a replacement immediately fixes it.
     lost: bool,
@@ -212,6 +219,30 @@ impl CurtainHandle {
         on_emergency_dismiss: impl Fn() + Send + 'static,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::show_with_shortcut(
+            spec,
+            on_emergency_dismiss,
+            cancelled,
+            false,
+            (
+                "Dismiss curtain".into(),
+                "End the stream to dismiss the curtain.".into(),
+            ),
+        )
+    }
+
+    pub fn shortcut(&self) -> (Option<DismissKey>, Arc<AtomicBool>) {
+        let state = self.coverage.lock().unwrap();
+        (state.shortcut, state.registered.clone())
+    }
+
+    pub fn show_with_shortcut(
+        spec: CurtainSpec,
+        on_emergency_dismiss: impl Fn() + Send + 'static,
+        cancelled: impl Fn() -> bool,
+        shared: bool,
+        hints: (String, String),
+    ) -> Result<Self> {
         if spec.mode == PrivacyCurtainMode::Off {
             anyhow::bail!("cannot show privacy curtain when mode is off");
         }
@@ -219,11 +250,6 @@ impl CurtainHandle {
         let shutdown = Arc::new(ShutdownEvent::new()?);
         let worker_shutdown = Arc::clone(&shutdown);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        let paint_state = Arc::new(PaintState {
-            mode: spec.mode,
-            poster: spec.poster,
-        });
-        let captured_output = spec.captured_output;
         let worker = thread::Builder::new()
             .name("privacy-curtain".into())
             .spawn(move || {
@@ -236,8 +262,9 @@ impl CurtainHandle {
                 }
                 run_curtain_thread(
                     monitors,
-                    captured_output,
-                    paint_state,
+                    spec,
+                    shared,
+                    hints,
                     worker_shutdown,
                     ready_tx,
                     on_emergency_dismiss,
@@ -468,8 +495,9 @@ fn arrange<T>(
 
 fn run_curtain_thread(
     monitors: Vec<MonitorRect>,
-    captured_output: Option<String>,
-    paint_state: Arc<PaintState>,
+    spec: CurtainSpec,
+    shared: bool,
+    hints: (String, String),
     shutdown: Arc<ShutdownEvent>,
     ready_tx: mpsc::SyncSender<Arc<Mutex<Observation>>>,
     on_emergency_dismiss: impl Fn(),
@@ -487,6 +515,7 @@ fn run_curtain_thread(
                 total: Coverage::physical(&monitors),
                 covered: 0,
             },
+            ..Default::default()
         })));
         return;
     };
@@ -507,18 +536,24 @@ fn run_curtain_thread(
         // RegisterClassW returns 0 if already registered (ERROR_CLASS_ALREADY_EXISTS), which is fine.
         let _ = RegisterClassW(&wc);
 
-        let hotkey_ok = RegisterHotKey(
-            None,
-            EMERGENCY_HOTKEY_ID,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            u32::from(VK_ESCAPE.0),
-        )
-        .is_ok();
-        if !hotkey_ok {
-            tracing::warn!(
-                "privacy curtain could not register Ctrl+Alt+Esc emergency hotkey; display restore hotkey and stream teardown still apply"
-            );
-        }
+        let shortcut = DismissKey::choose(shared, |key| {
+            RegisterHotKey(
+                None,
+                EMERGENCY_HOTKEY_ID,
+                HOT_KEY_MODIFIERS(key.modifiers()) | MOD_NOREPEAT,
+                u32::from(VK_ESCAPE.0),
+            )
+            .is_ok()
+        });
+        let hotkey_ok = !shared && shortcut.is_some();
+        let registered = Arc::new(AtomicBool::new(hotkey_ok));
+        let hint = DismissKey::hint(shortcut, hints);
+        let captured_output = spec.captured_output;
+        let paint_state = Arc::new(PaintState {
+            mode: spec.mode,
+            poster: spec.poster,
+            hint,
+        });
 
         // `WS_EX_LAYERED` + `WS_EX_TRANSPARENT` makes the topmost popup truly click-through
         // across processes so mouse clicks always reach the real desktop/game underneath.
@@ -620,6 +655,8 @@ fn run_curtain_thread(
                 .count() as u32
         };
         let count = Arc::new(Mutex::new(Observation {
+            shortcut,
+            registered: registered.clone(),
             lost: false,
             sample: Coverage {
                 covered: verified(&windows),
@@ -629,7 +666,6 @@ fn run_curtain_thread(
         let timer_id = SetTimer(None, 0, DESKTOP_CHECK_INTERVAL_MS, None);
         let _ = ready_tx.send(count.clone());
 
-        let mut dismissed_locally = false;
         // Drain queued messages (including initial WM_PAINT from ShowWindow)
         // before blocking in MsgWaitForMultipleObjects, and check the manual-reset
         // shutdown event first so a signal latched before the loop starts exits
@@ -643,9 +679,11 @@ fn run_curtain_thread(
                 if msg.message == WM_QUIT {
                     break 'message_loop;
                 }
-                if msg.message == WM_HOTKEY && msg.wParam.0 == EMERGENCY_HOTKEY_ID as usize {
-                    tracing::info!("privacy curtain dismissed by Ctrl+Alt+Esc emergency hotkey");
-                    dismissed_locally = true;
+                if hotkey_ok
+                    && msg.message == WM_HOTKEY
+                    && msg.wParam.0 == EMERGENCY_HOTKEY_ID as usize
+                {
+                    on_emergency_dismiss();
                     break 'message_loop;
                 }
                 if msg.message == WM_TIMER && timer_id != 0 && msg.wParam.0 == timer_id {
@@ -720,13 +758,11 @@ fn run_curtain_thread(
         }
         if hotkey_ok {
             let _ = UnregisterHotKey(None, EMERGENCY_HOTKEY_ID);
+            registered.store(false, Ordering::Release);
         }
         drop(paint_state);
         // No thread-id clearing on exit: shutdown is signaled by the event,
         // whose late setting is harmless once this thread has finished.
-        if dismissed_locally {
-            on_emergency_dismiss();
-        }
     }
 }
 
@@ -810,10 +846,7 @@ unsafe extern "system" fn curtain_wnd_proc(
                     } else {
                         let _ = SetBkMode(hdc, TRANSPARENT);
                         let _ = SetTextColor(hdc, COLORREF(0x00E6_E6E6));
-                        let mut text: Vec<u16> =
-                            "Rubylight Privacy Curtain Active\r\n\r\nPress Ctrl+Alt+Esc to dismiss"
-                                .encode_utf16()
-                                .collect();
+                        let mut text: Vec<u16> = "Rubylight".encode_utf16().collect();
                         let mut text_rect = RECT {
                             left: rect.left + 40,
                             top: rect.top + (client_h / 2).saturating_sub(40),
@@ -822,6 +855,20 @@ unsafe extern "system" fn curtain_wnd_proc(
                         };
                         let _ = DrawTextW(hdc, &mut text, &mut text_rect, DT_CENTER | DT_WORDBREAK);
                     }
+                    // A solid strip keeps the actual exit instruction legible
+                    // over any user-supplied image. Blank mode stays black.
+                    let mut strip = RECT {
+                        top: (client_h - 48).max(0),
+                        ..rect
+                    };
+                    let band = CreateSolidBrush(COLORREF(0x0014_0F0C));
+                    let _ = FillRect(hdc, &strip, band);
+                    let _ = DeleteObject(band.into());
+                    let _ = SetBkMode(hdc, TRANSPARENT);
+                    let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+                    let mut hint = state.hint.encode_utf16().collect::<Vec<_>>();
+                    strip.top += 14;
+                    let _ = DrawTextW(hdc, &mut hint, &mut strip, DT_CENTER | DT_WORDBREAK);
                 }
                 let painted = EndPaint(hwnd, &ps).as_bool() && filled && state.is_some();
                 PAINTED.with_borrow_mut(|seen| {

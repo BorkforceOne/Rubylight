@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Copre i monitor fisici con uno sfondo nero o un poster durante lo streaming. La scorciatoia disponibile appare nella panoramica.",
+"Dismiss curtain <dismissShortcut/>": "Rimuovi la tendina <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Termina lo streaming per rimuovere la tendina.",
 "\n\nOther saved permissions include ": "\n\nAltre autorizzazioni salvate: ",
 " Restored devices need new approval for Work access.": " I dispositivi ripristinati richiedono una nuova approvazione per l’accesso a Lavoro.",
 " of {value}": " di {value}",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Griglia copertine",
 "Cover of {name}": "Copertina di {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Copri i monitor fisici esclusi dallo streaming. Gli schermi acquisiti o duplicati restano visibili.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Durante lo stream copre i monitor fisici con uno schermo nero o una locandina, che nello stream non si vedono. Premi Ctrl+Alt+Esc o il tasto di ripristino per toglierla.",
 "Cover removed. Save to keep the change.": "Copertina rimossa. Salva per confermare la modifica.",
 "Coverage unconfirmed": "Copertura non confermata",
 "Covers": "Copertine",

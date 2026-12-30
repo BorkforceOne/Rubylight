@@ -1461,7 +1461,9 @@
     "curtain_blank": "Černá",
     "curtain_poster": "Plakát",
     "curtain_warning": "Neúplné zakrytí. Obrazovka počítače může být vidět.",
-    "curtain_unknown": "Zakrytí nepotvrzeno"
+    "curtain_unknown": "Zakrytí nepotvrzeno",
+    "curtain_dismiss": "Odkrýt obrazovku",
+    "curtain_end": "Zavřete stream a obrazovka se odkryje."
   },
   "support": {
     "bundle_desc": "Balíček podpory obsahuje protokoly a diagnostiku hostitele pro řešení problémů; adresy, jména uživatelů a zařízení a názvy her jsou nahrazeny značkami.",

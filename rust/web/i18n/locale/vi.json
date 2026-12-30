@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Che các màn hình vật lý bằng màu đen hoặc áp phích khi phát. Phím tắt có thể dùng xuất hiện trong phần tổng quan.",
+"Dismiss curtain <dismissShortcut/>": "Gỡ màn che <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Kết thúc phiên phát để gỡ màn che.",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
 " of {value}": " {value}",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Lưới ảnh bìa",
 "Cover of {name}": "Ảnh bìa của {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Che các màn hình vật lý ngoài luồng. Màn hình được chụp hoặc phản chiếu vẫn hiển thị.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Che các màn hình vật lý bằng màn hình đen hoặc áp phích khi stream; phần che không xuất hiện trong stream. Nhấn Ctrl+Alt+Esc hoặc phím tắt khôi phục để bỏ.",
 "Cover removed. Save to keep the change.": "Đã xóa ảnh bìa. Lưu để giữ thay đổi.",
 "Coverage unconfirmed": "Chưa xác nhận che phủ",
 "Covers": "Ảnh bìa",

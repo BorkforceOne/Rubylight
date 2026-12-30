@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Під час трансляції закриває фізичні монітори чорним екраном або постером. Доступне сполучення клавіш показано в огляді.",
+"Dismiss curtain <dismissShortcut/>": "Прибрати завісу <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Завершіть трансляцію, щоб прибрати завісу.",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for Work access.": " Відновлені пристрої потребують нового дозволу на доступ до розділу «Робота».",
 " of {value}": " «{value}»",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Сітка обкладинок",
 "Cover of {name}": "Обкладинка: {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Закривати фізичні монітори поза трансляцією. Захоплені та дубльовані екрани залишаються видимими.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Закриває фізичні монітори чорним екраном або постером під час трансляції; у трансляції її не видно. Щоб прибрати, натисніть Ctrl+Alt+Esc або гарячу клавішу відновлення.",
 "Cover removed. Save to keep the change.": "Обкладинку прибрано. Збережіть, щоб залишити зміну.",
 "Coverage unconfirmed": "Приховання не підтверджено",
 "Covers": "Обкладинки",

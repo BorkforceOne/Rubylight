@@ -2917,10 +2917,8 @@ impl BridgeServerHandle {
 #[derive(Default)]
 struct HotkeyWatcherState {
     registered_spec: Option<String>,
-    #[cfg(windows)]
-    handle: Option<windows_hotkey::PanicHotkeyHandle>,
-    #[cfg(target_os = "linux")]
-    handle: Option<butterpollo_win_io::hotkey::Hotkey>,
+    handle: Option<Arc<crate::privacy_curtain::shortcut::Registration>>,
+    action: Option<crate::privacy_curtain::shortcut::Action>,
 }
 
 #[derive(Default)]
@@ -3271,6 +3269,7 @@ impl StreamMcpBridge {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !enabled || desired_spec.is_none() {
+            state.action.take();
             state.handle.take();
             state.registered_spec = None;
             self.panic_hotkey.clear();
@@ -3286,7 +3285,7 @@ impl StreamMcpBridge {
         );
         if !plan.retry_hotkey {
             if let Some(ref handle) = state.handle {
-                self.panic_hotkey.attach(handle.alive_flag());
+                self.panic_hotkey.attach(handle.alive.clone());
             }
             return;
         }
@@ -3295,20 +3294,32 @@ impl StreamMcpBridge {
         self.panic_hotkey.clear();
 
         if let Some(ref hotkey_spec) = desired_spec {
-            let takeover_dispatcher = Arc::clone(&self.dispatcher);
-            let takeover = Arc::new(move || {
-                let _ = takeover_dispatcher.trigger_panic_kill_switch(unix_time_ms());
+            use crate::privacy_curtain::shortcut::{Action, Registration};
+            let dispatcher = Arc::downgrade(&self.dispatcher);
+            let stop: Action = Arc::new(move || {
+                if let Some(dispatcher) = dispatcher.upgrade()
+                    && dispatcher.config().enabled
+                {
+                    let _ = dispatcher.trigger_panic_kill_switch(unix_time_ms());
+                }
             });
-            #[cfg(windows)]
-            let handle = windows_hotkey::PanicHotkeyHandle::register(hotkey_spec, takeover);
-            #[cfg(target_os = "linux")]
-            let handle = linux::panic_hotkey(hotkey_spec, takeover);
-            if let Some(handle) = handle.filter(|h| h.is_alive()) {
-                self.panic_hotkey.attach(handle.alive_flag());
+            let default_key = parse_panic_hotkey(hotkey_spec)
+                == parse_panic_hotkey(butterpollo_config::config::DEFAULT_MCP_PANIC_HOTKEY);
+            let keys = &self.backend.host.privacy_curtain.shortcuts;
+            let handle = keys.panic_key(default_key, &stop, |takeover| {
+                #[cfg(windows)]
+                let handle = windows_hotkey::PanicHotkeyHandle::register(hotkey_spec, takeover)?;
+                #[cfg(target_os = "linux")]
+                let handle = linux::panic_hotkey(hotkey_spec, takeover)?;
+                let alive = handle.alive_flag();
+                handle.is_alive().then(|| Registration::new(handle, alive))
+            });
+            // An unregistered panic key still gets the local curtain fallback.
+            state.action = Some(stop);
+            if let Some(handle) = handle {
+                self.panic_hotkey.attach(handle.alive.clone());
                 state.registered_spec = Some(hotkey_spec.clone());
                 state.handle = Some(handle);
-            } else {
-                self.panic_hotkey.clear();
             }
         }
     }
@@ -3438,6 +3449,7 @@ impl StreamMcpBridge {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             hk.registered_spec = None;
+            hk.action.take();
             hk.handle.take();
         }
         {

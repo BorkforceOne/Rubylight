@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Masque les écrans physiques avec un fond noir ou une affiche pendant la diffusion. Le raccourci disponible figure dans la vue d’ensemble.",
+"Dismiss curtain <dismissShortcut/>": "Retirer le rideau <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Terminez la diffusion pour retirer le rideau.",
 "\n\nOther saved permissions include ": "\n\nAutres autorisations enregistrées : ",
 " Restored devices need new approval for Work access.": " Les appareils restaurés ont besoin d’une nouvelle approbation pour l’accès à Travail.",
 " of {value}": " de {value}",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Grille de jaquettes",
 "Cover of {name}": "Jaquette de {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Masquer les moniteurs physiques hors du flux. Les écrans capturés ou dupliqués restent visibles.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Couvre les écrans physiques d’un écran noir ou d’une affiche pendant le stream, sans que cela apparaisse dans la capture. Appuyez sur Ctrl+Alt+Échap ou sur le raccourci de rétablissement pour le retirer.",
 "Cover removed. Save to keep the change.": "Jaquette retirée. Enregistrez pour garder ce changement.",
 "Coverage unconfirmed": "Masquage non confirmé",
 "Covers": "Jaquettes",

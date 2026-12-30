@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "스트리밍 중 실제 모니터를 검은 화면이나 포스터로 가립니다. 사용 가능한 단축키는 개요에 표시됩니다.",
+"Dismiss curtain <dismissShortcut/>": "커튼 해제 <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "스트리밍을 종료하면 커튼이 해제됩니다.",
 "\n\nOther saved permissions include ": "저장된 다른 권한:",
 " Restored devices need new approval for Work access.": "복원된 기기의 업무 접근 권한은 새로 승인해야 합니다.",
 " of {value}": "({value})",
@@ -1328,7 +1331,6 @@
 "Cover grid": "표지 격자",
 "Cover of {name}": "{name}의 표지",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "스트림에 포함되지 않은 물리적 모니터를 가립니다. 캡처하거나 복제 중인 화면은 그대로 표시됩니다.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "스트리밍하는 동안 물리 모니터를 검은 화면이나 포스터로 가립니다. 스트림에는 보이지 않습니다. Ctrl+Alt+Esc나 복원 단축키를 누르면 해제됩니다.",
 "Cover removed. Save to keep the change.": "표지를 삭제했습니다. 변경 사항을 유지하려면 저장하세요.",
 "Coverage unconfirmed": "가림 여부 미확인",
 "Covers": "표지",

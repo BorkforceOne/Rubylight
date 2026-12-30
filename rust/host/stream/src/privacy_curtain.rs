@@ -8,6 +8,9 @@
 //! `CurtainHandle::drop` joins the curtain thread whose emergency-dismiss callback also
 //! locks the mutex.
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) mod shortcut;
+
 use butterpollo_config::config::{Config, PrivacyCurtainMode};
 use butterpollo_session::privacy_curtain::{
     Coverage, CoverageAction, CoverageWatch, CurtainState, DesiredCurtain, Journal,
@@ -32,6 +35,7 @@ pub struct CurtainSnapshot {
     pub monitors_covered: u32,
     pub monitors_total: u32,
     pub coverage_complete: bool,
+    pub dismiss_shortcut: Option<&'static str>,
 }
 
 type Key = (PrivacyCurtainMode, Option<String>, Option<String>);
@@ -39,6 +43,7 @@ type Key = (PrivacyCurtainMode, Option<String>, Option<String>);
 trait Backend: Send + Sync {
     fn raise(
         &self,
+        _coordinator: &PrivacyCurtain,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
         _cancelled: &dyn Fn() -> bool,
@@ -48,8 +53,8 @@ trait Backend: Send + Sync {
 enum ActiveCurtain {
     Platform {
         handle: CurtainHandle,
-        #[cfg(target_os = "linux")]
-        _hotkey: Option<butterpollo_win_io::hotkey::Hotkey>,
+        #[cfg(not(target_os = "macos"))]
+        shortcut: shortcut::Binding,
     },
     #[cfg(test)]
     Fake(FakeCurtain),
@@ -72,6 +77,24 @@ impl Drop for FakeCurtain {
 }
 
 impl ActiveCurtain {
+    fn needs_retry(&self) -> bool {
+        match self {
+            Self::Platform {
+                handle,
+                #[cfg(not(target_os = "macos"))]
+                shortcut,
+            } => {
+                #[cfg(not(target_os = "macos"))]
+                if shortcut.needs_retry() {
+                    return true;
+                }
+                handle.needs_retry()
+            }
+            #[cfg(test)]
+            Self::Fake(_) => false,
+        }
+    }
+
     fn coverage(&self) -> Coverage {
         match self {
             Self::Platform { handle, .. } => handle.coverage(),
@@ -89,6 +112,7 @@ struct PlatformBackend;
 impl Backend for PlatformBackend {
     fn raise(
         &self,
+        _coordinator: &PrivacyCurtain,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
         _cancelled: &dyn Fn() -> bool,
@@ -107,17 +131,57 @@ impl Backend for PlatformBackend {
         #[cfg(target_os = "macos")]
         let handle = CurtainHandle::show(spec, move || on_emergency())?;
         #[cfg(not(target_os = "macos"))]
-        let handle = CurtainHandle::show_until(spec, move || on_emergency(), _cancelled)?;
-        #[cfg(target_os = "linux")]
-        let hotkey = handle.dismiss_signal().and_then(|dismiss| {
-            butterpollo_win_io::hotkey::Hotkey::register(0x1b, 3, dismiss)
-                .inspect_err(|error| tracing::warn!(%error, "Ctrl+Alt+Esc unavailable. Dismiss the privacy curtain from the console"))
-                .ok()
-        });
+        let (handle, shortcut) =
+            _coordinator
+                .shortcuts
+                .curtain(on_emergency, |shared, press| {
+                    use shortcut::Registration;
+                    #[cfg(windows)]
+                    {
+                        let locale = _coordinator.lock().locale.clone();
+                        let hints = crate::couch_menu::curtain_hints(&locale);
+                        let handle = CurtainHandle::show_with_shortcut(
+                            spec,
+                            move || press(),
+                            _cancelled,
+                            shared,
+                            hints,
+                        )?;
+                        let (key, alive) = handle.shortcut();
+                        Ok((
+                            handle,
+                            key,
+                            key.filter(|_| !shared)
+                                .map(|_| Registration::new((), alive)),
+                        ))
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        use butterpollo_session::privacy_curtain::DismissKey;
+                        let mut owner = None;
+                        let key = DismissKey::choose(shared, |key| {
+                            let press = press.clone();
+                            let Ok(hotkey) = butterpollo_win_io::hotkey::Hotkey::register(
+                                0x1b,
+                                key.modifiers(),
+                                move || press(),
+                            ) else {
+                                return false;
+                            };
+                            let alive = hotkey.alive_flag();
+                            owner = Some(Registration::new(hotkey, alive));
+                            true
+                        });
+                        let locale = _coordinator.lock().locale.clone();
+                        let hint = DismissKey::hint(key, crate::couch_menu::curtain_hints(&locale));
+                        let handle = CurtainHandle::show_with_hint(spec, || {}, _cancelled, hint)?;
+                        Ok((handle, key, owner))
+                    }
+                })?;
         Ok(ActiveCurtain::Platform {
             handle,
-            #[cfg(target_os = "linux")]
-            _hotkey: hotkey,
+            #[cfg(not(target_os = "macos"))]
+            shortcut,
         })
     }
 }
@@ -195,6 +259,8 @@ struct Inner {
     /// Monotonic generation bumped on every handle replacement or emergency dismiss so a
     /// stale curtain thread callback can never clear a newer curtain's active state.
     generation: u64,
+    #[cfg(not(target_os = "macos"))]
+    locale: String,
 }
 
 /// Only the latest request matters. A pending task always samples the current
@@ -296,6 +362,8 @@ pub struct PrivacyCurtain {
     reconcile: Arc<Worker>,
     writer: Arc<Worker>,
     backend: Arc<dyn Backend>,
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) shortcuts: Arc<shortcut::Shortcuts>,
 }
 
 impl Default for PrivacyCurtain {
@@ -314,10 +382,14 @@ impl PrivacyCurtain {
                 active_key: None,
                 handle: None,
                 generation: 0,
+                #[cfg(not(target_os = "macos"))]
+                locale: String::new(),
             })),
             reconcile: Arc::default(),
             writer: Arc::default(),
             backend,
+            #[cfg(not(target_os = "macos"))]
+            shortcuts: Arc::default(),
         }
     }
 
@@ -351,6 +423,10 @@ impl PrivacyCurtain {
         let image_path = config.get("privacy_curtain_image", "").to_owned();
         let desired = {
             let mut inner = self.lock();
+            #[cfg(not(target_os = "macos"))]
+            {
+                inner.locale = config.get("locale", "en").to_owned();
+            }
             inner
                 .state
                 .begin_stream(session_id.clone(), mode, image_path, captured_output)
@@ -420,6 +496,17 @@ impl PrivacyCurtain {
             monitors_covered,
             monitors_total: coverage.total,
             coverage_complete: active,
+            #[cfg(target_os = "macos")]
+            dismiss_shortcut: None,
+            #[cfg(not(target_os = "macos"))]
+            dismiss_shortcut: match &inner.handle {
+                Some(ActiveCurtain::Platform { handle, shortcut })
+                    if desired.active && !handle.needs_retry() =>
+                {
+                    shortcut.label()
+                }
+                _ => None,
+            },
         }
     }
 
@@ -510,10 +597,14 @@ impl PrivacyCurtain {
                 changes.push((session, action, hide));
             }
         }
-        let retry = up
-            && retry_at.is_none_or(|at| now >= at)
-            && (handle.is_none()
-                || matches!(handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry()));
+        // Release a locally dismissed listener on the reconcile worker.
+        // Its own callback cannot join the thread that delivered the key.
+        let retry = retry_at.is_none_or(|at| now >= at)
+            && if up {
+                handle.as_ref().is_none_or(ActiveCurtain::needs_retry)
+            } else {
+                handle.is_some()
+            };
         if retry {
             *retry_at = Some(now + Duration::from_secs(1));
         }
@@ -564,6 +655,8 @@ impl PrivacyCurtain {
             reconcile: Arc::clone(&self.reconcile),
             writer: Arc::clone(&self.writer),
             backend: Arc::clone(&self.backend),
+            #[cfg(not(target_os = "macos"))]
+            shortcuts: self.shortcuts.clone(),
         }
     }
 
@@ -587,7 +680,10 @@ impl PrivacyCurtain {
             );
             if inner.active_key.as_ref() == Some(&latest_key)
                 && inner.handle.is_some()
-                && !matches!(&inner.handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry())
+                && !inner
+                    .handle
+                    .as_ref()
+                    .is_some_and(ActiveCurtain::needs_retry)
             {
                 return;
             }
@@ -613,13 +709,19 @@ impl PrivacyCurtain {
                 let _ = inner.state.emergency_dismiss();
                 inner.generation = inner.generation.wrapping_add(1);
                 inner.active_key = None;
+                // The MCP thread may own this key. Signal without joining
+                // either listener from inside its own callback.
+                #[cfg(not(target_os = "macos"))]
+                if let Some(ActiveCurtain::Platform { handle, .. }) = &inner.handle {
+                    handle.signal_stop();
+                }
                 // Do not take/drop handle here — we are executing on the curtain thread itself.
                 drop(inner);
                 persist(&inner_arc, &writer, &dismiss_dir);
             }
         });
 
-        match self.backend.raise(&desired, on_emergency, &|| {
+        match self.backend.raise(self, &desired, on_emergency, &|| {
             self.lock().generation != raise_gen
         }) {
             Ok(handle) => {
@@ -698,6 +800,7 @@ mod tests {
     impl Backend for FakeBackend {
         fn raise(
             &self,
+            _coordinator: &PrivacyCurtain,
             _desired: &DesiredCurtain,
             on_emergency: Arc<dyn Fn() + Send + Sync>,
             _cancelled: &dyn Fn() -> bool,
@@ -814,6 +917,7 @@ mod tests {
         impl Backend for SlowPoster {
             fn raise(
                 &self,
+                _coordinator: &PrivacyCurtain,
                 desired: &DesiredCurtain,
                 _: Arc<dyn Fn() + Send + Sync>,
                 _: &dyn Fn() -> bool,
@@ -1016,6 +1120,7 @@ mod tests {
         impl Backend for SerializingBackend {
             fn raise(
                 &self,
+                _coordinator: &PrivacyCurtain,
                 _desired: &DesiredCurtain,
                 on_emergency: Arc<dyn Fn() + Send + Sync>,
                 _cancelled: &dyn Fn() -> bool,

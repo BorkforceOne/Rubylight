@@ -225,6 +225,13 @@
   {#if curtain}
     <Topic title="Privacy curtain" state={curtain.active ? { status: 'warning', label: 'Up' } : null} text={curtainText}>
       {#snippet actions()}
+        {#if curtain && curtain.mode !== 'off' && curtain.dismiss_shortcut !== undefined}
+          {#if curtain.dismiss_shortcut}
+            <span>Dismiss curtain <kbd>{curtain.dismiss_shortcut}</kbd></span>
+          {:else}
+            <span>End the stream to dismiss the curtain.</span>
+          {/if}
+        {/if}
         <Button
           variant={curtain?.active ? 'danger' : 'secondary'}
           disabled={running !== null}

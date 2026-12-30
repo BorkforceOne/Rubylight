@@ -1461,7 +1461,9 @@
     "curtain_blank": "黑畫面",
     "curtain_poster": "海報",
     "curtain_warning": "未完全遮蔽。電腦螢幕可能仍可見。",
-    "curtain_unknown": "尚未確認遮蔽"
+    "curtain_unknown": "尚未確認遮蔽",
+    "curtain_dismiss": "移除遮罩",
+    "curtain_end": "結束串流即可移除遮罩。"
   },
   "support": {
     "bundle_desc": "支援套件包含用於疑難排解的主機記錄和診斷資訊，其中的位址、使用者與裝置名稱以及遊戲名稱已替換為標記。",

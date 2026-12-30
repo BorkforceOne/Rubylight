@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Podczas transmisji zasłania fizyczne monitory czarnym tłem lub plakatem. Dostępny skrót klawiszowy znajdziesz w przeglądzie.",
+"Dismiss curtain <dismissShortcut/>": "Odsłoń ekran <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Zakończ transmisję, aby odsłonić ekran.",
 "\n\nOther saved permissions include ": "\n\nPozostałe zapisane uprawnienia: ",
 " Restored devices need new approval for Work access.": " Przywrócone urządzenia potrzebują nowej zgody na dostęp do funkcji „Praca”.",
 " of {value}": " „{value}”",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Siatka okładek",
 "Cover of {name}": "Okładka: {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Zasłoń fizyczne monitory poza transmisją. Przechwytywane i powielane ekrany pozostaną widoczne.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Podczas strumieniowania zasłania monitory fizyczne czarnym ekranem lub plakatem, niewidocznym w strumieniu. Aby ją zdjąć, naciśnij Ctrl+Alt+Esc lub skrót przywracania.",
 "Cover removed. Save to keep the change.": "Usunięto okładkę. Zapisz, aby zachować zmianę.",
 "Coverage unconfirmed": "Nie potwierdzono zasłonięcia",
 "Covers": "Okładki",

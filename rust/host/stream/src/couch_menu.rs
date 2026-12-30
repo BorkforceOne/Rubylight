@@ -9,6 +9,17 @@
 //! While the menu is closed the video loop does one atomic load per frame and
 //! the control loop one branch per batch; nothing else runs.
 mod i18n;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn curtain_hints(locale: &str) -> (String, String) {
+    (
+        i18n::catalogue(locale, "couch_menu/curtain_dismiss")
+            .unwrap_or_else(|| "Dismiss curtain".into()),
+        i18n::catalogue(locale, "couch_menu/curtain_end")
+            .unwrap_or_else(|| "End the stream to dismiss the curtain.".into()),
+    )
+}
+
 pub(crate) mod items;
 
 use crate::{

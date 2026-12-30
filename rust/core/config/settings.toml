@@ -941,7 +941,7 @@ override_allowed = true
 category = "general"
 group = "Privacy"
 label = "Physical monitor privacy curtain"
-description = "Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss."
+description = "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut."
 details = "Uses Windows capture exclusion (WDA_EXCLUDEFROMCAPTURE) so Windows Graphics Capture still captures the real desktop and game while people near the PC see only the curtain. Lifts automatically when the stream ends or Rubylight stops."
 validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "off", label = "Off" }, { value = "blank", label = "Black screen" }, { value = "poster", label = "Privacy poster" }] }

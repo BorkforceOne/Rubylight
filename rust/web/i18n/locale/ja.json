@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "配信中は物理モニターを黒い画面またはポスターで覆います。使用できるショートカットは概要に表示されます。",
+"Dismiss curtain <dismissShortcut/>": "カーテンを解除 <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "配信を終了するとカーテンが解除されます。",
 "\n\nOther saved permissions include ": "\n\nその他の保存済みの権限: ",
 " Restored devices need new approval for Work access.": "復元したデバイスには、仕事へのアクセスの新しい承認が必要です。",
 " of {value}": "（{value}）",
@@ -1328,7 +1331,6 @@
 "Cover grid": "カバーのグリッド",
 "Cover of {name}": "{name} のカバー",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "配信に含まれない物理モニターを覆い隠します。キャプチャ中またはミラーリング中の画面は表示されたままです。",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "ストリーミング中、物理モニターを黒い画面またはポスターで覆います。ストリームには映りません。解除するには Ctrl+Alt+Esc または復元のショートカットキーを押します。",
 "Cover removed. Save to keep the change.": "カバーを削除しました。変更を残すには保存してください。",
 "Coverage unconfirmed": "保護を確認できません",
 "Covers": "カバー",

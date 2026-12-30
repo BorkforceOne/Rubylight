@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Во время трансляции закрывает физические мониторы чёрным экраном или постером. Доступное сочетание клавиш показано в обзоре.",
+"Dismiss curtain <dismissShortcut/>": "Убрать шторку <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Завершите трансляцию, чтобы убрать шторку.",
 "\n\nOther saved permissions include ": "\n\nДругие сохранённые разрешения: ",
 " Restored devices need new approval for Work access.": " Восстановленным устройствам нужно новое подтверждение доступа к «Работа».",
 " of {value}": " «{value}»",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Сетка обложек",
 "Cover of {name}": "Обложка: {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Закрывать физические мониторы вне трансляции. Захватываемые и дублируемые экраны остаются видны.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Закрывает физические мониторы чёрным экраном или постером во время трансляции; в трансляции шторки не видно. Чтобы убрать её, нажмите Ctrl+Alt+Esc или клавишу аварийного восстановления.",
 "Cover removed. Save to keep the change.": "Обложка удалена. Сохраните, чтобы оставить изменение.",
 "Coverage unconfirmed": "Скрытие не подтверждено",
 "Covers": "Обложки",

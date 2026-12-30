@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Cubre los monitores físicos en negro o con un póster durante la transmisión. El atajo disponible aparece en el resumen.",
+"Dismiss curtain <dismissShortcut/>": "Quitar la cortina <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Finaliza la transmisión para quitar la cortina.",
 "\n\nOther saved permissions include ": "\n\nOtros permisos guardados: ",
 " Restored devices need new approval for Work access.": " Los dispositivos restaurados necesitan una nueva aprobación para acceder a Trabajo.",
 " of {value}": " de {value}",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Cuadrícula",
 "Cover of {name}": "Carátula de {name}",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Cubrir los monitores físicos ajenos a la transmisión. Las pantallas capturadas o duplicadas seguirán visibles.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Cubre los monitores físicos con una pantalla negra o un póster mientras se transmite, sin que se vea en la transmisión. Pulsa Ctrl+Alt+Esc o el atajo de restauración para quitarla.",
 "Cover removed. Save to keep the change.": "Carátula quitada. Guarda para conservar el cambio.",
 "Coverage unconfirmed": "Cobertura sin confirmar",
 "Covers": "Carátulas",

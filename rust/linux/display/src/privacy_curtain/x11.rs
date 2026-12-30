@@ -1,5 +1,5 @@
 //! Input-transparent X11 covers with a server-side backing pixmap.
-use super::{PosterBitmap, Ready, desktop, rows};
+use super::{Poster, Ready, desktop, rows};
 use anyhow::{Result, ensure};
 use desktop::x11rb::{
     connection::Connection,
@@ -18,7 +18,7 @@ use desktop::x11rb::{
 pub(super) fn run(
     connection: RustConnection,
     screen: usize,
-    poster: Option<PosterBitmap>,
+    poster: Option<Poster>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
 ) -> Result<()> {

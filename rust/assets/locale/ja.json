@@ -1461,7 +1461,9 @@
     "curtain_blank": "黒画面",
     "curtain_poster": "ポスター",
     "curtain_warning": "一部の画面が保護されていません。PC の画面が見える可能性があります。",
-    "curtain_unknown": "保護を確認できません"
+    "curtain_unknown": "保護を確認できません",
+    "curtain_dismiss": "カーテンを解除",
+    "curtain_end": "配信を終了するとカーテンが解除されます。"
   },
   "support": {
     "bundle_desc": "サポートバンドルには、トラブルシューティング用のホストのログと診断情報が含まれます。アドレス、ユーザー名とデバイス名、ゲームタイトルは記号に置き換えられます。",

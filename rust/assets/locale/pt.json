@@ -1461,7 +1461,9 @@
     "curtain_blank": "Preto",
     "curtain_poster": "Póster",
     "curtain_warning": "Cobertura incompleta. A tela do PC pode estar visível.",
-    "curtain_unknown": "Cobertura não confirmada"
+    "curtain_unknown": "Cobertura não confirmada",
+    "curtain_dismiss": "Remover cortina",
+    "curtain_end": "Encerre a transmissão para remover a cortina."
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os registos e diagnósticos do anfitrião para resolução de problemas, com endereços, nomes de utilizadores e dispositivos e títulos de jogos substituídos por marcas.",

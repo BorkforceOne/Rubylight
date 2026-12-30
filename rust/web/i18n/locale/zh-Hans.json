@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "串流时用黑屏或海报遮住实体显示器。概览中会显示可用的快捷键。",
+"Dismiss curtain <dismissShortcut/>": "移除遮罩 <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "结束串流即可移除遮罩。",
 "\n\nOther saved permissions include ": "\n\n其他已保存的权限包括",
 " Restored devices need new approval for Work access.": "恢复的设备需要重新获得工作访问批准。",
 " of {value}": "（{value}）",
@@ -1328,7 +1331,6 @@
 "Cover grid": "封面网格",
 "Cover of {name}": "{name} 的封面",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "遮挡串流范围以外的实体显示器。正在采集或镜像的屏幕仍然可见。",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "串流期间用黑屏或海报遮住物理显示器，串流画面中不会出现遮罩。按 Ctrl+Alt+Esc 或恢复热键可解除。",
 "Cover removed. Save to keep the change.": "封面已移除。请保存以保留更改。",
 "Coverage unconfirmed": "遮挡未确认",
 "Covers": "封面",

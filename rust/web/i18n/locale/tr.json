@@ -1,4 +1,7 @@
 {
+"Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Yayın sırasında fiziksel monitörleri siyah ekran veya posterle kapatır. Kullanılabilir kısayol genel bakışta gösterilir.",
+"Dismiss curtain <dismissShortcut/>": "Perdeyi kaldır <dismissShortcut/>",
+"End the stream to dismiss the curtain.": "Perdeyi kaldırmak için yayını sonlandırın.",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",
 " of {value}": " ({value})",
@@ -1328,7 +1331,6 @@
 "Cover grid": "Kapak ızgarası",
 "Cover of {name}": "{name} kapağı",
 "Cover physical monitors outside the stream. Captured or mirrored screens stay visible.": "Yayının dışındaki fiziksel monitörleri ört. Yakalanan veya yansıtılan ekranlar görünür kalır.",
-"Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.": "Yayın sırasında fiziksel monitörleri siyah ekranla veya afişle kaplar; yayında görünmez. Kapatmak için Ctrl+Alt+Esc tuşlarına veya geri yükleme kısayoluna basın.",
 "Cover removed. Save to keep the change.": "Kapak kaldırıldı. Değişikliği saklamak için kaydedin.",
 "Coverage unconfirmed": "Örtü doğrulanamadı",
 "Covers": "Kapaklar",

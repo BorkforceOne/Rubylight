@@ -27,6 +27,11 @@ pub struct PosterBitmap {
     pub height: u32,
     pub bgra: Vec<u8>,
 }
+struct Poster {
+    image: Option<PosterBitmap>,
+    hint: String,
+}
+
 pub struct CurtainSpec {
     pub mode: PrivacyCurtainMode,
     pub captured_output: Option<String>,
@@ -229,6 +234,20 @@ impl CurtainHandle {
         on_emergency: impl Fn() + Send + 'static,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::show_with_hint(
+            spec,
+            on_emergency,
+            cancelled,
+            "End the stream to dismiss the curtain.".into(),
+        )
+    }
+
+    pub fn show_with_hint(
+        spec: CurtainSpec,
+        on_emergency: impl Fn() + Send + 'static,
+        cancelled: impl Fn() -> bool,
+        hint: String,
+    ) -> Result<Self> {
         ensure!(
             spec.mode != PrivacyCurtainMode::Off,
             "privacy curtain is off"
@@ -242,6 +261,10 @@ impl CurtainHandle {
                     .checked_mul(image.height)
                     .and_then(|n| n.checked_mul(4))
                     .is_some_and(|n| n as usize == image.bgra.len())
+        });
+        let poster = (spec.mode == PrivacyCurtainMode::Poster).then_some(Poster {
+            image: poster,
+            hint,
         });
         Self::start(cancelled, on_emergency, move |ready, stop, cancel| {
             // A stalled handshake has no socket we can interrupt. Let retries
@@ -336,9 +359,28 @@ fn cancelled_connect_cannot_map_late_windows() {
     assert!(ended.recv_timeout(Duration::from_secs(1)).unwrap());
 }
 
+/// Draw the hint after the fitted image, including a dark backing behind
+/// the text when the chosen image fills the display.
+fn rows(
+    poster: &Poster,
+    width: u32,
+    height: u32,
+    mut put: impl FnMut(u32, &[u8]) -> Result<()>,
+) -> Result<()> {
+    if let Some(image) = &poster.image {
+        image_rows(image, width, height, &mut put)?;
+    }
+    let strip = butterpollo_session::privacy_curtain::hint_strip(&poster.hint, width, height);
+    let stride = width as usize * 4;
+    for (offset, row) in strip.rchunks_exact(stride).enumerate() {
+        put(height - 1 - offset as u32, row)?;
+    }
+    Ok(())
+}
+
 /// Scale a poster once per resize, retaining its aspect ratio. Stream rows
 /// to the display's backing store without allocating another full image.
-fn rows(
+fn image_rows(
     image: &PosterBitmap,
     width: u32,
     height: u32,
