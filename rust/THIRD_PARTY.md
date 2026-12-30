@@ -236,6 +236,14 @@ On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight
 
 The state machine of Nightjar's automatic mouse mode, which switches between captured and desktop pointer input, is ported from jtsorlinis's [pull request 30](https://github.com/Nonary/moonlight-qt/pull/30) to [Nonary's moonlight-qt fork](https://github.com/Nonary/moonlight-qt) at commit `2a88ba569` (GPL-3.0): `app/streaming/input/cursormodepolicy.h` and its tests, `tests/input/tst_cursormodepolicy.cpp`, with the same thresholds. It is `Policy` in `client/protocol/policy/src/cursor_mode.rs`, shared by both apps (Android through `client/protocol/android/src/policy_input/cursor_mode.rs`), with its tests in `client/protocol/policy/src/cursor_mode/tests.rs`. Its echo suppression and the rest of automatic mouse mode are Nightjar's own. It remains under GPL-3.0.
 
+## Nightjar plugin faces
+
+On 2026-12-30 Rubylight contributors made and renamed static subsets of [Source Serif 4](https://github.com/adobe-fonts/source-serif) (2014 The Source Serif 4 Project Authors, 2014–2021 Adobe Systems Incorporated), [Nunito](https://github.com/googlefonts/nunito) (2014 The Nunito Project Authors), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (2020 The JetBrains Mono Project Authors) and [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) (2021 The Pixelify Sans Project Authors). The four faces and added symbols are under the SIL Open Font License 1.1 in [PluginFonts-OFL.txt](../client/app/src/main/assets/PluginFonts-OFL.txt). [The subset script](../client/scripts/plugin_fonts.py) records the source revision, weights, characters and added symbols.
+
+## Nightjar backups
+
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated Nightjar's Android backup manager to save the local plugin choice in manual backups. The backup workflow in `client/app/src/main/java/com/limelight/backup/ClientBackupManager.java` follows [Moonlight V+](https://github.com/qiin2333/moonlight-vplus) by qiin2333 and contributors, commit 5840bab3, GPL-3.0.
+
 ## Nightjar's controller button hints from Moonlight V+ PC
 
 Nightjar's button hints follow the connected controller: Xbox letters, PlayStation symbols or Switch labels. The styles and their labels are ported from [Moonlight V+ PC](https://github.com/qiin2333/moonlight-qt) (GPL-3.0, qiin2333 and contributors; `app/streaming/input/gamepadglyphs.h` and `SdlGamepadKeyNavigation::detectUiStyle`): `client/protocol/policy/src/input_glyphs.rs`, shared by both apps (Android through `client/protocol/android/src/policy_ui_70.rs` and `client/app/src/main/java/com/limelight/ui/InputSource.java`), and the desktop's drawing in `client/protocol/desktop-ui/src/glyphs.rs`. It remains under GPL-3.0.
