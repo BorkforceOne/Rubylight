@@ -76,21 +76,29 @@ fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
     Ok(Layout { total, panels })
 }
 
+// The host owns the virtual displays. Its per-process registry is empty in
+// the panel helper, so Topology::query_all would omit the captured display.
+fn online_layout(
+    captured: &[u32],
+    online: impl Iterator<Item = (u32, u32, bool)>,
+) -> Result<Layout> {
+    let displays = online
+        .map(|(id, vendor, coverable)| (id, vendor == display::VIRTUAL_VENDOR, coverable))
+        .collect::<Vec<_>>();
+    targets(captured, &displays)
+}
+
 fn screens(captured: &[u32]) -> Result<Layout> {
-    targets(
+    use objc2_core_graphics::{CGDisplayIsInMirrorSet, CGDisplayVendorNumber};
+    online_layout(
         captured,
-        &display::Topology::query_all()?
-            .monitors()
-            .iter()
-            .map(|m| {
-                let id = m.core_graphics_id();
-                (
-                    id,
-                    m.is_rubylight(),
-                    m.info.active && !objc2_core_graphics::CGDisplayIsInMirrorSet(id),
-                )
-            })
-            .collect::<Vec<_>>(),
+        crate::cg::display_ids(true)?.into_iter().map(|id| {
+            (
+                id,
+                CGDisplayVendorNumber(id),
+                crate::cg::display_active(id) && !CGDisplayIsInMirrorSet(id),
+            )
+        }),
     )
 }
 
@@ -400,4 +408,21 @@ fn same_display_id_still_needs_new_panels_after_move_resize_or_scale_change() {
     assert_ne!(first, snapshot(0., 80., 1440., 900., 2.));
     assert_ne!(first, snapshot(0., 0., 1680., 1050., 2.));
     assert_ne!(first, snapshot(0., 0., 1440., 900., 1.));
+}
+
+#[test]
+fn helper_recognizes_the_hosts_virtual_screen_without_a_local_lease() {
+    let online = [
+        (12, display::VIRTUAL_VENDOR, true),
+        (17, 0x610, true),
+        (24, 0x610, false),
+    ];
+    assert_eq!(
+        online_layout(&[12], online.into_iter()).unwrap(),
+        Layout {
+            total: 2,
+            panels: vec![17]
+        }
+    );
+    assert!(online_layout(&[12], online.into_iter().skip(1)).is_err());
 }
