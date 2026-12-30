@@ -179,9 +179,12 @@ Guests can capture its audio without changing the owner’s speaker route. Losin
 ends capture. The private compositor runs as the same user and supplies no account boundary.
 
 When capture and encoder agree on the device, format, modifier and synchronization, DMA-BUF
-keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer. The
-selected encoder still applies. A hardware failure never selects software automatically. Work,
-described below, is the exception: it opens with software and says so.
+keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer.
+The first reader of a PipeWire buffer waits on its drawing fence. The encoder includes
+that wait in submission latency. Cursor updates share the acquire result even when
+the original frame was replaced in the queue. An unread buffer returns without signalling
+a release. The selected encoder still applies. A hardware failure never selects software
+automatically. Work sessions, described below, open with software and say so.
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform
 specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven

@@ -931,7 +931,7 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 		e->try_worker = 0;
 		e->worker = rl_worker_start(&e->s, e->device_name);
 	}
-	if (e->worker && rl_worker_frame(&e->worker, image, budget, boundary, bytes, count)) {
+	if (e->worker && rl_worker_frame(&e->worker, image, 1, budget, boundary, bytes, count)) {
 		return 0;
 	}
 	if (image) {

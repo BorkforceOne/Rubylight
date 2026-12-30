@@ -3,7 +3,6 @@
 #include "convert.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
@@ -216,15 +215,12 @@ static int import(struct rl_import *m, const AVFrame *from, AVFrame *to)
 int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to)
 {
 	const AVDRMFrameDescriptor *drm = (const AVDRMFrameDescriptor *)from->data[0];
-	struct pollfd written = { drm->objects[0].fd, POLLIN, 0 };
 	struct kept *place = &m->kept[0], *found = NULL;
 	struct stat buffer;
 	AVVkFrame *f;
 	int ret;
 
-	while ((ret = poll(&written, 1, RL_DRAWN_MS)) < 0 && errno == EINTR);
-	if (ret <= 0) return ret ? AVERROR(errno) : AVERROR(ETIMEDOUT);
-	if (!(written.revents & POLLIN)) return AVERROR(EIO);
+	/* Picture::dmabuf acquired the producer's explicit or implicit fence. */
 	if (fstat(drm->objects[0].fd, &buffer) < 0) return AVERROR(errno);
 	/* The metadata must belong to this same allocation. Do not bind separate objects as one. */
 	for (int i = 1; i < drm->nb_objects; i++) {

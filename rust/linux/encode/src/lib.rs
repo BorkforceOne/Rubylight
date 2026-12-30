@@ -184,7 +184,8 @@ pub struct Plane<'a> {
     pub data: &'a mut [u8],
     pub stride: usize,
 }
-/// A picture in GPU memory. The descriptors stay the caller's.
+/// A completed picture in GPU memory. The caller acquires its producer fence
+/// and keeps the descriptors and pixels valid until the encoder is done.
 #[derive(Clone, Debug)]
 pub struct DmaBuf {
     pub planes: Vec<DmaBufPlane>,

@@ -663,7 +663,7 @@ int rl_cast_take(struct rl_cast *c, struct rl_cast_picture *out, struct rl_curso
 int rl_cast_acquire(const struct rl_cast_picture *p)
 {
 #ifdef RL_TIMELINE
-	return wait_timeline(&p->memory->sync);
+	return p->memory ? wait_timeline(&p->memory->sync) : 0;
 #else
 	(void)p;
 	return 0;

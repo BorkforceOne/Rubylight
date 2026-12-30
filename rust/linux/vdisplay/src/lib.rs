@@ -699,6 +699,7 @@ impl Display {
             display: self.clone(),
             info: raw.info,
             fence: raw.fence,
+            drawn: std::sync::Mutex::new(false),
             released: false,
         }))
     }
@@ -802,6 +803,7 @@ pub struct Frame {
     display: Display,
     info: FrameInfo,
     fence: Option<OwnedFd>,
+    drawn: std::sync::Mutex<bool>,
     released: bool,
 }
 
@@ -846,7 +848,12 @@ impl Frame {
 
     /// Waits for the picture, but not for ever: a compositor whose GPU hangs never finishes it.
     pub fn drawn(&self) -> Result<()> {
-        if self.wait_rendered(Some(Duration::from_secs(1)))? {
+        let mut drawn = self
+            .drawn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *drawn || self.wait_rendered(Some(Duration::from_secs(1)))? {
+            *drawn = true;
             return Ok(());
         }
         Err(Error::Os {
