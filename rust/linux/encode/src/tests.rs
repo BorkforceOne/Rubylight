@@ -1360,3 +1360,50 @@ fn frame_warp_stops_an_open_worker_only_on_its_own_node() {
     assert!(run(&mut a).contains("GPU work stopped"));
     assert!(run(&mut b).contains("buffer layout"));
 }
+
+#[test]
+fn sleep_retires_old_devices_but_a_fresh_failure_still_stops_the_card() {
+    // The generation is process-wide. Keep cargo test's parallel workers independent.
+    if std::env::var_os("RUBYLIGHT_FAKE_SLEEP_TEST").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("RUBYLIGHT_FAKE_SLEEP_TEST", "1")
+            .arg("sleep_retires_old_devices_but_a_fresh_failure")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+            "{run:?}"
+        );
+        return;
+    }
+    unsafe extern "C" {
+        fn rl_test_vulkan_lifetime() -> i32;
+    }
+    let old = Card::new(Some("renderD241"));
+    let broken = Card::new(Some("renderD242"));
+    broken.stop();
+    // SAFETY: this test uses synthetic card numbers and one-byte AVBuffers.
+    assert_eq!(unsafe { rl_test_vulkan_lifetime() }, 1);
+    let fresh = Card::new(Some("renderD241"));
+    assert!(old.stale() && old.stopped());
+    assert!(!fresh.stopped());
+    assert!(Card::new(Some("renderD242")).stopped());
+    fresh.stop();
+    assert!(Card::new(Some("renderD241")).stopped());
+    assert!(!Card::new(Some("renderD243")).stopped());
+}
+
+#[test]
+fn one_device_open_covers_overlapping_launch_and_stream() {
+    unsafe extern "C" {
+        fn rl_test_warm_sharing(count: u32) -> i32;
+    }
+    let started = Instant::now();
+    const COUNT: u32 = 100_000;
+    // SAFETY: synthetic AVBufferRefs, no driver calls or shared device slots.
+    assert_eq!(unsafe { rl_test_warm_sharing(COUNT) }, 1);
+    eprintln!(
+        "one fake device, {COUNT} warm acquisitions and releases, {:?} each",
+        started.elapsed() / COUNT
+    );
+}

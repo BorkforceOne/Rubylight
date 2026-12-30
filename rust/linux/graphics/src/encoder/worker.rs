@@ -166,7 +166,7 @@ impl Worker {
                         }
                         let result = encoding.run(job, lost, &state, &mut finished);
                         if let Some(record) = &state.recording {
-                            record.finished(result.is_err() && state.card.stopped());
+                            record.finished(result.is_err() && state.card.stopped() && !state.card.stale());
                         }
                         result
                     });
@@ -393,9 +393,13 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
 }
 impl Shared {
     fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
-        self.card
-            .stopped()
-            .then_some(crate::device_loss::DeviceLost(libc::EIO))
+        self.card.stopped().then(|| {
+            crate::device_loss::DeviceLost(if self.card.stale() {
+                libc::ECANCELED
+            } else {
+                libc::EIO
+            })
+        })
     }
     fn new(whole_frames: bool) -> Result<Self> {
         Ok(Self {

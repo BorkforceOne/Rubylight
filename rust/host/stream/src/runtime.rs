@@ -614,7 +614,16 @@ fn wake_on_resume(wake: Arc<Notify>) -> Option<butterpollo_win_io::power::Resume
     if cfg!(target_os = "macos") {
         return None;
     }
-    match butterpollo_win_io::power::on_resume(move || wake.notify_one()) {
+    #[cfg(target_os = "linux")]
+    let watch = butterpollo_win_io::power::on_sleep_change(move |sleeping| {
+        butterpollo_win_graphics::device_loss::DeviceLost::power_changed(sleeping);
+        if !sleeping {
+            wake.notify_one();
+        }
+    });
+    #[cfg(not(target_os = "linux"))]
+    let watch = butterpollo_win_io::power::on_resume(move || wake.notify_one());
+    match watch {
         Ok(watch) => Some(watch),
         Err(error) => {
             tracing::warn!("resume from sleep is not watched: {error:#}");

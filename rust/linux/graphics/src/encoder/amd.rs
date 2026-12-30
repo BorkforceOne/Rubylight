@@ -26,6 +26,7 @@ struct Gate {
 }
 
 pub(super) struct Lease {
+    cycle: rubylight_linux_encode::Card,
     gate: Arc<Gate>,
     closing: AtomicBool,
     check: bool,
@@ -42,8 +43,12 @@ impl Lease {
         }
     }
 
+    pub(super) fn stale(&self) -> bool {
+        self.cycle.stale()
+    }
+
     pub(super) fn pause(&self) {
-        if !self.gate.paused.swap(true, Ordering::AcqRel) {
+        if !self.stale() && !self.gate.paused.swap(true, Ordering::AcqRel) {
             interrupted::notify();
         }
     }
@@ -103,6 +108,7 @@ impl Gate {
             users.streaming += 1;
         }
         Ok(Lease {
+            cycle: rubylight_linux_encode::Card::default(),
             gate: self.clone(),
             closing: false.into(),
             check,

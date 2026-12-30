@@ -208,7 +208,11 @@ heartbeat pauses checks on that card. Another host holding the file also blocks 
 Missing storage disables the note. A live AMD stall requires two seconds of polling
 without a gap over half a second. **Try again** releases the pause once the workers
 have closed. A native driver I/O failure blocks the affected render node until
-Rubylight restarts. Home and the launch check use the selected card. If the
+Rubylight restarts. On Linux, logind sleep notifications retire the old device
+handles. Late failures on those handles cannot block a fresh device after wake.
+A launch and its streams share one Vulkan device per node. The last owner
+releases it, including after the startup check.
+Home and the launch check use the selected card. If the
 pause stopped startup checks, a card change resumes them when the host is idle.
 
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and

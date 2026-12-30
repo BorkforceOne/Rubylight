@@ -57,6 +57,9 @@ pub struct ChildCheck(amd::Lease);
 pub use amd::CheckBusy;
 impl ChildCheck {
     pub fn pause(&self) {
+        if self.0.stale() {
+            return;
+        }
         if let Some(record) = &self.0.recording {
             interrupted::child_failed(record);
         }
@@ -114,6 +117,7 @@ const REFUSE: usize = 3;
 
 pub struct Encoder {
     worker: Worker,
+    _vulkan: Option<native::Vulkan>,
     pipeline: bool,
     focus: focus::Control,
     backend: &'static str,
@@ -176,18 +180,22 @@ fn takes_buffer(image: &GpuImage) -> bool {
         route::Maker::Display => route::import(image.gpu.key(), maker) != Import::Refused,
     })
 }
+pub(crate) enum Prepared {
+    Vaapi(native::Vaapi),
+    Vulkan(native::Vulkan),
+}
+
 /// Prepare only the backend selected by this launch. A failed preparation never changes it.
-pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
+pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Prepared> {
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
     let node = device.render_node()?;
     crate::device_loss::DeviceLost::check(Some(node))?;
     let _launch = amd::enter(backend, Some(node), false)?;
     if backend == "nvenc" {
-        native::prepare_nvenc(Some(node))?;
-        Ok(None)
+        Ok(Prepared::Vulkan(native::prepare_nvenc(Some(node))?))
     } else {
-        Ok(Some(native::Vaapi::open(node)?))
+        Ok(Prepared::Vaapi(native::Vaapi::open(node)?))
     }
 }
 /// Learn whether the encoder can use the compositor's buffer. On AMD,
@@ -377,9 +385,9 @@ fn open(
     }
     // Here, as the stream takes a first picture that lasts this long for a stalled encoder.
     let ready = if on_gpu && backend == "nvenc" {
-        native::prepare_nvenc(settings.device.as_deref())
+        native::prepare_nvenc(settings.device.as_deref()).map(Some)
     } else {
-        Ok(())
+        Ok(None)
     };
     let mut lease = amd::enter(backend, settings.device.as_deref(), image.is_none())?;
     if let Some(lease) = &mut lease {
@@ -393,8 +401,11 @@ fn open(
     } else {
         None
     };
-    let encoder = ready.and_then(|()| native::Encoder::open_prepared(&settings, prepared.as_ref()));
-    let mut encoder = encoder.map_err(|error| {
+    let encoder = ready.and_then(|vulkan| {
+        native::Encoder::open_prepared(&settings, prepared.as_ref())
+            .map(|encoder| (vulkan, encoder))
+    });
+    let (_vulkan, mut encoder) = encoder.map_err(|error| {
         let error = anyhow::Error::new(error);
         if !in_software
             && let Some(loss) = crate::device_loss::DeviceLost::latched(settings.device.as_deref())
@@ -453,6 +464,7 @@ fn open(
     );
     let fec = tuning.pyrowave_fec_percentage().clamp(0, 255) as u32;
     Ok(Encoder {
+        _vulkan,
         pipeline,
         backend,
         focus: focus::Control::new(stream, &encoder, in_software),

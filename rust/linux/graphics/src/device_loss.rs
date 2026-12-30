@@ -5,6 +5,11 @@
 pub struct DeviceLost(pub i32);
 
 impl DeviceLost {
+    pub fn power_changed(preparing: bool) {
+        rubylight_linux_encode::Card::power_changed(preparing);
+        crate::capture::prepared::release();
+    }
+
     /// Set only by our AMD stall watch, independent of a native EIO.
     pub const AMD_TIMEOUT: Self = Self(libc::ETIMEDOUT);
     /// An encoder I/O error can mean a video-ring reset. Never open another
@@ -14,7 +19,11 @@ impl DeviceLost {
     }
     pub fn latched(node: Option<&str>) -> Option<Self> {
         use rubylight_linux_encode::Card;
-        (Card::any_stopped() && Card::new(node).stopped()).then_some(Self(libc::EIO))
+        if !Card::any_stopped() {
+            return None;
+        }
+        let card = Card::new(node);
+        (card.stopped() && !card.stale()).then_some(Self(libc::EIO))
     }
 
     pub fn selected(config: &butterpollo_config::config::Config) -> Option<Self> {
@@ -25,9 +34,16 @@ impl DeviceLost {
         Self::latched(node.as_deref().and_then(std::path::Path::to_str))
     }
 
-    pub fn latch(node: Option<&str>) -> Self {
-        rubylight_linux_encode::Card::new(node).stop();
-        Self(libc::EIO)
+    /// The child process does not receive the parent's sleep notifications.
+    pub fn watch_probe() -> impl FnOnce(Option<&str>) {
+        use rubylight_linux_encode::Card;
+        let cycle = Card::default();
+        move |node| {
+            let card = Card::new(node);
+            if !cycle.stale() {
+                card.stop();
+            }
+        }
     }
 
     pub fn check(node: Option<&str>) -> anyhow::Result<()> {
@@ -83,6 +99,32 @@ impl std::error::Error for DeviceLost {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_discards_a_late_child_fault_but_reports_a_fresh_one() {
+        // Exercise the real process-wide notification in an isolated test child.
+        if std::env::var_os("RUBYLIGHT_FAKE_CHILD_PROBE").is_none() {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("RUBYLIGHT_FAKE_CHILD_PROBE", "1")
+                .arg("resume_discards_a_late_child_fault")
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+                "{run:?}"
+            );
+            return;
+        }
+        let node = Some("renderD239");
+        let before = DeviceLost::watch_probe();
+        DeviceLost::power_changed(true);
+        DeviceLost::power_changed(false);
+        before(node);
+        assert!(DeviceLost::latched(node).is_none());
+        DeviceLost::watch_probe()(node);
+        assert!(DeviceLost::latched(node).unwrap().fatal());
+        assert!(DeviceLost::latched(Some("renderD240")).is_none());
+    }
 
     #[test]
     fn a_loss_is_found_under_and_over_other_errors() {

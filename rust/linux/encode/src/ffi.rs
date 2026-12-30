@@ -102,6 +102,8 @@ unsafe extern "C" {
     pub fn rl_av1_nvenc_highbitdepth() -> c_int;
     pub fn rl_gpu_node(node: *const c_char) -> u32;
     pub fn rl_gpu_failed(card: u32) -> c_int;
+    pub fn rl_gpu_stale(card: u32) -> c_int;
+    pub fn rl_gpu_sleep(preparing: c_int);
     pub fn rl_gpu_fail(card: u32);
     pub fn rl_gpu_any_failed() -> c_int;
     pub fn rl_probe_open(node: *const c_char, error: *mut c_char, room: usize) -> *mut c_void;
@@ -142,7 +144,7 @@ unsafe extern "C" {
         cells: usize,
     ) -> c_int;
 
-    pub fn rl_av_prepare(device: *const c_char, error: *mut c_char, room: usize) -> c_int;
+    pub fn rl_av_prepare(device: *const c_char, error: *mut c_char, room: usize) -> *mut Av;
     pub fn rl_vaapi_open(node: *const c_char, error: *mut c_char, room: usize) -> *mut c_void;
     pub fn rl_vaapi_close(device: *mut c_void);
     pub fn rl_av_open(

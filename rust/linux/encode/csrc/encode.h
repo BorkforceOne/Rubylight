@@ -76,6 +76,8 @@ int rl_x264_invalidate(struct rl_x264 *e, int64_t from);
  * previous one even when an output callback re-enters the library. */
 unsigned rl_gpu_node(const char *node);
 int rl_gpu_failed(unsigned card);
+int rl_gpu_stale(unsigned card);
+void rl_gpu_sleep(int preparing);
 void rl_gpu_fail(unsigned card);
 int rl_gpu_any_failed(void);
 unsigned rl_gpu_current(void);
@@ -97,7 +99,7 @@ struct rl_av *rl_warp_open(const char *node);
 int rl_warp_run(struct rl_av *e, const struct rl_dmabuf *image, const struct rl_warp *pass, char *error, size_t room);
 /* Opens what NVENC needs to take GPU buffers from `device`, a render node or NULL, and keeps it for the
  * process: 0.3 s the first time, which the first picture would take otherwise. Nothing after that. */
-int rl_av_prepare(const char *device, char *error, size_t room);
+struct rl_av *rl_av_prepare(const char *device, char *error, size_t room);
 void *rl_vaapi_open(const char *node, char *error, size_t room);
 void rl_vaapi_close(void *device);
 int rl_vaapi_supports(void *device, const struct rl_settings *s);

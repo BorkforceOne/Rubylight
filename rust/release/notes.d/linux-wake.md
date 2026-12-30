@@ -1,0 +1,1 @@
+- After a Linux PC wakes up, Rubylight opens the hardware encoder again. The startup check and the last stream release the graphics card so it can sleep when idle. Opening it again can take a little longer on the next connection.

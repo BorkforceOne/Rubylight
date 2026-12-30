@@ -435,6 +435,8 @@ fn exchange(
     while !pipe.connected(pid)? {
         check(None)?;
     }
+    #[cfg(target_os = "linux")]
+    let latch = crate::device_loss::DeviceLost::watch_probe();
     pipe.send_json(request)
         .map_err(|error| ended(worker, error))?;
     *dispatched = true;
@@ -451,7 +453,7 @@ fn exchange(
     #[cfg(target_os = "linux")]
     if matches!(reply, Reply::Lost { fatal: true, .. }) {
         let node = capture::stream_node(&request.selection()).ok();
-        crate::device_loss::DeviceLost::latch(node.as_deref().and_then(std::path::Path::to_str));
+        latch(node.as_deref().and_then(std::path::Path::to_str));
     }
     pipe.send_json(&())?;
     let exit = worker.wait(Duration::from_secs(1));
