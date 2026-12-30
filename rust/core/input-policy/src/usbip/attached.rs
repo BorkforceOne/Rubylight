@@ -21,6 +21,10 @@ use std::{
 /// The host verifies the connecting peer and owns the kernel import.
 /// `close` ends the export at the point required by the native driver.
 pub trait Importer: Send + 'static {
+    /// Current 1 ms frame on the importing host controller, if it has a bus clock.
+    fn bus_frame() -> u32 {
+        0
+    }
     fn start_thread() -> Box<dyn std::any::Any>;
     fn connected(peer: SocketAddr, server: SocketAddr) -> Result<bool>;
     fn attach(&self, tcp: u16) -> Result<u32>;
@@ -50,15 +54,22 @@ pub struct AttachedPad<D: Device, H: Importer, S, F> {
 
 impl<D: Device, H: Importer, S, F> AttachedPad<D, H, S, F> {
     fn attach(driver: H, slot: S, device: D, period: Duration, feedback: F) -> Result<Self> {
-        let export = Export::listen_started(device, period, H::start_thread, |peer, server| {
-            H::connected(peer, server).unwrap_or_else(|error| {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "USB/IP peer verification failed"
-                );
-                false
-            })
-        })
+        let export = Export::serve(
+            device,
+            period,
+            haptics::MAX_AGE,
+            H::start_thread,
+            |peer, server| {
+                H::connected(peer, server).unwrap_or_else(|error| {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "USB/IP peer verification failed"
+                    );
+                    false
+                })
+            },
+            H::bus_frame,
+        )
         .context("starting the USB/IP server")?;
         let tcp = export.port();
         let mut pad = Self {

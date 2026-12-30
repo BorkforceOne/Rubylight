@@ -430,6 +430,7 @@ keys = [
   "audio_night_mode",
   "audio_headphone_surround",
   "stream_mic",
+  "microphone_device",
   "keyboard",
   "mouse",
   "controller",
@@ -1764,8 +1765,21 @@ category = "audio"
 group = "Microphone"
 label = "Device microphone"
 description = "Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there."
-details = "Sets Steam Streaming Microphone as the Windows default input while active and restores your previous mic afterward. Apps with a fixed input must select Default or Steam Streaming Microphone."
+details = "Sets the virtual microphone as the Windows default while active and restores your previous microphone afterward. In voice apps, choose Default."
 control = { kind = "toggle" }
+
+[[setting]]
+key = "microphone_device"
+part = "basics_io"
+type = "enum"
+default = "auto"
+category = "audio"
+group = "Microphone"
+label = "Virtual microphone"
+description = "Automatic uses Steam Streaming Microphone when available. Rubylight needs USB audio support in Setup and works without Steam."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "steam", label = "Steam Streaming Microphone" }, { value = "rubylight", label = "Rubylight Microphone" }] }
+visible_when = { on = "stream_mic", default = true }
 
 [[setting]]
 key = "keyboard"

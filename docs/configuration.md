@@ -113,6 +113,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Stream audio — `stream_audio` | `true` | The host's sound goes to the device. |
 | Audio source — `audio_capture_mode` | `system` | The selected playback device. [Game only and Display app](#game-only-audio) isolate application sound. |
 | Device microphone — `stream_mic` | `true` | A device sends its microphone only when you turn it on there. |
+| Virtual microphone — `microphone_device` | `auto` | Windows uses Steam Streaming Microphone when available, otherwise Rubylight Microphone with USB audio and haptics support installed. Choose `steam` or `rubylight` to use only that input. |
 | Controller input — `controller` | `true` | Devices can use game controllers on the host. |
 | Host audio-to-haptics — `audio_haptics` | `false` | A matter of taste, so you turn it on. |
 | Auto-open device keyboard — `keyboard_follows_focus` | `true` | The device's keyboard opens when a text field on the PC gets the focus. |
@@ -1528,6 +1529,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Sound: Night mode | `audio_night_mode` | `false` | Reduces loud spikes and boosts quiet dialogue for comfortable low-volume listening. |
 | Sound: Headphone surround | `audio_headphone_surround` | `false` | Converts PC surround sound into directional stereo audio for headphones. Turn off when using speakers. |
 | **Microphone: Device microphone** | `stream_mic` | `true` | Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there. |
+| Microphone: Virtual microphone | `microphone_device` | `auto` (Automatic) | Automatic uses Steam Streaming Microphone when available. Rubylight needs USB audio support in Setup and works without Steam. |
 | **Input devices: Keyboard input** | `keyboard` | `true` | Allow connected devices to send keyboard input to this PC. |
 | **Input devices: Mouse input** | `mouse` | `true` | Allow connected devices to control the mouse on this PC. Also required for pen and touch input. |
 | **Input devices: Controller input** | `controller` | `true` | Allow connected devices to use virtual game controllers on this PC. |

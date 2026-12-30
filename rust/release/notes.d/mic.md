@@ -1,1 +1,1 @@
-- **Test the microphone on your PC.** In Sound & controls, check that a game can hear the virtual microphone and see the recording level and delay. The test stays on this PC.
+- **Test the microphone on your PC.** In Sound & controls, check whether the virtual microphone receives a test signal and see its level and local delay when available. Choose the named microphone in your game or voice app. The test stays on this PC.

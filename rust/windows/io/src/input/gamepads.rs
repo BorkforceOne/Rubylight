@@ -67,6 +67,15 @@ impl attached::Slot for Slot {
 }
 
 impl attached::Importer for UsbipDriver {
+    #[cfg(windows)]
+    fn bus_frame() -> u32 {
+        // Match usbip-win2's root hub filter (ude_filter/query_interface.cpp).
+        // QueryBusTime counts interrupt time in milliseconds, wrapping at 32 bits.
+        // SAFETY: the Windows binding supplies its own output buffer.
+        let ticks =
+            unsafe { windows::Win32::System::WindowsProgramming::QueryInterruptTimePrecise() };
+        (ticks / 10_000) as u32
+    }
     fn start_thread() -> Box<dyn std::any::Any> {
         #[cfg(not(test))]
         return Box::new(crate::os_helpers::InputPriority::enter());

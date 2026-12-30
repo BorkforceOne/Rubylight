@@ -917,3 +917,17 @@ fn vectored_replies_preserve_order_across_short_interrupted_and_zero_writes() {
         io::ErrorKind::WriteZero
     );
 }
+
+#[test]
+fn asap_uses_the_importers_first_frame_even_across_wrap_and_a_late_wakeup() {
+    let epoch = Instant::now();
+    let first = u32::MAX - 4;
+    let start = epoch + Duration::from_micros(1_750);
+    let (frame, end) = server::iso_schedule(None, start, 10, epoch, first);
+    assert_eq!(frame, u32::MAX - 3);
+    assert_eq!(end, start + Duration::from_millis(10));
+    let late = end + Duration::from_millis(2);
+    let (frame, next) = server::iso_schedule(Some(end), late, 5, epoch, first);
+    assert_eq!(frame, 6);
+    assert_eq!(next, end + Duration::from_millis(5));
+}

@@ -39,8 +39,9 @@ use journal::{
     partition_pending_formats, pending, preserve_pending_formats, read_journal, restore,
     restore_inner_report, save,
 };
-use microphone::microphone_owns_recording;
 pub use microphone::check as mic_check;
+use microphone::microphone_owns_recording;
+pub use microphone::usb::Usb as UsbMicrophone;
 pub use microphone::{
     MicrophoneFormats, MicrophoneRoute, SavedDefaults, SteamMicrophoneGain,
     install_steam_microphone, match_steam_microphone_format, recover_microphone, steam_microphone,
