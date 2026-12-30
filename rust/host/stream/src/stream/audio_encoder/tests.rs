@@ -47,6 +47,21 @@ impl AudioSink for OpusOnly {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_has_no_pending_dolby_probe_at_stream_start() {
+    let path = Path::new("/no-dolby");
+    for channels in [2, 6, 8] {
+        assert_eq!(super::dolby_codecs_probed(path, channels), Some(0));
+        assert_eq!(super::dolby_codecs(path, channels), 0);
+        assert!(
+            super::PROBES
+                .peek(path, Codec::Ac3, channels, Instant::now())
+                .is_none()
+        );
+    }
+}
+
 #[test]
 fn pcm_goes_out_as_s16le_packets_and_opus_is_not_a_passthrough() {
     let nowhere = Path::new("C:\\no-ffmpeg-here");

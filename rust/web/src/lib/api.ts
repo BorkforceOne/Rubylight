@@ -713,6 +713,7 @@ export const api = {
     cancel: () => post<Ok>('/api/updates/cancel'),
   },
   power: {
+    mac: (action: 'sleep' | 'lock' | 'restart' | 'shutdown') => post<Ok>('/api/power/mac', { action }, ACTION_TIMEOUT_MS),
     /** `refresh` reads the adapters again instead of the host's last reading. */
     status: (refresh = false) => get<PowerStatus>(`/api/power${refresh ? '?refresh=1' : ''}`, ACTION_TIMEOUT_MS),
     /** Applies exactly `changes`, as `status` listed them; 409 when they changed since. */

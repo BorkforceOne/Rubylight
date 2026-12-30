@@ -75,8 +75,14 @@ test('Mac diagnostics show private crash records without offering Windows memory
   assert.doesNotMatch(body, otherSystems);
 });
 
-test('the update and power panels show the host’s own words', async () => {
-  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates], ['PowerPanel', platform.MAC_UNAVAILABLE.power]]) {
+test('the Mac power panel offers the four explicit actions without a Windows adapter fix', async () => {
+  const body = await page('/src/components/maintenance/PowerPanel.svelte');
+  for (const action of ['Lock screen', 'Sleep', 'Restart', 'Shut down']) says(body, action);
+  assert.doesNotMatch(body, /Fast Startup|Apply changes/);
+});
+
+test('the update panel shows the host’s own words', async () => {
+  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates]]) {
     const body = await page(`/src/components/maintenance/${panel}.svelte`);
     says(body, text);
     assert.doesNotMatch(body, /<button|<input|<select/, panel);
@@ -105,13 +111,15 @@ test('Home checks picture, display and sound on a Mac', async () => {
 test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
-  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
     'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }
   for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
-    'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+    'clipboard_image', 'clipboard_image_max_mb', 'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+  assert.deepEqual(schema.settings.find(({ key }) => key === 'audio_capture_mode').control.options.map(({ value }) => value), ['system', 'game']);
+  assert.deepEqual(schema.settings.find(({ key }) => key === 'privacy_curtain_mode').control.options.map(({ value }) => value), ['off', 'blank']);
   // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
   assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);
   assert.equal(platform.MAC_UNAVAILABLE.controllers, undefined);

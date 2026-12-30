@@ -1,7 +1,6 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
-  import Unavailable from '../Unavailable.svelte';
-  import { windowsHost, MAC_UNAVAILABLE, macHost } from '../../lib/platform';
+  import { windowsHost, macHost } from '../../lib/platform';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
@@ -100,8 +99,21 @@
     }
     await load(refresh);
   }
+  const macActions = [
+    { action: 'lock', label: 'Lock screen' },
+    { action: 'sleep', label: 'Sleep' },
+    { action: 'restart', label: 'Restart' },
+    { action: 'shutdown', label: 'Shut down' },
+  ] as const;
+  const magic = $derived(power?.wake.targets[0]?.checks.find((check) => check.id === 'magic_packet')?.state);
+  async function requestPower(item: typeof macActions[number]) {
+    if (applying || !window.confirm(item.label + '?')) return;
+    applying = true;
+    try { await api.power.mac(item.action); }
+    catch (error) { failed(item.label, error); }
+    finally { applying = false; }
+  }
   onMount(() => {
-    if (macHost) return;
     const visibility = () => {
       clearTimeout(timer);
       if (document.hidden) requestId++;
@@ -114,7 +126,25 @@
 </script>
 
 {#if macHost}
-  <Unavailable {title} {id} text={MAC_UNAVAILABLE.power} />
+  <Panel {title} {id} level={3}>
+    <div class="stack">
+      <div class="row">
+        {#each macActions as item (item.action)}
+          <Button disabled={applying || (item.action === 'sleep' && power?.wake.system.sleep !== 's3')} onclick={() => requestPower(item)}>{item.label}</Button>
+        {/each}
+      </div>
+      {#if loadError}<LoadState error={loadError} what="the wake status" onretry={() => load(true)} />{/if}
+      {#if power}
+        <dl class="facts">
+          <dt>Wake on magic packet</dt><dd>{magic === 'ok' ? 'Enabled' : magic === 'error' ? 'Disabled' : 'Unknown'}</dd>
+          {#each power.wake.targets as target (target.mac)}
+            <dt>{adapterKind(target)}</dt><dd>{target.mac}</dd>
+          {/each}
+        </dl>
+        <div class="row"><Button icon="refresh" busy={checking} onclick={check}>Check again</Button></div>
+      {/if}
+    </div>
+  </Panel>
 {:else}
 <Panel {title} {id} level={3} description="Wake this PC from a device, and let it sleep when nobody uses it.">
   {#snippet actions()}

@@ -60,12 +60,46 @@ host. When it can't, the stream goes on without.
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.
 
-Sound is everything the Mac plays, in stereo, on whichever output: ScreenCaptureKit takes it before
+A virtual stream can cover the other screens with black AppKit panels. The helper owns every
+window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
+Captured physical displays are refused. No brightness, power or display preference is written.
+
+The shared clipboard protocol enforces the paired device permissions and transfer limits.
+Before reading a pasteboard payload the Mac checks every item for private markers and checks
+the change count again before returning. Local file URLs go through the shared transfer path.
+Power uses IOKit for sleep and loginwindow Apple events for restart and shutdown, with permission
+checked without prompting. Network wake status is read only.
+
+ScreenCaptureKit takes stereo sound from the system or one verified running application before
 the output's volume and mute, under the permission the picture has already, and delivers 20 ms at a
 time. The host therefore keeps the Mac quiet by muting its default output. A screen or TV has no
 mute, so the Mac's own speakers, muted, become the default for the stream. `audio-recovery.json`
-notes both before they happen, and the end of the stream, the next start or the device's return puts
-them back. A paused game gets its sound back too, unlike on Windows and Linux.
+records both before they happen. A login-wide lease excludes other profiles during mute and
+recovery. A second host process watches the control socket and restores sound on unexpected EOF.
+An unreadable journal blocks new changes. The next start retries a failed restore. A paused game
+gets its sound back too. Game capture selects exactly one process from the launch tree and
+rechecks its identity before delivering audio. A missing process gives silence.
+
+[ScreenCaptureKit accepts one or two channels](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/channelcount).
+A 5.1 or 7.1 client therefore cannot receive discrete surround from this source. Core Audio
+[process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)
+can select a device stream through a private aggregate device. Before offering surround, check
+the actual tap format and channel layout on a multichannel output. A stereo mixdown loses those
+channels. A tap also needs `NSAudioCaptureUsageDescription` and separate system audio consent.
+Measure callback spacing and client decode delay with the same source before changing capture.
+A shorter device buffer alone cannot establish that the client hears sound sooner.
+
+A client microphone would need a virtual input visible to other applications. An
+[AudioServerPlugIn](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in)
+is a system-wide HAL driver in `/Library/Audio/Plug-Ins/HAL`. Installing and removing it requires
+an administrator. The audio service must release the driver, potentially interrupting other
+sessions or requiring a reboot. A distributable driver needs a trusted signing and
+[notarization path](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+An ad hoc development build does not establish that it loads and uninstalls cleanly on a stock
+Mac. The host ships no driver. A future alternative is to route decoded audio to the output of an
+existing user-installed loopback device, with explicit selection and silence on disconnect.
+A process tap records playback and an aggregate device groups existing streams. Neither alone
+publishes remote microphone samples as an input to arbitrary apps.
 
 Every controller of a client is a USB DualSense: the shared USB/IP DualSense without its audio
 interfaces, asking for 100 mA, because macOS never configures a virtual port's 500 mA device and
@@ -75,7 +109,7 @@ client, so the separately installed app MacUSBIP attaches each export. Rubylight
 installs it: it looks beside the host, in `~/Applications` and in `/Applications`, checks the
 bundle identifier and the Developer ID team of the signature, and runs one helper process per
 controller. Without it a stream has keyboard and mouse and says what to install. The device exists
-exactly as long as its helper. A shell around each helper ends it when the host's pipe closes, so
+exactly as long as its helper. A supervisor terminates and reaps each helper when the host pipe closes, so
 a crashed host takes its controllers with it, and a record per helper lets the next start end one
 that outlived both, never another host's. The export accepts only the connection the kernel says
 that helper's process holds. Attaching and removing run off the controllers' thread, and a pad

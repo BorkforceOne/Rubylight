@@ -337,3 +337,63 @@ async fn power_routes_need_the_console_sign_in() {
     }
     assert!(fake.fixes.lock().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_console_dispatches_only_explicit_actions_while_idle() {
+    use butterpollo_session::power_action::{Action, SleepStates};
+    use butterpollo_stream::power_action::Backend;
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<&'static str>>);
+    impl Backend for Recorder {
+        fn states(&self) -> anyhow::Result<SleepStates> {
+            Ok(SleepStates {
+                s3: true,
+                ..Default::default()
+            })
+        }
+        fn suspend(&self) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push("sleep");
+            Ok(())
+        }
+        fn lock_screen(&self) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push("lock");
+            Ok(())
+        }
+        fn power_off(&self, action: Action) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(match action {
+                Action::Restart => "restart",
+                Action::Shutdown => "shutdown",
+                _ => panic!("unexpected power action"),
+            });
+            Ok(())
+        }
+    }
+    let f = Fixture::new();
+    let backend = Arc::new(Recorder::default());
+    f.host.power.set_backend(backend.clone());
+    let _wake = Fake::new().on(&f.host);
+    let actions = ["lock", "sleep", "restart", "shutdown"];
+    for action in actions {
+        value(
+            request(&f, "POST", "/api/power/mac", json!({"action":action})).await,
+            StatusCode::OK,
+        )
+        .await;
+    }
+    value(
+        request(&f, "POST", "/api/power/mac", json!({"action":"other"})).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let _session = f.session(f.client(0), Role::Stream);
+    for action in actions {
+        value(
+            request(&f, "POST", "/api/power/mac", json!({"action":action})).await,
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    assert_eq!(*backend.0.lock().unwrap(), actions);
+}
