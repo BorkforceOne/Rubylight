@@ -63,6 +63,7 @@ pub struct Encoder {
     next: u64,
     /// The number of the last keyframe.
     keyframe: Option<u64>,
+    repeat: bool,
     last_submitted: Option<Instant>,
     overlay: Option<Overlay>,
     metadata: Option<hdr::Metadata>,
@@ -95,6 +96,7 @@ fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) ->
         cut: 0,
         next: 1,
         keyframe: None,
+        repeat: false,
         last_submitted: None,
         overlay: None,
         metadata: (plan.matrix == plan::Matrix::Pq).then(hdr::Metadata::default),
@@ -223,7 +225,9 @@ impl Encoder {
 
     pub fn set_packets_lost(&mut self, _lost: impl FnOnce() -> bool) {}
 
-    pub fn set_repeat(&mut self, _repeat: bool) {}
+    pub fn set_repeat(&mut self, repeat: bool) {
+        self.repeat = repeat;
+    }
 
     /// Gives the picture to the encoder's thread and returns what is done already.
     pub fn encode_gpu(
@@ -251,16 +255,21 @@ impl Encoder {
         // One more than is welcome: a sick encoder must not collect the capture's pictures.
         if self.worker.backlog() <= self.backlog_limit() {
             let now = Instant::now();
-            self.worker.submit(Job {
-                image: image.clone(),
-                idr,
-                kbps: self.kbps,
-                cap: self.cap,
-                cut: self.cut,
-                overlay: self.overlay.clone(),
-                metadata: self.metadata,
-                submitted: now,
-            })?;
+            let rollover = (self.plan.codec == plan::Codec::Hevc && !self.keyframe_pending())
+                .then(|| butterpollo_media_policy::ltr::hevc_rollover_frames(self.repeat));
+            let idr = self.worker.submit(
+                Job {
+                    image: image.clone(),
+                    idr,
+                    kbps: self.kbps,
+                    cap: self.cap,
+                    cut: self.cut,
+                    overlay: self.overlay.clone(),
+                    metadata: self.metadata,
+                    submitted: now,
+                },
+                rollover,
+            )?;
             if idr || self.last_submitted.is_none() {
                 self.keyframe = Some(self.next);
             }
@@ -361,11 +370,16 @@ impl Encoder {
     /// One while a keyframe is under way: the picture after it would wait, and age, until all of
     /// the keyframe is sent.
     pub fn recovery_backlog_limit(&self) -> usize {
-        let under_way = self.next - self.backlog() as u64..self.next;
-        match self.keyframe {
-            Some(number) if under_way.contains(&number) => 1,
-            _ => self.backlog_limit(),
+        if self.keyframe_pending() {
+            1
+        } else {
+            self.backlog_limit()
         }
+    }
+
+    fn keyframe_pending(&self) -> bool {
+        self.keyframe
+            .is_some_and(|number| self.next - number <= self.backlog() as u64)
     }
 
     pub fn recovery_lead(&self) -> Option<Duration> {

@@ -1,10 +1,14 @@
 # Third-party code
 
+On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated USB receiver detection, display reports, decoder timing and rotation in Nightjar, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
+
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) connected rear touch controls to Nightjar's stream and gamepad handling based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated camera cutout handling and Control Center navigation in Nightjar's stream activity, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the changed files.
 
 On 2026-12-28 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) added optional private network transports shared with Nightjar. [Tailscale tsnet v1.106.8](https://github.com/tailscale/tailscale/tree/v1.106.8/tsnet) comes from Tailscale Inc. and contributors (BSD-3-Clause). [ZeroTier Sockets](https://github.com/zerotier/libzt/blob/a707ea6ae0910efdc1125d04758c411e2e9ea4f9/LICENSE.txt) and the [pinned core](https://github.com/zerotier/ZeroTierOne/blob/c53c6bd9c320ea839c525972d8afba448a58606e/LICENSE.txt) are by ZeroTier, Inc. and contributors. Their version-specific BSL change licenses are Apache-2.0 effective 2026-01-01 and 2025-01-01 respectively. The [2026-12-28 patch](../client/protocol/traverse/libzt/rubylight.patch) adds a service teardown query in `src/Controls.cpp` and updates Windows SDK library selection and Android callback options in `CMakeLists.txt`. It also checks the Windows socket ABI in `src/Sockets.cpp` and handles Unicode state paths in `src/NodeService.cpp` and the core's `osdep/OSUtils.cpp` and `osdep/OSUtils.hpp`. On 2026-12-29 Rubylight added per-interface socket binding and managed IPv4 subnet routing in `src/Sockets.cpp`, `src/NodeService.cpp`, `src/VirtualTap.cpp` and `src/VirtualTap.hpp`. No commercial controller is bundled. The [source archive](../client/protocol/traverse/libzt/SOURCES.md) contains the SDK build inputs, Go packages, patch and build scripts. The [build recipes](../client/protocol/traverse/) generate binary-specific notices for Go dependencies, lwIP and the other embedded libraries. See [NOTICE](../NOTICE).
+
+On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added webOS timing tests in `client/protocol/webos/src/phase.rs`. Kamil Postrożny adapted [Moonshine’s phase controller](https://github.com/hgaiser/moonshine/blob/ae28881d7e1cf08d7b2550f34c10b164fe6112b1/src/session/stream/control/phase_lock.rs) by Hans Gaiser for the simulated host. See [NOTICE](../NOTICE) and the [BSD-2-Clause license](../client/CONTRIBUTORS.md#lg-tv-display-timing-tests).
 
 On 2026-12-28 Nightjar added an ARM glibc 2.24 build of these SDKs for webOS, Apple frameworks for iOS, iPadOS and tvOS (omitting UPnP and NAT-PMP), and [Project Nayuki’s QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) 1.8.0 for TV sign-in. The host console uses the same crate for its pairing QR code (`rust/host/web/Cargo.toml`, `rust/host/web/src/web/clients.rs`). Its complete MIT license is below and in [Nightjar’s credits](../client/CONTRIBUTORS.md).
 
@@ -231,6 +235,14 @@ On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight
 ## Nightjar's automatic mouse mode from Nonary's moonlight-qt fork
 
 The state machine of Nightjar's automatic mouse mode, which switches between captured and desktop pointer input, is ported from jtsorlinis's [pull request 30](https://github.com/Nonary/moonlight-qt/pull/30) to [Nonary's moonlight-qt fork](https://github.com/Nonary/moonlight-qt) at commit `2a88ba569` (GPL-3.0): `app/streaming/input/cursormodepolicy.h` and its tests, `tests/input/tst_cursormodepolicy.cpp`, with the same thresholds. It is `Policy` in `client/protocol/policy/src/cursor_mode.rs`, shared by both apps (Android through `client/protocol/android/src/policy_input/cursor_mode.rs`), with its tests in `client/protocol/policy/src/cursor_mode/tests.rs`. Its echo suppression and the rest of automatic mouse mode are Nightjar's own. It remains under GPL-3.0.
+
+## Nightjar plugin faces
+
+On 2026-12-30 Rubylight contributors made and renamed static subsets of [Source Serif 4](https://github.com/adobe-fonts/source-serif) (2014 The Source Serif 4 Project Authors, 2014–2021 Adobe Systems Incorporated), [Nunito](https://github.com/googlefonts/nunito) (2014 The Nunito Project Authors), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (2020 The JetBrains Mono Project Authors) and [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) (2021 The Pixelify Sans Project Authors). The four faces and added symbols are under the SIL Open Font License 1.1 in [PluginFonts-OFL.txt](../client/app/src/main/assets/PluginFonts-OFL.txt). [The subset script](../client/scripts/plugin_fonts.py) records the source revision, weights, characters and added symbols.
+
+## Nightjar backups
+
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated Nightjar's Android backup manager to save the local plugin choice in manual backups. The backup workflow in `client/app/src/main/java/com/limelight/backup/ClientBackupManager.java` follows [Moonlight V+](https://github.com/qiin2333/moonlight-vplus) by qiin2333 and contributors, commit 5840bab3, GPL-3.0.
 
 ## Nightjar's controller button hints from Moonlight V+ PC
 

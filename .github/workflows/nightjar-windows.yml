@@ -10,6 +10,9 @@ on:
     paths: &paths
       - 'client/protocol/**'
       - 'client/design/sounds/**'
+      - 'client/plugins/**'
+      - 'client/app/src/main/res/font/plugin_*'
+      - 'client/app/src/main/assets/PluginFonts-OFL.txt'
       - 'client/scripts/build-pyrowave-sdk.ps1'
       - 'client/app/build.gradle'
       - 'client/app/src/main/assets/pyrowave_notices.txt'

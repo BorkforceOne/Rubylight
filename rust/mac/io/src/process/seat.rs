@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod notifications;
+
 type Ref = *const c_void;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -74,13 +76,14 @@ pub(super) fn locked() -> Result<bool> {
 }
 
 /// The stream's workers ask on every turn, so an answer serves for a moment.
-fn recent() -> Option<Login> {
+fn recent(refresh: bool) -> Option<Login> {
     const FRESH: Duration = Duration::from_millis(500);
     static LAST: Mutex<Option<(Instant, Option<Login>)>> = Mutex::new(None);
     let mut last = LAST
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, login)) = *last
+    if !refresh
+        && let Some((at, login)) = *last
         && at.elapsed() < FRESH
     {
         return login;
@@ -92,43 +95,82 @@ fn recent() -> Option<Login> {
 
 /// Another user was switched to. A host without a graphical login has none to lose.
 pub fn console_moved_on() -> bool {
-    recent().is_some_and(|login| !login.on_console)
+    recent(false).is_some_and(|login| !login.on_console)
 }
 pub fn is_console_session_for_virtual_hid_quiet() -> bool {
-    recent().is_some_and(|login| login.on_console)
+    recent(false).is_some_and(|login| login.on_console)
+}
+
+enum Event {
+    Changed,
+    Stop,
 }
 
 /// Tells when another user is switched to, until it is dropped. A locked screen is not one.
-pub struct SeatWatch(Option<(mpsc::Sender<()>, std::thread::JoinHandle<()>)>);
+pub struct SeatWatch(mpsc::Sender<Event>, Option<std::thread::JoinHandle<()>>);
+
 impl SeatWatch {
     pub fn start(on_leave: impl Fn() + Send + 'static) -> Result<Self> {
-        Self::watch(Duration::from_millis(500), console_moved_on, on_leave)
-    }
-    fn watch(
-        every: Duration,
-        away: impl Fn() -> bool + Send + 'static,
-        on_leave: impl Fn() + Send + 'static,
-    ) -> Result<Self> {
-        let (stop, stopped) = mpsc::channel();
+        let (sender, events) = mpsc::channel();
+        let subscribe = sender.clone();
         let thread = std::thread::Builder::new()
             .name("login-seat".into())
             .spawn(move || {
-                let mut was_away = away();
-                while stopped.recv_timeout(every) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    let now_away = away();
-                    if now_away && !was_away {
-                        on_leave();
-                    }
-                    was_away = now_away;
+                let subscription = notifications::subscribe(subscribe);
+                if subscription.is_none() {
+                    tracing::warn!(
+                        "console notifications unavailable, polling login state every 500 ms"
+                    );
                 }
+                watch(
+                    &events,
+                    subscription.is_some(),
+                    Duration::from_millis(500),
+                    || recent(true),
+                    on_leave,
+                );
             })?;
-        Ok(Self(Some((stop, thread))))
+        Ok(Self(sender, Some(thread)))
     }
 }
+
+fn watch(
+    events: &mpsc::Receiver<Event>,
+    subscribed: bool,
+    every: Duration,
+    login: impl Fn() -> Option<Login>,
+    on_leave: impl Fn(),
+) {
+    let active = || login().is_some_and(|session| session.on_console);
+    let mut was_active = active();
+    // Console ownership and the WindowServer session dictionary can change in
+    // either order. Confirm once after each notification, then sleep indefinitely.
+    let mut confirm = false;
+    loop {
+        let event = if subscribed && !confirm {
+            events
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            events.recv_timeout(every)
+        };
+        confirm = match event {
+            Ok(Event::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Ok(Event::Changed) => true,
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+        };
+        let now_active = active();
+        if was_active && !now_active {
+            on_leave();
+        }
+        was_active = now_active;
+    }
+}
+
 impl Drop for SeatWatch {
     fn drop(&mut self) {
-        if let Some((stop, thread)) = self.0.take() {
-            drop(stop);
+        let _ = self.0.send(Event::Stop);
+        if let Some(thread) = self.1.take() {
             let _ = thread.join();
         }
     }
@@ -148,12 +190,22 @@ mod tests {
         let away = Arc::new(AtomicBool::new(false));
         let (told, left) = mpsc::channel();
         let reads = away.clone();
-        let watch = SeatWatch::watch(
-            TICK,
-            move || reads.load(Ordering::Acquire),
-            move || told.send(()).unwrap(),
-        )
-        .unwrap();
+        let (stop, events) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            watch(
+                &events,
+                false,
+                TICK,
+                move || {
+                    Some(Login {
+                        on_console: !reads.load(Ordering::Acquire),
+                        locked: false,
+                    })
+                },
+                move || told.send(()).unwrap(),
+            )
+        });
+        let watch = SeatWatch(stop, Some(worker));
         for _ in 0..2 {
             assert!(left.recv_timeout(TICK * 10).is_err());
             away.store(true, Ordering::Release);
@@ -163,6 +215,77 @@ mod tests {
         }
         drop(watch);
         assert_eq!(left.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn notifications_wake_an_idle_watch_and_confirm_a_late_session_change() {
+        let (sender, events) = mpsc::channel();
+        let (seen, reads) = mpsc::channel();
+        let (left, exits) = mpsc::channel();
+        let away = Arc::new(AtomicBool::new(false));
+        let state = away.clone();
+        let worker = std::thread::spawn(move || {
+            watch(
+                &events,
+                true,
+                Duration::from_millis(50),
+                || {
+                    let value = state.load(Ordering::Acquire);
+                    seen.send(value).unwrap();
+                    Some(Login {
+                        on_console: !value,
+                        locked: false,
+                    })
+                },
+                || left.send(()).unwrap(),
+            )
+        });
+        let _watch = SeatWatch(sender.clone(), Some(worker));
+        let next = || reads.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(!next());
+        assert!(reads.recv_timeout(Duration::from_millis(120)).is_err());
+        sender.send(Event::Changed).unwrap();
+        assert!(!next());
+        away.store(true, Ordering::Release);
+        assert!(next());
+        exits.recv_timeout(Duration::from_secs(3)).unwrap();
+        sender.send(Event::Changed).unwrap();
+        assert!(next());
+        assert!(next());
+        assert!(exits.try_recv().is_err());
+    }
+
+    #[test]
+    fn switching_to_the_login_window_ends_streams_once_but_locking_does_not() {
+        let (sender, events) = mpsc::channel();
+        let here = Some(Login {
+            on_console: true,
+            locked: false,
+        });
+        let locked = Some(Login {
+            on_console: true,
+            locked: true,
+        });
+        let away = Some(Login {
+            on_console: false,
+            locked: false,
+        });
+        let (send, states) = mpsc::channel();
+        for state in [None, here, locked, None, away, here, away] {
+            send.send(state).unwrap();
+            sender.send(Event::Changed).unwrap();
+        }
+        send.send(away).unwrap();
+        sender.send(Event::Stop).unwrap();
+        let exits = std::cell::Cell::new(0);
+        watch(
+            &events,
+            true,
+            Duration::from_secs(5),
+            || states.try_recv().unwrap(),
+            || exits.set(exits.get() + 1),
+        );
+        assert_eq!(exits.get(), 2);
     }
 
     #[test]

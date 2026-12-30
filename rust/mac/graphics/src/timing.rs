@@ -5,7 +5,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
     sync::{
         Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -380,65 +380,26 @@ impl DisplayAwake {
     }
 }
 
-/// The host's own CPU priority while any session is active.
+/// Keep the session count for diagnostics. Scheduling is per media thread:
+/// changing process niceness would also prioritize background work.
 pub struct ProcessPriorityScope(());
 
-struct ProcessPriority {
-    count: usize,
-    previous: Option<i32>,
-}
-
-static PROCESS_PRIORITY: Mutex<ProcessPriority> = Mutex::new(ProcessPriority {
-    count: 0,
-    previous: None,
-});
-
-const NICE: i32 = -10;
-
-fn nice() -> i32 {
-    // SAFETY: plain query for the current process.
-    unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
-}
-
-fn set_nice(value: i32) -> bool {
-    // SAFETY: plain priority update for the current process.
-    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) == 0 }
-}
+static PROCESS_PRIORITY: AtomicUsize = AtomicUsize::new(0);
 
 impl ProcessPriorityScope {
     pub fn enter() -> Self {
-        let mut state = PROCESS_PRIORITY
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if state.count == 0 {
-            let previous = nice();
-            if previous > NICE && set_nice(NICE) {
-                state.previous = Some(previous);
-            }
-        }
-        state.count += 1;
+        PROCESS_PRIORITY.fetch_add(1, Ordering::Relaxed);
         Self(())
     }
 
     pub fn active() -> usize {
-        PROCESS_PRIORITY
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .count
+        PROCESS_PRIORITY.load(Ordering::Relaxed)
     }
 }
 
 impl Drop for ProcessPriorityScope {
     fn drop(&mut self) {
-        let mut state = PROCESS_PRIORITY
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        state.count -= 1;
-        if state.count == 0
-            && let Some(previous) = state.previous.take()
-        {
-            set_nice(previous);
-        }
+        PROCESS_PRIORITY.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

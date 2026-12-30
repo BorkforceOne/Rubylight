@@ -3,7 +3,7 @@
 
 use super::{
     Injector, capabilities_with,
-    display_rect::{OutputInfo, parse_display_id, resolve_output_geometry},
+    display_rect::{FIRST_POSITION_WAIT, OutputInfo, parse_display_id, resolve_output_geometry},
     keymap::{
         KVK_ANSI_0, KVK_ANSI_A, KVK_ANSI_KEYPAD_5, KVK_ANSI_KEYPAD_CLEAR, KVK_ANSI_KEYPAD_ENTER,
         KVK_ANSI_MINUS, KVK_ANSI_Z, KVK_CAPS_LOCK, KVK_COMMAND, KVK_CONTEXTUAL_MENU, KVK_CONTROL,
@@ -164,6 +164,84 @@ fn retina_16_10_display() -> Result<Vec<OutputInfo>> {
     }])
 }
 
+fn wait_for_lookup(injector: &mut Injector) {
+    injector.display_queue.exec_sync(|| {});
+    injector.settle_lookup();
+}
+
+#[test]
+fn resize_waits_only_once_and_ignores_stale_replies() {
+    let _guard = lock_tests();
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        MockSink::new((1., 1.)),
+        dual_displays,
+        Duration::ZERO,
+    );
+    let (release, paused) = std::sync::mpsc::channel();
+    injector.display_queue.exec_async(move || {
+        let _ = paused.recv_timeout(Duration::from_secs(5));
+    });
+    injector.set_output("display-2");
+    injector.hold_positions(true);
+    injector.hold_positions(false);
+    assert!(injector.display_warned.is_none());
+    let start = Instant::now();
+    assert!(injector.display().is_none());
+    assert!(start.elapsed() >= FIRST_POSITION_WAIT);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(injector.display_warned.is_some());
+    let start = Instant::now();
+    for _ in 0..10 {
+        assert!(injector.display().is_none());
+    }
+    assert!(start.elapsed() < FIRST_POSITION_WAIT * 5);
+    injector.set_output("display-1");
+    assert!(injector.display().is_none());
+    release.send(()).unwrap();
+    wait_for_lookup(&mut injector);
+    assert_eq!(injector.display().unwrap().left, 0);
+}
+
+#[test]
+fn first_click_after_resize_uses_the_new_display_bounds() {
+    let _guard = lock_tests();
+    let sink = MockSink::new((1., 1.));
+    let mut injector = make_injector("display-1", "", sink.clone(), dual_displays, Duration::ZERO);
+    injector.hold_positions(true);
+    injector.set_output("display-2");
+    injector
+        .display_queue
+        .exec_async(|| std::thread::sleep(FIRST_POSITION_WAIT / 5));
+    injector.hold_positions(false);
+    let errors = injector.apply_all(&[
+        Event::Absolute {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+        },
+        Event::MouseButton {
+            button: 1,
+            down: true,
+        },
+        Event::MouseButton {
+            button: 1,
+            down: false,
+        },
+    ]);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(injector.display_warned.is_none());
+    assert!(
+        sink.take_events()
+            .iter()
+            .any(|e| matches!(e, PostedEvent::MouseButton {
+        down: true, position, ..
+    } if *position == (-1440., 100.)))
+    );
+}
+
 fn make_injector(
     output: &str,
     config_text: &str,
@@ -185,7 +263,7 @@ fn make_injector(
         Duration::ZERO,
     )
     .unwrap();
-    injector.settle_lookup(true);
+    wait_for_lookup(&mut injector);
     injector
 }
 
@@ -1449,6 +1527,7 @@ fn os_cursor_and_pointer_in_stream_follow_display_geometry_and_visibility() {
     injector.hold_positions(true);
     assert_eq!(injector.os_cursor(), None);
     injector.hold_positions(false);
+    wait_for_lookup(&mut injector);
     assert!(injector.os_cursor().is_some());
 }
 
@@ -1467,7 +1546,7 @@ fn set_output_switches_display_mapping_and_clamping_while_streaming() {
 
     // Switch live to display-2 (-1440..0, 100..1000).
     injector.set_output("display-2");
-    injector.settle_lookup(true);
+    wait_for_lookup(&mut injector);
 
     // Relative motion immediately clamps into display-2's bounds.
     injector.apply(&Event::Relative { x: 1, y: 0 }).unwrap();
@@ -1785,7 +1864,7 @@ fn live_move_pointer_and_restore() {
         .map(|o| format!("display-{}", o.id))
         .unwrap_or_default();
     let mut injector = Injector::new(&target, "disabled").expect("Injector::new");
-    injector.settle_lookup(true);
+    wait_for_lookup(&mut injector);
     let rect = injector.rect.expect("target display rectangle");
     let dx: i16 = if before.0 + 16.0 < f64::from(rect.right - 1) {
         12
