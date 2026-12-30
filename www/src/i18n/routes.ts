@@ -8,6 +8,7 @@ export const routes = {
   features: { en: '/features/', de: '/de/features/' },
   pc: { en: '/pc/', de: '/de/pc/' },
   nightjar: { en: '/nightjar/', de: '/de/nightjar/' },
+  plugins: { en: '/nightjar/plugins/', de: '/de/nightjar/plugins/' },
   download: { en: '/download/', de: '/de/download/' },
   works: { en: '/works/', de: '/de/works/' },
   play: { en: '/play/', de: '/de/play/' },
