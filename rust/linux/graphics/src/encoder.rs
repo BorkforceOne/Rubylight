@@ -33,7 +33,7 @@ use butterpollo_media_policy::{
     WarningSink, encoder_focus, encoder_policy, hdr, nvenc, rate_change::Settled,
     recorded_warnings, rtsp::Negotiated,
 };
-pub use check::{Rehearsed, SharedDevice};
+pub use check::{Rehearsed, SharedDevice, packed_amd};
 use rubylight_linux_encode as native;
 use std::{
     sync::{Arc, mpsc},

@@ -152,6 +152,13 @@ unsafe extern "C" {
         room: usize,
     ) -> *mut Av;
     pub fn rl_av_hdr(e: *mut Av, metadata: *const super::Hdr);
+    pub fn rl_vaapi_packed(
+        device: *mut c_void,
+        av1: i32,
+        ten_bit: i32,
+        width: i32,
+        height: i32,
+    ) -> c_int;
     pub fn rl_av_supports(e: *mut Av) -> c_int;
     pub fn rl_av_pipeline(e: *mut Av) -> c_int;
     pub fn rl_av_wait_inputs(e: *mut Av) -> c_int;

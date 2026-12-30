@@ -245,7 +245,7 @@ impl Host {
         // not run another AMD video session between ANNOUNCE and PLAY.
         #[cfg(target_os = "linux")]
         if *self.probed_encoder.lock().unwrap() == "amf" {
-            return Ok(());
+            return butterpollo_win_graphics::encoder::packed_amd(config, negotiated);
         }
         let active_video = || {
             self.sessions.lock().unwrap().active.values().any(|s| {
@@ -422,7 +422,7 @@ mod tests {
             .probe_packed_for_announce(&Config::default(), &Default::default(), |_, _, _| {
                 panic!("a second AMD encoder immediately before PLAY")
             })
-            .unwrap();
+            .expect_err("the invalid geometry must still be refused before PLAY");
     }
 
     #[test]

@@ -64,6 +64,14 @@ int rl_vaapi_supports(void *device, const struct rl_settings *s)
 	return result;
 }
 
+/* ANNOUNCE checks the real packed surface without a codec session. */
+int rl_vaapi_packed(void *device, int av1, int ten_bit, int width, int height)
+{
+	const struct rl_settings s = { .width = width, .height = height, .ten_bit = ten_bit,
+	                               .codec = av1 ? "av1_vaapi" : "hevc_vaapi" };
+	return rl_vaapi_supports(device, &s);
+}
+
 static VAStatus fake_entries(VADisplay display, VAProfile profile, VAEntrypoint *modes, int *n)
 {
 	if (profile != VAProfileHEVCMain10) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;

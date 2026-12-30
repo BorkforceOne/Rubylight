@@ -102,6 +102,7 @@ void *rl_vaapi_open(const char *node, char *error, size_t room);
 void rl_vaapi_close(void *device);
 int rl_vaapi_supports(void *device, const struct rl_settings *s);
 int rl_av_supports(struct rl_av *e);
+int rl_vaapi_packed(void *device, int av1, int ten_bit, int width, int height);
 int rl_av1_nvenc_highbitdepth(void);
 struct rl_av *rl_av_open(const struct rl_settings *settings, void *vaapi, char *error, size_t room);
 void rl_av_close(struct rl_av *e);

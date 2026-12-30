@@ -394,6 +394,15 @@ impl Vaapi {
             device: ptr::NonNull::new(device).ok_or_else(|| text(&error))?,
         })
     }
+    /// A check of the packed surface, before PLAY. Unknown size
+    /// limits leave the result of the startup codec check in force.
+    pub fn packed(&self, av1: bool, ten_bit: bool, size: (u32, u32)) -> bool {
+        let (Ok(w), Ok(h)) = (i32::try_from(size.0), i32::try_from(size.1)) else {
+            return false;
+        };
+        // SAFETY: this display owns the VA device until after the query.
+        unsafe { ffi::rl_vaapi_packed(self.device.as_ptr(), av1.into(), ten_bit.into(), w, h) != 0 }
+    }
     pub fn node(&self) -> &str {
         &self.node
     }
