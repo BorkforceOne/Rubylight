@@ -17,10 +17,10 @@ use std::{
     },
 };
 
-static NOTIFY: OnceLock<Box<dyn Fn(&'static str) + Send + Sync>> = OnceLock::new();
-pub(super) fn notify(reason: &'static str) {
+static NOTIFY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+pub(super) fn notify() {
     if let Some(show) = NOTIFY.get() {
-        show(reason);
+        show();
     }
 }
 
@@ -185,7 +185,7 @@ impl Journal {
             Ok(record) => Ok(Some(record)),
             Err(error) => {
                 if let Some(reason) = self.reason(node) {
-                    notify(reason);
+                    notify();
                     anyhow::bail!(reason);
                 }
                 static WARNED: AtomicBool = AtomicBool::new(false);
@@ -235,7 +235,7 @@ fn open(profile: &Path) -> Result<Journal> {
 }
 
 /// Read the previous host's note before any startup checks or launches.
-pub fn initialize(directory: &Path, show: impl Fn(&'static str) + Send + Sync + 'static) {
+pub fn initialize(directory: &Path, show: impl Fn() + Send + Sync + 'static) {
     let _ = NOTIFY.set(Box::new(show));
     match open(directory) {
         Ok(journal) => {
@@ -265,7 +265,7 @@ pub fn selected(config: &butterpollo_config::config::Config) -> Option<&'static 
 }
 
 /// Retry requires every paused worker to have actually exited. The
-/// process-wide native EIO latch still requires a host restart.
+/// affected card’s native EIO latch still requires a host restart.
 pub fn retry() -> Result<bool> {
     let resumed = super::amd::retry()?;
     Ok(HOST.get().map(Journal::retry).transpose()?.unwrap_or(false) || resumed)

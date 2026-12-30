@@ -339,7 +339,7 @@ impl SessionThread<'_> {
                         } else {
                             crate::win_bridge::GPU_STOPPED
                         };
-                    h.warnings.set("video_encoder", stopped);
+                    h.refresh_card_warning();
                     return Err(anyhow::Error::new(loss).context(stopped));
                 }
                 // A GPU reset or device loss is not the compute path's

@@ -93,6 +93,8 @@ impl Host {
     /// probed once no stream runs or starts. Until then the startup probe was
     /// the only one, so turning full chroma on took a host restart.
     pub fn packed_settings_saved(self: &Arc<Self>, before: &Config) {
+        #[cfg(target_os = "linux")]
+        self.refresh_card_warning();
         self.packed_settings_saved_with(before, crate::win_bridge::probe_packed);
     }
 

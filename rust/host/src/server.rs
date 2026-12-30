@@ -352,16 +352,12 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     {
         use butterpollo_win_graphics::encoder::interrupted;
         let host = std::sync::Arc::downgrade(&h);
-        let show = move |reason: &'static str| {
+        interrupted::initialize(&h.directory, move || {
             if let Some(host) = host.upgrade() {
-                host.warnings.set(interrupted::WARNING, reason);
-                host.warnings.set("video_encoder", reason);
+                host.refresh_card_warning();
             }
-        };
-        interrupted::initialize(&h.directory, show.clone());
-        if let Some(reason) = interrupted::selected(&h.config.read().unwrap()) {
-            show(reason);
-        }
+        });
+        h.refresh_card_warning();
     }
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the

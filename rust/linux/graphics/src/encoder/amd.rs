@@ -44,7 +44,7 @@ impl Lease {
 
     pub(super) fn pause(&self) {
         if !self.gate.paused.swap(true, Ordering::AcqRel) {
-            interrupted::notify(messages::STOPPED);
+            interrupted::notify();
         }
     }
 
@@ -172,7 +172,7 @@ pub(super) fn enter(backend: &str, node: Option<&str>, check: bool) -> Result<Op
     }
     let node = node.ok_or_else(|| anyhow::anyhow!("missing AMD render node"))?;
     if let Some(reason) = interrupted::reason(node) {
-        interrupted::notify(reason);
+        interrupted::notify();
         anyhow::bail!(reason);
     }
     let gate = CARDS

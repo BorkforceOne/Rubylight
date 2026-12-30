@@ -260,7 +260,39 @@ pub(super) fn pyrowave_pass(result: Result<u32>, previous: u32) -> (u32, Option<
     }
 }
 
+#[cfg(target_os = "linux")]
+fn card_warning(warnings: &Warnings, selected: Option<&str>) {
+    use crate::win_bridge::GPU_STOPPED;
+    use butterpollo_win_graphics::encoder::interrupted::{
+        WARNING,
+        messages::{BUSY, STOPPED},
+    };
+    if let Some(reason @ (STOPPED | BUSY)) = selected {
+        warnings.set(WARNING, reason);
+    } else {
+        warnings.clear(WARNING);
+    }
+    if let Some(reason) = selected {
+        warnings.set("video_encoder", reason);
+    } else if warnings.snapshot().iter().any(|w| {
+        w.code == "video_encoder" && matches!(w.message.as_str(), STOPPED | BUSY | GPU_STOPPED)
+    }) {
+        warnings.clear("video_encoder");
+    }
+}
+
 impl Host {
+    /// A pause belongs to one render node. Re-evaluate on a failure and
+    /// on settings changes, without enumerating cards for each Home poll.
+    #[cfg(target_os = "linux")]
+    pub fn refresh_card_warning(&self) {
+        let config = self.config.read().unwrap();
+        card_warning(
+            &self.warnings,
+            crate::win_bridge::encoder_stop_reason(&config),
+        );
+    }
+
     pub fn request_codec_probe(&self) {
         if self.codecs.load(std::sync::atomic::Ordering::Acquire) & STANDARD_CODECS == 0 {
             self.codec_probe_requested
@@ -377,6 +409,9 @@ impl Host {
                 if let Some(reason) = crate::win_bridge::encoder_stop_reason(&config) {
                     h.codecs.store(0, Ordering::Release);
                     h.metadata.lock().unwrap().take();
+                    #[cfg(target_os = "linux")]
+                    h.refresh_card_warning();
+                    #[cfg(not(target_os = "linux"))]
                     h.warnings.set("video_encoder", reason);
                     *h.encoder_probe_error.lock().unwrap() = Some(reason.into());
                     return;
@@ -1257,6 +1292,32 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn card_warning_follows_selection_without_clearing_an_unrelated_error() {
+        use butterpollo_win_graphics::encoder::interrupted::{
+            WARNING,
+            messages::{BUSY, STOPPED},
+        };
+        let warnings = Warnings::default();
+        for reason in [STOPPED, BUSY] {
+            card_warning(&warnings, Some(reason));
+            assert!(
+                warnings
+                    .snapshot()
+                    .iter()
+                    .any(|w| w.code == WARNING && w.message == reason)
+            );
+            card_warning(&warnings, None);
+            assert!(warnings.snapshot().is_empty());
+        }
+        card_warning(&warnings, Some(STOPPED));
+        warnings.set("video_encoder", "Other GPU");
+        card_warning(&warnings, None);
+        assert_eq!(warnings.snapshot().len(), 1);
+        assert_eq!(warnings.snapshot()[0].message, "Other GPU");
+    }
 
     #[test]
     fn a_codec_the_gpu_lacks_is_not_a_failure() {
