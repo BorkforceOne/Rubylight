@@ -55,7 +55,7 @@ fn paced_video() -> anyhow::Result<()> {
         let mut slab = [0; SIZE * BURST];
         let began = Instant::now();
         for n in 0..count {
-            for (i, packet) in slab.chunks_exact_mut(SIZE).enumerate() {
+            for (i, packet) in slab.as_chunks_mut::<SIZE>().0.iter_mut().enumerate() {
                 packet[..4].copy_from_slice(&((n * BURST + i) as u32).to_be_bytes());
             }
             timer.until(began + period * n as u32);
