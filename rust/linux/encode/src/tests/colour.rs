@@ -270,3 +270,45 @@ fn pyrowave_worker_builds_every_scale_before_ready() {
         }
     }
 }
+
+#[test]
+fn pyrowave_keeps_the_fast_area_filter_at_fractional_sizes() {
+    // At 2:1, PyroWave still averages in light. At 3:2 and 4:3, the
+    // sampler averages the PQ codes before the centred chroma filter.
+    for (width, height, period, expected) in [
+        (16, 8, 2, [658; 3]),
+        (32, 16, 3, [504; 3]),
+        (24, 12, 2, [559, 393, 228]),
+    ] {
+        let from = if period == 3 { 48 } else { WIDTH };
+        let stripes: Vec<_> = (0..from * from / 2)
+            .map(|i| [if i % period == 1 { 0 } else { 192 }; 3])
+            .collect();
+        let raw = ffi::Settings {
+            slices: 3,
+            ten_bit: 1,
+            matrix: 9,
+            transfer: 16,
+            ..target(width, height, false)
+        };
+        let view = ffi::View {
+            source_pq: 1,
+            ..Default::default()
+        };
+        let Some(out) = converted_with(&raw, &stripes, from, view, 1) else {
+            return;
+        };
+        for (i, &pixel) in out[..width * height * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let code = u16::from_le_bytes(pixel) >> 6;
+            assert!(
+                code.abs_diff(expected[i % 3]) <= 3,
+                "width {width}, pixel {i}, Y {code}"
+            );
+        }
+    }
+}

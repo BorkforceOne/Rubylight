@@ -690,7 +690,10 @@ static VkResult compose(struct rl_convert *c, const AVFrame *from, struct layers
 	const uint32_t w = source->width, h = source->height;
 	c->reduction = w > width || h > height;
 	if (v->source_pq || c->transfer == 2 || c->transfer == 4) {
-		for (unsigned n = 2; n <= (v->source_pq ? 4 : 2); ++n) {
+		/* PyroWave writes separate planes. At 3:2 and 4:3 keep the sampler
+		 * for its low-delay path. The buffer shader shares source samples. */
+		const unsigned last = v->source_pq && c->target != RL_PLANAR ? 4 : 2;
+		for (unsigned n = 2; n <= last; ++n) {
 			if (w * (n - 1) == width * n && h * (n - 1) == height * n)
 				c->reduction = n;
 		}
