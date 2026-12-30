@@ -472,6 +472,12 @@ impl Prepared {
                 .then(|| crate::win_bridge::render_resolver(config, Some(launch.warnings.clone()))),
             joins: joined_mode.is_some(),
             mode_list_mhz: stream.fps_millihz(),
+            #[cfg(target_os = "macos")]
+            relaunch_client: (virtual_mode
+                && launch.role == Role::Stream
+                && !joined_any
+                && !background)
+                .then(|| launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),

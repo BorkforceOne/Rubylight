@@ -62,6 +62,12 @@ width a virtual display is at double density, because macOS halves it otherwise.
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
 
+After an unshared stream ends, the owner can keep its virtual display connected for 250 ms
+without a sleep assertion or a lease that other streams can join. An immediate relaunch by the
+same device can reuse it after checking the display identity and mode. A different device, a
+lock, a user switch, sleep or host shutdown ends the wait. The main-display helper still exits
+as soon as the stream ends.
+
 The stream's display is the main one, where macOS shows the lock screen and new windows. A process
 that changes the arrangement never again sees displays come and go, so a helper process
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
