@@ -403,8 +403,16 @@ pub(crate) async fn api(
     let path = uri.path();
     #[cfg(windows)]
     if method == Method::POST && path == "/api/config/test-microphone" {
-        return match tokio::task::spawn_blocking(butterpollo_win_io::audio_route::mic_check::run)
-            .await
+        let choice = h
+            .config
+            .read()
+            .unwrap()
+            .get("microphone_device", "auto")
+            .to_owned();
+        return match tokio::task::spawn_blocking(move || {
+            butterpollo_win_io::audio_route::mic_check::run(&choice)
+        })
+        .await
         {
             Ok(report) => Json(report).into_response(),
             Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Microphone test failed."),

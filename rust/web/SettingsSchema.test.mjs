@@ -1330,7 +1330,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 291);
+  assert.equal(parts.length, 292);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {
@@ -1463,4 +1463,14 @@ test('Steam Controller stick touch is an overridable percentage', async () => {
   assert.deepEqual([setting.group, setting.default], ['Controllers', 10]);
   assert.deepEqual(setting.control, { kind: 'number', min: 0, max: 30, step: 1, unit: '%' });
   assert.equal(setting.visibleWhen({ controller: false }), false);
+});
+
+test('Windows offers automatic or explicit microphone routing only when forwarding is on', async () => {
+  const mic = settings.get('microphone_device');
+  assert.equal(mic.default, 'auto');
+  assert.deepEqual(mic.control.options.map(option => option.value), ['auto', 'steam', 'rubylight']);
+  assert.ok(mic.visibleWhen({}));
+  assert.equal(mic.visibleWhen({ stream_mic: 'false' }), false);
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  assert.equal(linuxSettings(parts).some(s => s.key === mic.key), false);
 });

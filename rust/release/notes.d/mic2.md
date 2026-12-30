@@ -1,1 +1,2 @@
 - **DualSense microphone timing.** Windows recording apps now get timestamps on the same clock as the USB controller, even after the PC has been running for days.
+- **Use your device’s microphone without Steam.** Install USB audio and haptics support in Setup. Automatic keeps Steam Streaming Microphone when available. Choose Rubylight Microphone in Sound & controls to use it every time.

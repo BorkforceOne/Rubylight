@@ -1,5 +1,5 @@
-//! Test only the virtual cable. Never open a default device, install drivers,
-//! change format, move defaults or touch the volume of a recording app.
+//! Test only the selected virtual microphone. Never open a physical input,
+//! install drivers or change recording levels.
 use super::{Policy, check_matched, describe_format, endpoints_for, enumerator};
 use crate::{
     mic::Render,
@@ -36,9 +36,21 @@ pub struct Report {
     pub error: Option<String>,
 }
 
-pub fn run() -> Report {
+pub fn steam_available() -> Result<bool> {
+    for flow in [eCapture, eRender] {
+        if !endpoints_for(flow)?
+            .iter()
+            .any(|e| e.adapter.eq_ignore_ascii_case("Steam Streaming Microphone"))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub fn run(choice: &str) -> Report {
     let mut report = Report::default();
-    if let Err(e) = measure(&mut report) {
+    if let Err(e) = measure(&mut report, choice) {
         tracing::debug!(error = %format!("{e:#}"), "microphone check failed");
         report.error = Some(e.to_string());
     }
@@ -62,7 +74,7 @@ fn idle(id: &str) -> Result<IMMDevice> {
     }
 }
 
-fn measure(report: &mut Report) -> Result<()> {
+fn measure(report: &mut Report, choice: &str) -> Result<()> {
     let _guard = USE.try_lock().map_err(|_| anyhow::anyhow!(BUSY))?;
     let _com = ComGuard::new()?;
     // A user can rename any endpoint. Never accept a friendly name alone.
@@ -70,21 +82,44 @@ fn measure(report: &mut Report) -> Result<()> {
         endpoints_for(flow)?.into_iter().find(|e| e.adapter.eq_ignore_ascii_case("Steam Streaming Microphone"))
             .context("Steam Streaming Microphone unavailable. Install or enable both sides in Windows Sound settings.")
     };
-    let input = steam(eCapture)?;
+    let usb = match choice {
+        "rubylight" => true,
+        "steam" => false,
+        _ => !steam_available()?,
+    };
+    let queue = std::sync::Arc::new(Mutex::new(Playout::default()));
+    let source = queue.clone();
+    let attached = usb
+        .then(|| {
+            super::usb::Usb::attach(move |out| {
+                source.lock().unwrap().take(out);
+            })
+        })
+        .transpose()?;
+    let input = if let Some(mic) = &attached {
+        endpoints_for(eCapture)?
+            .into_iter()
+            .find(|e| e.id == mic.id)
+            .context("Rubylight Microphone disconnected.")?
+    } else {
+        steam(eCapture)?
+    };
     report.endpoint = Some(input.name);
     let policy = Policy::new()?;
     let recording = policy.format(&input.id)?;
     report.format = Some(describe_format(&recording));
-    let output = steam(eRender)?;
-    check_matched(&policy.format(&output.id)?, &recording)
-        .context("Choose the same playback and recording format in Windows Sound settings.")?;
     let device = idle(&input.id)?;
-    idle(&output.id)?;
     let client = capture(&device)
         .context("Allow desktop apps to use the microphone in Windows Privacy settings.")?;
-    let mut render =
-        Render::open(&output.id).context("Enable playback on Steam Streaming Microphone.")?;
-    let mut queue = Playout::default();
+    let mut render = if usb {
+        None
+    } else {
+        let output = steam(eRender)?;
+        check_matched(&policy.format(&output.id)?, &recording)
+            .context("Choose the same playback and recording format in Windows Sound settings.")?;
+        idle(&output.id)?;
+        Some(Render::open(&output.id).context("Enable playback on Steam Streaming Microphone.")?)
+    };
     let tone = stimulus();
     let mut samples = Vec::new();
     let mut times = Vec::new();
@@ -100,12 +135,18 @@ fn measure(report: &mut Report) -> Result<()> {
         let start = Instant::now();
         let mut sent = None;
         while start.elapsed() < Duration::from_millis(450) {
-            render.wait(Duration::from_millis(10));
+            if let Some(r) = &render {
+                r.wait(Duration::from_millis(10));
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             if sent.is_none() && start.elapsed() >= Duration::from_millis(80) {
                 sent = Some(qpc_ms());
-                queue.push(&tone);
+                queue.lock().unwrap().push(&tone);
             }
-            render.fill(&mut queue)?;
+            if let Some(r) = &mut render {
+                r.fill(&mut queue.lock().unwrap())?;
+            }
             while reader.GetNextPacketSize()? > 0 && samples.len() < RATE {
                 let (mut data, mut n, mut flags, mut stamp) = (std::ptr::null_mut(), 0, 0, 0);
                 reader.GetBuffer(&mut data, &mut n, &mut flags, None, Some(&mut stamp))?;
@@ -169,7 +210,7 @@ mod tests {
     #[test]
     fn microphone_check_never_opens_audio_while_forwarding() {
         let _forwarding = super::forwarding();
-        let report = super::run();
+        let report = super::run("auto");
         assert_eq!(report.error.as_deref(), Some(super::BUSY));
         assert!(report.endpoint.is_none());
         assert!(report.peak_db.is_none());
