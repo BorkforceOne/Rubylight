@@ -198,8 +198,8 @@ fn firewalld_message(zones: &[String], default: &str, ports: &Ports) -> String {
                 format!(" --zone={zone}")
             };
             format!(
-                "sudo firewall-cmd --permanent{zone} --add-port={{{},{},{},{}}}/tcp --add-port={}-{}/udp && ",
-                ports.https, ports.http, ports.web, ports.rtsp, ports.video, ports.rtsp
+                "sudo firewall-cmd --permanent{zone} --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}-{}/udp && ",
+                ports.https, ports.http, ports.rtsp, ports.video, ports.audio
             )
         })
         .collect();
@@ -254,8 +254,8 @@ pub fn problems(_program: &Path, base_port: u16) -> Result<Vec<String>> {
         && !ufw_lets_in(&rules, ports)
     {
         problems.push(format!(
-            "ufw blocks Rubylight's ports. Run: sudo ufw allow {},{},{},{}/tcp && sudo ufw allow {}:{}/udp",
-            ports.https, ports.http, ports.web, ports.rtsp, ports.video, ports.rtsp
+            "ufw blocks Rubylight's ports. Run: sudo ufw allow {},{},{}/tcp && sudo ufw allow {}:{}/udp",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
         ));
     }
     Ok(problems)
@@ -404,7 +404,7 @@ mod tests {
             let zones: Vec<String> = zones.iter().map(|&z| z.to_owned()).collect();
             firewalld_message(&zones, "public", &Ports::from_base(PORT))
         };
-        let open = "--add-port={47984,47989,47990,48010}/tcp --add-port=47998-48010/udp && sudo firewall-cmd";
+        let open = "--add-port=47984/tcp --add-port=47989/tcp --add-port=48010/tcp --add-port=47998-48000/udp && sudo firewall-cmd";
         assert_eq!(
             message(&["public"]),
             format!(

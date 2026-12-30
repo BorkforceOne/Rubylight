@@ -266,8 +266,8 @@ an unlocked desktop and a local request while idle. The console works without SD
 A desktop with a system tray can also open the console from the Rubylight icon.
 
 For kernel input, the active local graphical session on the primary seat needs access to
-`/dev/uinput` and `/dev/uhid`. The package provides udev rules. Sign in again after
-installing them. Switching users revokes virtual input and ends the session. A compositor
+`/dev/uinput` and `/dev/uhid`. The package installs and reapplies udev rules. See
+[input access](linux-install.md#first-launch) if a controller is missing. Switching users revokes virtual input and ends the session. A compositor
 can also handle input scoped to its own display.
 
 Desktop automation has separate [computer-use permissions](linux-mcp.md).
