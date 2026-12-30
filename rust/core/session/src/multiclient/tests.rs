@@ -592,6 +592,7 @@ fn refusals_have_their_client_text_and_status() {
         Refusal::Revoked,
         Refusal::Kicked,
         Refusal::InvitedJoinsOnly,
+        Refusal::LeaveFirst,
     ] {
         assert!(!refusal.message().is_empty());
         assert!((400..600).contains(&refusal.status()));

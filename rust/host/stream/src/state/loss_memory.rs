@@ -153,10 +153,30 @@ pub struct Guard {
     host: Shared,
     session: Arc<Session>,
     token: Option<Token>,
+    interface: u64,
+    epoch: u64,
     started: Instant,
 }
 impl Drop for Guard {
     fn drop(&mut self) {
+        // The next-launch flag also applies when keyframe pacing is off.
+        // A reset or unpair while playing invalidates both kinds of memory.
+        {
+            let client = &self.session.launch.client;
+            let epochs = self.host.keyframe_loss_epochs.lock().unwrap();
+            if *epochs.get(&client.uuid).unwrap_or(&0) == self.epoch
+                && self
+                    .host
+                    .paired
+                    .read()
+                    .unwrap()
+                    .clients
+                    .iter()
+                    .any(|c| c.uuid == client.uuid && c.cert == client.cert)
+            {
+                self.host.auto_rate.remember(&self.session, self.interface);
+            }
+        }
         let Some(token) = self.token.take() else {
             return;
         };
@@ -176,11 +196,9 @@ impl Drop for Guard {
         if observed.is_none() && !healthy_probe {
             return;
         }
-        let now = unix_now();
-        let observed_at = observed.map(|at| now.saturating_sub(at.elapsed().as_secs()));
         if let Err(error) = self
             .host
-            .finish_keyframe_loss(token, observed_at, healthy_probe, now)
+            .finish_keyframe_loss(token, observed, healthy_probe, unix_now)
         {
             tracing::warn!(%error, "could not save the device's video loss history");
         }
@@ -194,7 +212,7 @@ impl Host {
         enabled: bool,
     ) -> Guard {
         // The host's outgoing interface: asked of Windows before any lock is held.
-        let interface = if enabled && session.config.codec != 3 {
+        let interface = if (enabled || session.launch.plain_stream()) && session.config.codec != 3 {
             butterpollo_win_io::net::routed_link(std::net::SocketAddr::new(session.launch.peer, 0))
                 .interface
         } else {
@@ -209,17 +227,19 @@ impl Host {
         enabled: bool,
         interface: u64,
     ) -> Guard {
+        let epochs = self.keyframe_loss_epochs.lock().unwrap();
         let mut guard = Guard {
             host: self.clone(),
             session: session.clone(),
             token: None,
+            interface,
+            epoch: *epochs.get(&session.launch.client.uuid).unwrap_or(&0),
             started: Instant::now(),
         };
         if !enabled || session.config.codec == 3 {
             session.configure_keyframe_loss(false);
             return guard;
         }
-        let epochs = self.keyframe_loss_epochs.lock().unwrap();
         let mut state = self.paired.write().unwrap();
         // The history is the paired device's: its second screen streams over the same path.
         let client = &Client {
@@ -280,9 +300,9 @@ impl Host {
     fn finish_keyframe_loss(
         &self,
         token: Token,
-        observed_at: Option<u64>,
+        observed: Option<Instant>,
         healthy_probe: bool,
-        now: u64,
+        clock: impl FnOnce() -> u64,
     ) -> Result<()> {
         // One lock order everywhere: epoch map, then paired state. In
         // particular no disk write can race a reset or overwrite client edits.
@@ -298,8 +318,12 @@ impl Host {
         {
             return Ok(());
         }
+        // Read under the lock. A stream that ends beside this one may have saved its route
+        // while this one waited, and an older reading would drop that route as a future one.
+        let now = clock();
+        let observed_at = observed.map(|at| now.saturating_sub(at.elapsed().as_secs()));
         let mut routes = read(&state, now);
-        if let Some(observed_at) = observed_at.filter(|at| *at <= now && now - at < RETENTION) {
+        if let Some(observed_at) = observed_at.filter(|at| now - at < RETENTION) {
             if let Some(route) = routes
                 .iter_mut()
                 .find(|r| r.matches(&token.client.uuid, &token.scope))
@@ -352,6 +376,7 @@ impl Host {
         pace_memory::forget(&mut next.document, |id| id == client_id);
         next.save(&self.paired_path)?;
         *state = next;
+        self.auto_rate.forget(client_id);
         let epoch = epochs.entry(client_id.to_owned()).or_default();
         *epoch = epoch.wrapping_add(1);
         Ok(())
@@ -394,6 +419,7 @@ impl Host {
         let mut agents = self.client_agents.lock().unwrap();
         for id in ids {
             agents.remove(&id);
+            self.auto_rate.forget(&id);
             let epoch = epochs.entry(id).or_default();
             *epoch = epoch.wrapping_add(1);
         }

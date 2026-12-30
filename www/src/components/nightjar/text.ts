@@ -39,6 +39,7 @@ const en = {
     title: 'Your last game is already waiting.',
     lead: 'Open Nightjar, and the game you played last fills the screen. One press and you’re back in it. If the PC is asleep, Nightjar wakes it up first.',
     more: 'Below it are the games of all your PCs with their covers, even while a PC sleeps. With Rubylight they are sorted into rows for Steam, Epic Games, GOG and your other launchers.',
+    looks: 'Give it another look',
   },
 
   center: {
@@ -88,7 +89,7 @@ const en = {
 
   screen: {
     title: 'It adapts to your screen.',
-    lead: 'Nightjar checks what your screen and device can show. When it has a connection measurement, Auto uses it to choose the starting bitrate.',
+    lead: 'Nightjar checks what your screen and device can show. With Rubylight, it also checks your connection while you choose a game at home, and “Auto” starts with a bitrate that fits.',
     more: 'With Rubylight, Apollo or Vibepollo on Windows 11, the PC even makes a display in exactly this size, ultrawide included. Rubylight does it on Macs with Apple silicon, too.',
     yours: 'The screen you’re reading this on',
     size: 'pixels',
@@ -228,8 +229,8 @@ const en = {
       ['A game in the background, while somebody uses the PC', ''],
       ['Playing away from home, without a VPN or an open port', ''],
       ['Tailscale and ZeroTier, built in as a second way home', ''],
-      ['Pairing over Tailscale, even when you’re away from home', `New in ${checked.version}`],
-      ['Pick the PC’s monitor before the game starts', `New in ${checked.version}, on computers, iPhone, iPad, Apple TV`],
+      ['Pairing over Tailscale, even when you’re away from home', ''],
+      ['Pick the PC’s monitor before the game starts', 'Computers, iPhone, iPad, Apple TV'],
       ['Friends without Nightjar, right in their browser', ''],
       ['Your own Windows desktop, for working', 'Android, computers'],
       ['HDR10+, HLG and Dolby Vision', 'Android, HLG and Dolby Vision on Windows, too'],
@@ -295,6 +296,7 @@ const de: typeof en = {
     title: 'Dein letztes Spiel wartet schon.',
     lead: 'Öffne Nightjar, und das Spiel vom letzten Mal füllt den Bildschirm. Ein Knopfdruck, und du bist wieder drin. Schläft der PC, weckt Nightjar ihn vorher auf.',
     more: 'Darunter stehen die Spiele all deiner PCs mit ihren Covern, auch wenn ein PC gerade schläft. Mit Rubylight sind sie nach Steam, Epic Games, GOG und deinen anderen Launchern geordnet.',
+    looks: 'Gib ihm ein neues Design',
   },
 
   center: {
@@ -343,7 +345,7 @@ const de: typeof en = {
 
   screen: {
     title: 'Es richtet sich nach deinem Bildschirm.',
-    lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Liegt ein Messwert für die Verbindung vor, berücksichtigt „Auto“ ihn bei der Wahl der Startbitrate.',
+    lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Mit Rubylight prüft es auch deine Verbindung, während du zu Hause ein Spiel aussuchst, und „Auto“ startet mit einer passenden Bitrate.',
     more: 'Mit Rubylight, Apollo oder Vibepollo unter Windows 11 legt der PC sogar ein Display in genau dieser Größe an, auch in Ultrabreit. Rubylight kann das auch auf Macs mit Apple-Chip.',
     yours: 'Der Bildschirm, auf dem du das hier liest',
     size: 'Pixel',
@@ -485,8 +487,8 @@ const de: typeof en = {
       ['Ein Spiel im Hintergrund, während jemand den PC benutzt', ''],
       ['Unterwegs spielen, ohne VPN und ohne offenen Port', ''],
       ['Tailscale und ZeroTier, eingebaut als zweiter Weg nach Hause', ''],
-      ['Koppeln über Tailscale, auch wenn du unterwegs bist', `Neu in ${checked.version}`],
-      ['Den Monitor am PC schon vor dem Start wählen', `Neu in ${checked.version}, am Computer, auf iPhone, iPad und Apple TV`],
+      ['Koppeln über Tailscale, auch wenn du unterwegs bist', ''],
+      ['Den Monitor am PC schon vor dem Start wählen', 'Computer, iPhone, iPad, Apple TV'],
       ['Gäste ohne Nightjar, direkt im Browser', ''],
       ['Dein eigener Windows-Desktop zum Arbeiten', 'Android, Computer'],
       ['HDR10+, HLG und Dolby Vision', 'Android, HLG und Dolby Vision auch unter Windows'],

@@ -246,17 +246,25 @@ fn start_received(
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || (control.is_none() && names_game(&h, requested, active_now.as_ref()));
-        let guest = match h.device_guests.gate(
-            &h,
-            &crate::multiclient::Join {
-                client: &client,
-                joins_game,
-                plain,
-            },
+        // These two tiles only disconnect the caller's own peripheral session.
+        let guest = if matches!(
+            control,
+            Some(Control::DisconnectMonitor | Control::DisconnectInput)
         ) {
-            Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
-            Ok(crate::multiclient::Gate::NotGuest) => None,
-            Err(refusal) => return refuse_guest(refusal),
+            None
+        } else {
+            match h.device_guests.gate(
+                &h,
+                &crate::multiclient::Join {
+                    client: &client,
+                    joins_game,
+                    plain,
+                },
+            ) {
+                Ok(crate::multiclient::Gate::Guest { id, .. }) => Some(id),
+                Ok(crate::multiclient::Gate::NotGuest) => None,
+                Err(refusal) => return refuse_guest(refusal),
+            }
         };
         // The device's earlier launch that still prepares is given up for this one, as its
         // queued launch is (`Sessions::supersede`), rather than waited for.
@@ -321,6 +329,7 @@ fn start_received(
             Some("The game changed before it could be closed.".into()),
         );
     }
+    h.auto_rate.cancel_idle();
     let mut turn = Some(Turn {
         _started: h.launch_started(&client.uuid),
         _transition: transition,
@@ -502,7 +511,16 @@ fn start_received(
             return Err(LaunchFailure(lost.status(), lost.message()).into());
         }
         let url = rtsp_url(scheme, connection.local.ip(), rtsp_port);
-        Ok(started(&h, &launch, control, reply, url))
+        let mut response = started(&h, &launch, control, reply, url);
+        if !resume
+            && control.is_none()
+            && !joins_running
+            && !connection.second_screen
+            && !args.contains_key("rlPauseAndPlay")
+        {
+            response.auto_rate = crate::auto_rate::launch(&h, &connection, &launch, &args);
+        }
+        Ok(response)
     })();
     if result.is_ok() {
         attempt.succeeded();
@@ -780,6 +798,17 @@ fn launch_back_half(
         .preparing
         .store(true, std::sync::atomic::Ordering::Release);
     let preparing = Preparing(launch.preparing.clone());
+    #[cfg(target_os = "linux")]
+    let command_output = if role == Role::Stream
+        && launch.nucleus.is_none()
+        && !launch.is_guest_room()
+        && !crate::gamescope::held(&launch)
+        && let Some(app) = &app
+    {
+        crate::display_session::command_output(h, &mut launch, app, resume)?
+    } else {
+        None
+    };
     let canceled = {
         let paired = required_permission.map(|_| h.paired.read().unwrap());
         let mut sessions = h.sessions.lock().unwrap();
@@ -790,16 +819,7 @@ fn launch_back_half(
     };
     drop(canceled);
     #[cfg(target_os = "linux")]
-    let after_commands = role == Role::Stream
-        && !resume
-        && launch.nucleus.is_none()
-        && !launch.is_guest_room()
-        && !crate::gamescope::held(&launch)
-        && h.current_app.lock().unwrap().is_none()
-        && app.as_ref().is_some_and(|app| {
-            crate::display_session::command_output(h, &launch, app)
-                .is_ok_and(|output| output.is_some())
-        });
+    let after_commands = command_output.is_some();
     #[cfg(not(target_os = "linux"))]
     let after_commands = false;
     // Snapshot the user's pre-stream audio defaults BEFORE display preparation can
@@ -905,6 +925,8 @@ fn launch_back_half(
                 app.as_ref(),
                 &launch,
                 resume,
+                #[cfg(target_os = "linux")]
+                command_output.as_deref(),
                 pre_display_audio.as_ref(),
                 prepared_controllers
                     .as_ref()

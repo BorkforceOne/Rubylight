@@ -58,7 +58,7 @@ impl PartyHub {
                     slots: Vec::new(),
                 };
             };
-            snapshot_api_state(&inner, caller, &self.voice_bus, client)
+            snapshot_api_state(&inner, caller, &self.voice_bus)
         };
         // Probe WASAPI/disk endpoint availability strictly outside `self.inner`.
         finish_api_state(snapshot, probe_endpoint)
@@ -134,8 +134,7 @@ impl PartyHub {
                     "host_output_mode must be remote_only or couch_mirror.",
                 ));
             }
-            let can_change_host_output = is_owner || client.allows_host_control();
-            if !can_change_host_output {
+            if !is_owner {
                 return Err(Failure::new(
                     ErrorCode::NotSessionOwner,
                     MIRROR_OWNER_ONLY_MSG,
@@ -225,7 +224,7 @@ impl PartyHub {
                 .iter()
                 .find(|p| p.launch_id == launch_id)
                 .ok_or(Failure::from(Refusal::NoSession))?;
-            snapshot_api_state(&inner, caller, &self.voice_bus, client)
+            snapshot_api_state(&inner, caller, &self.voice_bus)
         };
         // Probe WASAPI/disk endpoint availability strictly outside `self.inner`.
         Ok(finish_api_state(snapshot, probe_endpoint))
@@ -262,13 +261,8 @@ struct ApiSnapshot {
     slots: Vec<SlotMix>,
 }
 
-fn snapshot_api_state(
-    inner: &HubInner,
-    caller: &Participant,
-    bus: &PartyVoiceBus,
-    client: &Client,
-) -> ApiSnapshot {
-    let can_toggle_host = caller.is_owner || client.allows_host_control();
+fn snapshot_api_state(inner: &HubInner, caller: &Participant, bus: &PartyVoiceBus) -> ApiSnapshot {
+    let can_toggle_host = caller.is_owner;
     let slots = inner
         .participants
         .iter()

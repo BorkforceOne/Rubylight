@@ -35,6 +35,8 @@ pub struct CarriedPace {
 
 #[derive(Default)]
 pub(super) struct WifiPace {
+    /// The first picture of this step, while a startup retry is still possible.
+    pub(super) first_picture: Option<u32>,
     /// The first and the latest sample of the last loss.
     event: Option<(Instant, Instant)>,
     /// The pace before the last loss; zero once there is nothing to return to.
@@ -116,6 +118,12 @@ impl WifiPace {
         if !self.quick {
             self.target = 0;
         }
+    }
+
+    /// Only the first picture lost in startup gets an ordinary retry. Repeated
+    /// failures at the same edge must still back off, even if FEC covered them.
+    pub(super) fn can_retry(&self) -> bool {
+        self.event.is_none() && self.first_picture.is_some()
     }
 
     /// A faster pace lost packets before it was confirmed: it is not the link's. The slower

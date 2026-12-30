@@ -454,6 +454,21 @@ impl Control {
             })
     }
 
+    /// A report of the simulator (`abr_sim`), which knows the packets without a ledger.
+    #[cfg(test)]
+    pub(crate) fn on_packets(&mut self, now_us: u64, packets: &[PacketResult]) {
+        let feedback = Feedback {
+            packets,
+            stride: 1,
+            late: 0,
+            skipped: 0,
+        };
+        if let Some(cc) = self.cc.as_mut() {
+            cc.on_feedback(now_us, feedback, 16 + packets.len() * 2);
+            self.feedback_seen = true;
+        }
+    }
+
     /// [`Self::on_report`] for an already-decoded report; `payload_len` is the
     /// encoded report's size, counted as feedback bytes.
     pub fn on_report_parsed(

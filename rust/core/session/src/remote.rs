@@ -124,6 +124,7 @@ pub fn project(
     owner: Owner,
     game: Option<&Game>,
     input_enabled: bool,
+    monitor_enabled: bool,
     configured: Vec<Entry>,
 ) -> Projection {
     let mut entries = configured
@@ -162,7 +163,9 @@ pub fn project(
     if input_enabled && owner != Owner::Input {
         entries.push(synthetic(Control::Input, secondary));
     }
-    entries.push(synthetic(Control::Monitor, secondary));
+    if monitor_enabled {
+        entries.push(synthetic(Control::Monitor, secondary));
+    }
     Projection {
         current_game: game.filter(|_| owns_game).map_or(0, |game| game.app.id),
         entries,
@@ -291,13 +294,27 @@ mod tests {
             generation: "1".into(),
         };
         let entries = vec![entry];
-        let primary = project("owner", Owner::None, Some(&game), true, entries.clone());
+        let primary = project(
+            "owner",
+            Owner::None,
+            Some(&game),
+            true,
+            true,
+            entries.clone(),
+        );
         assert_eq!(primary.current_game, 73);
         assert_eq!(
             primary.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
             [73, 2147483506, 2147483505]
         );
-        let secondary = project("other", Owner::None, Some(&game), true, entries.clone());
+        let secondary = project(
+            "other",
+            Owner::None,
+            Some(&game),
+            true,
+            true,
+            entries.clone(),
+        );
         assert_eq!(secondary.current_game, 0);
         assert_eq!(
             secondary.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
@@ -310,15 +327,54 @@ mod tests {
                 2147483515
             ]
         );
-        let monitor = project("other", Owner::Monitor, Some(&game), true, entries.clone());
+        let monitor = project(
+            "other",
+            Owner::Monitor,
+            Some(&game),
+            true,
+            true,
+            entries.clone(),
+        );
         assert_eq!(
             monitor.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
             [2147483501, 2147483502]
         );
-        let input = project("other", Owner::Input, None, true, entries);
+        let input = project("other", Owner::Input, None, true, true, entries);
         assert_eq!(
             input.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
             [73, 2147483505]
+        );
+    }
+    #[test]
+    fn remote_monitor_turned_off_leaves_the_list_but_not_a_device_that_has_one() {
+        let desktop = Entry {
+            id: 72,
+            title: "Desktop".into(),
+            ..Default::default()
+        };
+        let game = Game {
+            app: desktop.clone(),
+            owner: "owner".into(),
+            generation: "1".into(),
+        };
+        let ids = |client, owner, game, input| {
+            project(client, owner, game, input, false, vec![desktop.clone()])
+                .entries
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("tv", Owner::None, None, false), [72]);
+        // Remote Input keeps its own switch.
+        assert_eq!(ids("tv", Owner::None, None, true), [72, 2147483506]);
+        assert_eq!(
+            ids("other", Owner::None, Some(&game), false),
+            [running_game_id(72), 2147483511, 2147483514, 72]
+        );
+        // The monitor a device still has stays its to resume and disconnect.
+        assert_eq!(
+            ids("tv", Owner::Monitor, None, false),
+            [2147483501, 2147483502]
         );
     }
     #[test]

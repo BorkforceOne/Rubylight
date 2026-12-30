@@ -225,6 +225,7 @@ pub struct Host {
     pub power: crate::power_action::PowerActions,
     /// Each paired client's `GET /bandwidth-probe` cooldown and budget.
     pub bandwidth_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
+    pub(crate) auto_rate: crate::auto_rate::Checks,
     /// `/pyrowave-bandwidth-probe`'s cooldown and budget per client.
     pub pyrowave_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
     /// File transfer uploads and downloads, all paced together.
@@ -389,6 +390,17 @@ impl Host {
                 .work_runtime
                 .get()
                 .is_some_and(|runtime| runtime.is_busy())
+    }
+
+    /// Live check for the media socket. Never reopen the recovery journal
+    /// here. The idle worker checks it before offering a test.
+    pub(crate) fn workstation_in_use(&self) -> bool {
+        self.work_setup.is_busy()
+            || !self
+                .work_runtime
+                .0
+                .try_read()
+                .is_ok_and(|slot| slot.as_ref().is_none_or(|runtime| !runtime.is_busy()))
     }
 
     pub(crate) fn workstation_busy_with_admission_held(&self) -> bool {

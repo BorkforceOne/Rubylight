@@ -153,6 +153,14 @@ impl WebRtcLinks {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    pub(crate) fn in_use(&self, wait: bool) -> bool {
+        if wait {
+            !self.is_empty()
+        } else {
+            !self.media.try_lock().is_ok_and(|links| links.is_empty())
+        }
+    }
 }
 
 /// Snapshot of active browser-guest counts and invite/prepare expiry deadlines so

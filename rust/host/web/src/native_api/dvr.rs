@@ -13,7 +13,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
-use butterpollo_session::{invites::invited_guest, native::LAUNCH, state::Client};
+use butterpollo_session::{native::LAUNCH, state::Client};
 use butterpollo_stream::{dvr_store, state::Shared, stream::dvr, tls::Connection};
 use rubylight_native_api::{
     dvr::{ClipRequest, ClipSaved, RecordAction, RecordRequest, RecordResult},
@@ -49,12 +49,12 @@ fn may_save(h: &Shared, client: &Client) -> Result<dvr::OwnerSession, Failure> {
 
 /// Who may see the saved clips: View or Launch. A friend paired from an invite has View to join
 /// the game being played, which gives nothing of what was recorded before.
-fn may_see_clips(client: &Client) -> Result<(), Failure> {
+fn may_see_clips(h: &Shared, client: &Client) -> Result<(), Failure> {
     require_view_or_launch(client)?;
-    if invited_guest(client).is_some() {
+    if super::guest(h, client) {
         return Err(Failure::new(
             ErrorCode::Forbidden,
-            "A device paired from an invite can't see the clips saved on this PC.",
+            "Guests can't see the clips saved on this PC.",
         ));
     }
     Ok(())
@@ -145,7 +145,7 @@ pub async fn clips(
     Extension(c): Extension<Connection>,
     RawQuery(query): RawQuery,
 ) -> Reply {
-    may_see_clips(&caller(&h, &c)?)?;
+    may_see_clips(&h, &caller(&h, &c)?)?;
     let (mut limit, mut cursor) = (None, None);
     for (key, value) in url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
     {
@@ -209,7 +209,7 @@ pub async fn content(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Reply {
-    may_see_clips(&caller(&h, &c)?)?;
+    may_see_clips(&h, &caller(&h, &c)?)?;
     if !butterpollo_media_policy::dvr::quota::valid_clip_id(&id) {
         return Err(Failure::new(ErrorCode::InvalidName, "The clip id is not valid.").into());
     }
@@ -404,6 +404,11 @@ mod tests {
         assert_eq!(list().await.unwrap().status(), StatusCode::OK);
         assert_eq!(download().await.unwrap().status(), StatusCode::OK);
 
+        let guest = f.guest_stream(h.paired.read().unwrap().clients[0].clone());
+        for refused in [list().await, download().await] {
+            assert_eq!(refused.unwrap_err().0.code, ErrorCode::Forbidden);
+        }
+        guest.stop();
         h.paired.write().unwrap().clients[0].extra.insert(
             butterpollo_session::invites::MARKER.into(),
             serde_json::json!({"until": u64::MAX, "permission": "view"}),

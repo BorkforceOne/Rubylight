@@ -14,6 +14,7 @@ on:
       - '**/*.md'
       - 'docs/**'
       - 'client/docs/**'
+      - 'client/plugins/**'
       - 'client/site/assets/**'
       - 'client/app/src/main/res/values/**'
       - 'client/app/src/main/res/values-de/**'

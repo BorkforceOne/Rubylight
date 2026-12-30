@@ -953,6 +953,83 @@ fn couch_menu_own_stream_prefers_remote_monitor_over_input_only() {
 }
 
 #[test]
+fn guest_rights_hide_pc_commands_and_recheck_a_stale_row() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    f.host.paired.write().unwrap().clients[0]
+        .extra
+        .insert("host_control".into(), true.into());
+    f.host.config.write().unwrap().values.insert(
+        "server_cmd".into(),
+        r#"[{"name":"PC","cmd":"echo test"}]"#.into(),
+    );
+    let guest = f.guest_stream(client);
+    let snap = snapshot(
+        &f.host,
+        &guest,
+        items::ITEMS,
+        "en",
+        &mut SnapshotCache::default(),
+        None,
+    );
+    assert!(snap.commands.is_empty());
+    assert!(!snap.host_control);
+    let stale = Action::RunCommand {
+        index: 0,
+        name: "old name".into(),
+    };
+    let err = act(&f.host, &guest, &stale, &strings("en", &[]).unwrap()).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::PermissionRequired);
+}
+
+#[test]
+fn guest_rights_disconnect_only_the_requesting_stream() {
+    let f = Fixture::new();
+    let guest_device = f.client(u32::MAX);
+    let mut device = guest_device.clone();
+    device.uuid = "owner".into();
+    let mut game = crate::process::RunningApp::with_environment(
+        &f.host.apps.read().unwrap()[0],
+        Default::default(),
+    )
+    .unwrap();
+    game.owner = device.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(game);
+    let owner = f.session(device, Role::Stream);
+    let guest = f.guest_stream(guest_device.clone());
+    let second = f.guest_stream(guest_device.clone().second_screen());
+    let text = strings("en", &[]).unwrap();
+    for action in [Action::EndSession, Action::CloseGame] {
+        assert!(act(&f.host, &guest, &action, &text).is_err());
+    }
+    assert!(crate::nvhttp::terminate_refused(
+        &f.host,
+        &guest_device.uuid
+    ));
+    let join = crate::multiclient::Join {
+        client: &guest_device,
+        joins_game: false,
+        plain: false,
+    };
+    assert!(matches!(
+        f.host.device_guests.gate(&f.host, &join),
+        Err(butterpollo_session::multiclient::Refusal::LeaveFirst)
+    ));
+    act(&f.host, &guest, &Action::Disconnect, &text).unwrap();
+    assert!(guest.stopping());
+    assert!(!second.stopping());
+    session_actions::session_action(
+        &f.host,
+        &guest_device.second_screen(),
+        session_actions::Action::Disconnect,
+    )
+    .unwrap();
+    assert!(second.stopping());
+    assert!(!owner.stopping());
+    assert!(f.host.current_app.lock().unwrap().is_some());
+}
+
+#[test]
 fn couch_menu_snapshot_cache_invalidates_when_current_app_changes() {
     let f = Fixture::new();
     let client = f.client(VIEW | LAUNCH | (1 << 20));
@@ -1017,4 +1094,38 @@ fn a_delayed_couch_exit_cannot_touch_the_game_or_stream_that_came_back() {
     act(&f.host, &current, &Action::CloseGame, &text).unwrap();
     assert!(current.stopping());
     assert!(f.host.current_app.lock().unwrap().is_none());
+}
+
+#[test]
+fn guest_rights_cover_an_earlier_monitor_without_disconnecting_the_other_screen() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let monitor = f.session(client.clone(), Role::RemoteMonitor);
+    let second = f.guest_stream(client.clone().second_screen());
+    let text = strings("en", &[]).unwrap();
+    assert!(
+        !super::client(&f.host, &monitor, "")
+            .unwrap()
+            .allows(1 << 20)
+    );
+    act(&f.host, &monitor, &Action::Disconnect, &text).unwrap();
+    assert!(monitor.stopping() && !second.stopping());
+    let disconnect =
+        || session_actions::session_action(&f.host, &client, session_actions::Action::Disconnect);
+    assert_eq!(disconnect().unwrap_err().code, ErrorCode::NoSession);
+    assert!(!second.stopping());
+    let mut pending = f.launch(client.clone(), Role::Stream);
+    pending.options.insert(
+        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+        "1".into(),
+    );
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(pending.id.clone(), pending);
+    disconnect().unwrap();
+    assert!(f.host.sessions.lock().unwrap().pending.is_empty());
+    assert!(!second.stopping());
 }

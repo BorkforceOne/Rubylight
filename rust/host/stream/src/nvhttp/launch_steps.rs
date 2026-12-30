@@ -44,6 +44,15 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            if !same_device(&game.owner, &client.uuid)
+                && h.device_guests.knows_in(&game.generation, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             #[cfg(target_os = "linux")]
             if butterpollo_win_io::process::gamescope::reserved()
                 && !same_device(&game.owner, &client.uuid)
@@ -261,6 +270,16 @@ pub fn resolve_launch_app(
             "Remote Input is off on this PC. Turn on Remote Input app entry in the Rubylight console, under Settings."
         );
     }
+    // A stale Monitor tile for its owner is normalized to a resume before this check.
+    // A fresh launch by query alone must still respect the PC switch.
+    if role == Role::RemoteMonitor
+        && (!resume || owner != remote::Owner::Monitor)
+        && !h.config.read().unwrap().enable_remote_monitor()
+    {
+        bail!(
+            "Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings."
+        );
+    }
     if mic_only {
         // Whatever it names, it starts no app. It is a launch, never a resume
         // or a tile, so a device that may only view streams cannot start one.
@@ -433,7 +452,8 @@ pub fn build_launch(
             .filter(|(k, _)| {
                 !matches!(
                     k.as_str(),
-                    butterpollo_session::multiclient::LAUNCH_OPTION
+                    "rlAutoRateTicket"
+                        | butterpollo_session::multiclient::LAUNCH_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION
                         | butterpollo_session::session::RETURNED_FOR_OPTION
@@ -804,12 +824,14 @@ pub(super) fn prepare_launch_display(
     }
     crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
 }
+#[cfg_attr(target_os = "linux", allow(clippy::too_many_arguments))]
 pub(super) fn prepare_launch_app(
     h: &Shared,
     args: &Args,
     app: Option<&App>,
     launch: &Launch,
     resume: bool,
+    #[cfg(target_os = "linux")] command_output: Option<&str>,
     pre_display_audio: Option<&butterpollo_win_io::audio_route::PreDisplayDefaults>,
     prepared_vhf_xbox: u32,
 ) -> Result<Option<crate::process::RunningApp>> {
@@ -821,6 +843,8 @@ pub(super) fn prepare_launch_app(
     if let Some(fixture) = h.reconnect_fixture() {
         return fixture.prepare_app(h, app, launch);
     }
+    #[cfg(not(target_os = "linux"))]
+    let command_output: Option<&str> = None;
     let mut background = false;
     let mut steam_big_picture = false;
     let mut sdl_gamepad = false;
@@ -830,9 +854,11 @@ pub(super) fn prepare_launch_app(
         let config = timed("app configuration", || {
             crate::stream::effective_config(h, launch)
         })?;
-        timed("privacy curtain", || {
-            h.privacy_curtain.before_app(h, launch, &config)
-        })?;
+        if command_output.is_none() {
+            timed("privacy curtain", || {
+                h.privacy_curtain.before_app(h, launch, &config)
+            })?;
+        }
         // A stream of a paused game runs it again before its capture starts.
         if launch.role == Role::Stream {
             crate::quick_suspend::resume_for(h, "a stream of the game starts");
@@ -973,6 +999,7 @@ pub(super) fn prepare_launch_app(
         // Without RTSS the graphics driver holds it, and games read its settings as they start.
         butterpollo_win_io::limiter::settle_driver(DRIVER_LIMIT_WAIT);
         process_args.remove(crate::game_files::FRAME_LIMIT_ARG);
+        #[cfg(not(target_os = "linux"))]
         if let Some(rate) = butterpollo_win_io::limiter::active_rate() {
             process_args.insert(
                 crate::game_files::FRAME_LIMIT_ARG.into(),
@@ -988,31 +1015,34 @@ pub(super) fn prepare_launch_app(
             let app =
                 app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?;
             #[cfg(target_os = "linux")]
-            if launch.preparation.lock().unwrap().is_none()
-                && let Some(output) = crate::display_session::command_output(h, launch, app)?
-            {
-                return crate::process::launch_after_prep(h, app, &process_args, || {
+            if let Some(output) = command_output {
+                let mut running = crate::process::launch_after_prep(h, app, &process_args, || {
                     let config = crate::stream::effective_config(h, launch)?;
                     let activate = matches!(
                         config.get("dd_configuration_option", "verify_only"),
                         "ensure_active" | "ensure_primary" | "ensure_only_display"
                     );
                     if !butterpollo_win_display::display::after_display_commands(
-                        &output,
+                        output,
                         activate,
                         || h.launch_stopped(),
                     )? {
                         let message = "The desktop did not confirm the display layout after the preparation commands. Rubylight uses the displays it finds when the stream starts.";
                         tracing::warn!(output, message);
                         launch.warnings.set("display_layout", message);
-                        return Ok(());
+                    } else {
+                        let prepared = timed("display preparation", || {
+                            prepare_launch_display(h, args, launch)
+                        })?;
+                        *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
                     }
-                    let prepared = timed("display preparation", || {
-                        prepare_launch_display(h, args, launch)
-                    })?;
-                    *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
-                    Ok(())
-                });
+                    crate::session_return::allowed(h, launch)?;
+                    timed("privacy curtain", || {
+                        h.privacy_curtain.before_app(h, launch, &config)
+                    })
+                })?;
+                running.command_monitor = Some(output.to_owned());
+                return Ok(running);
             }
             crate::process::launch(h, app, &process_args)
         })?;
@@ -1111,6 +1141,7 @@ pub(super) fn launch_warning(
 pub struct Started {
     key: String,
     url: String,
+    pub(super) auto_rate: Option<String>,
     warning: Option<(String, String)>,
     target: Option<String>,
 }
@@ -1147,6 +1178,7 @@ pub fn started(
     };
     Started {
         key: reply.into(),
+        auto_rate: None,
         url,
         warning: launch_warning(launch, control),
         target,
@@ -1164,6 +1196,7 @@ pub fn launch_response(
             key,
             url,
             warning,
+            auto_rate,
             target,
         }) => {
             let mut fields = vec![
@@ -1172,6 +1205,9 @@ pub fn launch_response(
                 ("VirtualDisplayDriverReady", driver_ready.to_string()),
             ];
             // Additive: clients that do not know these tags ignore them.
+            if let Some(offer) = auto_rate {
+                fields.push(("autoRateCheck", offer));
+            }
             if let Some(game) = target {
                 fields.push(("GameQuitTarget", game));
             }
@@ -1449,6 +1485,8 @@ mod launch_mode_rate_tests {
                 Some(&app),
                 &launch,
                 false,
+                #[cfg(target_os = "linux")]
+                None,
                 None,
                 attached,
             )

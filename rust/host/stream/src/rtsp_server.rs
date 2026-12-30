@@ -422,6 +422,14 @@ async fn connection(
                         )
                         .as_bytes(),
                     );
+                    // Only opt-in Nightjar launches using the ordinary link controller.
+                    if config.link_rate_adaptation()
+                        && !crate::stream::congestion_mode(&config).0
+                        && matches!(butterpollo_media_policy::rate_change::launch_choice(&launch.options), Ok(true))
+                    {
+                        body.extend_from_slice(rubylight_protocol::control::PROGRESS_OFFER.as_bytes());
+                        body.extend_from_slice(b"\r\n");
+                    }
                     // Each SETUP answers for itself, and the replay window takes them in any order.
                     body.extend_from_slice(
                         format!(

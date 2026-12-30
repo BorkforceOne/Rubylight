@@ -379,7 +379,7 @@ fn the_session_after_one_remembered_one_probes_and_a_successful_probe_forgets_it
     let token = guard.token.take().unwrap();
     assert!(token.probe_revision.is_some());
     f.host
-        .finish_keyframe_loss(token, None, true, unix_now())
+        .finish_keyframe_loss(token, None, true, unix_now)
         .unwrap();
     assert!(f.host.keyframe_loss_routes().is_empty());
 }
@@ -531,7 +531,7 @@ fn resetting_fences_existing_sessions_and_a_probe_cannot_erase_new_loss() {
     loss(&s);
     drop(guard);
     f.host
-        .finish_keyframe_loss(probe.token.take().unwrap(), None, true, unix_now())
+        .finish_keyframe_loss(probe.token.take().unwrap(), None, true, unix_now)
         .unwrap();
     assert!(!f.host.keyframe_loss_routes().is_empty());
 }
@@ -563,6 +563,26 @@ fn simultaneous_route_saves_preserve_each_other_and_device_settings() {
     let saved = PairedState::load(&f.host.paired_path).unwrap();
     assert_eq!(read(&saved, unix_now()).len(), 8);
     assert_eq!(saved.clients[0].extra["custom"], "keep me");
+}
+
+#[test]
+fn a_stream_that_waited_keeps_the_route_saved_a_second_later() {
+    let f = Fixture::new();
+    let c = f.client(0x071f1f00);
+    let mut late = f
+        .host
+        .configure_keyframe_loss(&session(&f, &c, "192.0.2.2", 0), true);
+    seed(&f, &c);
+    let token = late.token.take().unwrap();
+    f.host
+        .finish_keyframe_loss(token, Some(Instant::now()), false, || {
+            // Nobody can save another route between this reading and the save.
+            assert!(f.host.paired.try_read().is_err());
+            unix_now()
+        })
+        .unwrap();
+    let saved = PairedState::load(&f.host.paired_path).unwrap();
+    assert_eq!(read(&saved, unix_now()).len(), 2);
 }
 
 #[test]

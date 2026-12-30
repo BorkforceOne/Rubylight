@@ -1,3 +1,3 @@
 - On Linux, older players can keep playing long HEVC streams without freezing when the picture counter wraps.
 - Plasma screen sharing and virtual displays follow the screen’s refresh rate more closely. Setting up touch or pen input no longer holds up the other controls.
-- Linux capture can keep receiving pointer updates while the game finishes drawing. Repeating an unchanged picture takes less work. We measured this on AMD and NVIDIA T4 (data center card), Linux.
+- Linux capture can keep receiving pointer updates while the game finishes drawing. Repeating an unchanged picture takes less work.

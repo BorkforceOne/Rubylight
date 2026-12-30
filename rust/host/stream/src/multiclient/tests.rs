@@ -546,3 +546,51 @@ fn sweeper_exits_when_host_drops_without_stop_flag() {
         .expect("dropping the Host must wake and end the sweeper");
     thread.join().unwrap();
 }
+
+#[test]
+fn guest_rights_follow_the_grant_and_never_add_input_or_pc_controls() {
+    for permission in [Permission::Controller, Permission::ControllerKeyboardMouse] {
+        let f = Fixture::new();
+        let (id, s) = guest_session(&f, "friend", permission);
+        let mut device = s.launch.client.clone();
+        device.extra.insert("allow_usb".into(), true.into());
+        device.extra.insert("host_control".into(), true.into());
+        f.host.device_guests.restrict_guest(&mut device, id);
+        assert!(device.allows(permission.input_mask()));
+        assert!(!device.allows_host_control());
+        assert_eq!(device.allows_usb(), permission.keyboard_mouse());
+        assert_eq!(
+            device.allows((1 << 16) | (1 << 17)),
+            permission.keyboard_mouse()
+        );
+        assert_eq!(
+            device.perm & ((1 << 20) | butterpollo_session::native::LAUNCH),
+            0
+        );
+        device.perm = butterpollo_session::native::VIEW;
+        f.host.device_guests.restrict_guest(&mut device, id);
+        assert_eq!(device.perm, butterpollo_session::native::VIEW);
+    }
+}
+
+#[test]
+fn guest_rights_apply_to_input_on_an_earlier_remote_session() {
+    let f = Fixture::new();
+    let mut device = f.client(u32::MAX);
+    device.uuid = "friend".into();
+    let remote = f.session(device.second_screen(), Role::InputOnly);
+    let allowed = || {
+        f.host.device_guests.admits(
+            &remote,
+            butterpollo_input_policy::input::KEYBOARD_PERMISSION,
+        )
+    };
+    assert!(allowed() && f.host.device_guests.full_access(&remote));
+    let (_, guest) = guest_session(&f, "friend", Permission::Controller);
+    assert!(!allowed() && !f.host.device_guests.full_access(&remote));
+    assert!(
+        f.host
+            .device_guests
+            .admits(&guest, Permission::Controller.input_mask())
+    );
+}

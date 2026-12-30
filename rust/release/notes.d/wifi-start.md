@@ -1,0 +1,1 @@
+- After an early Wi-Fi hiccup, pictures can reach you sooner again within seconds. Repeated losses still slow delivery.

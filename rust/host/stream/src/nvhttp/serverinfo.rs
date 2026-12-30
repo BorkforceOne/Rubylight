@@ -205,6 +205,13 @@ pub fn serverinfo_response(
         config,
         config.virtual_display_mode(windows_11) != "disabled",
     );
+    let guest = client.and_then(|client| {
+        let id = h.device_guests.guest_id(h, &client.uuid)?;
+        let mut guest = client.clone();
+        h.device_guests.restrict_guest(&mut guest, id);
+        Some(guest)
+    });
+    let client = guest.as_ref().or(client);
     let permission = client.as_ref().map_or(0, |client| client.perm);
     // Artemis lists these commands; a client runs one by its index: the
     // host-wide ones, then the running app's own (`menu_commands`).
@@ -509,6 +516,9 @@ pub fn serverinfo_response(
             & crate::state::packed_modes_allowed(offered_config))
         .to_string(),
     ));
+    if paired && offered_config.link_rate_adaptation() {
+        fields.push(("AutoRateCheckVersion", "1".into()));
+    }
     fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
     let mut response = xml(200, &fields, None);
@@ -560,6 +570,27 @@ pub(crate) mod tests {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         serverinfo_xml_with_headers(h, &headers, client).await
+    }
+
+    #[tokio::test]
+    async fn guest_rights_hide_the_stream_menu_commands_on_both_screens() {
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        f.host.config.write().unwrap().values.insert(
+            "server_cmd".into(),
+            r#"[{"name":"PC","cmd":"echo test"}]"#.into(),
+        );
+        assert!(
+            serverinfo_xml(&f.host, Some(&client))
+                .await
+                .contains("<ServerCommand>PC")
+        );
+        let _guest = f.guest_stream(client.clone().second_screen());
+        assert!(
+            !serverinfo_xml(&f.host, Some(&client))
+                .await
+                .contains("<ServerCommand>")
+        );
     }
 
     #[tokio::test]

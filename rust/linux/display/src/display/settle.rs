@@ -16,6 +16,9 @@ fn published(head: &desktop::Head, outputs: &[desktop::Output], can_enable: bool
                 && mode.width != 0
                 && mode.height != 0
                 && o.mode == (mode.width, mode.height)
+                && (o.refresh_mhz == 0
+                    || mode.refresh_mhz == 0
+                    || o.refresh_mhz.abs_diff(mode.refresh_mhz) <= 500)
         })
     })
 }
@@ -49,10 +52,21 @@ impl Layout {
         };
         !name.is_empty()
             && !outputs.iter().any(|o| o.name.eq_ignore_ascii_case(name))
-            && !heads
-                .iter()
-                .any(|h| (h.enabled || activate) && Monitor::of(h).matches(name))
+            && !heads.iter().any(|h| {
+                Monitor::of(h).matches(name)
+                    && (activate || (h.enabled && outputs.iter().any(|o| o.name == h.name)))
+            })
     }
+}
+
+/// Only a confirmed off or absent connector overrides a working default
+/// virtual display. Don't wait for an unresponsive management service here.
+pub fn off_before_commands(output: &str, stopped: impl Fn() -> bool) -> bool {
+    desktop::sample_until(Instant::now() + SAMPLE, stopped).is_ok_and(|heads| {
+        !heads
+            .iter()
+            .any(|head| head.enabled && Monitor::of(head).matches(output))
+    })
 }
 
 /// True when launch can prepare the settled layout. Otherwise let the
@@ -199,8 +213,17 @@ fn capture_must_see_the_chosen_connectors_new_mode() {
     assert!(!published(&head, &outputs, false));
     outputs[0].name.clone_from(&head.name);
     assert!(published(&head, &outputs, false));
+    outputs[0].refresh_mhz = 60_000;
+    assert!(!published(&head, &outputs, false));
+    outputs[0].refresh_mhz = 119_880;
+    assert!(published(&head, &outputs, false));
     outputs[0].mode = (1920, 1080);
     assert!(!published(&head, &outputs, false));
+    let missing = Layout {
+        heads: Some(vec![head.clone()]),
+        outputs: Some(vec![]),
+    };
+    assert!(missing.missing("HDMI-A-1", false));
     head.enabled = false;
     assert!(!published(&head, &[], false));
     assert!(published(&head, &[], true));
