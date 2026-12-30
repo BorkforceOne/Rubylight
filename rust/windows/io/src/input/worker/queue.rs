@@ -100,6 +100,27 @@ impl Queue {
         accepted
     }
 
+    pub fn revoke(&self, keyboard: bool, release: Work) {
+        use butterpollo_input_policy::input::{KEYBOARD_PERMISSION, required_permission};
+        use butterpollo_session::multiclient::is_keyboard_mouse;
+        let mut pending = self.pending.lock().unwrap();
+        let mut remaining = 0;
+        pending.commands.retain_mut(|work| {
+            let Work::Input(batch) = work else {
+                return true;
+            };
+            batch.events.retain(|event| {
+                let need = required_permission(event);
+                !is_keyboard_mouse(need) && !(keyboard && need == KEYBOARD_PERMISSION)
+            });
+            remaining += batch.events.len();
+            !batch.events.is_empty()
+        });
+        pending.events = remaining;
+        pending.push(release);
+        self.wake.notify_one();
+    }
+
     pub fn close(&self) {
         self.pending.lock().unwrap().closed = true;
         self.wake.notify_one();

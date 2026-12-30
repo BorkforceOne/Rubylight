@@ -319,6 +319,9 @@ replaying an old batch. A flood of unmergeable edges or state changes closes the
 desktop queue without waiting on the driver. The stream timing field
 `input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
 logs report `queue_max_ms` and `inject_max_ms` separately.
+A [pointer handoff](../rust/windows/io/src/input/worker/handoff.rs) cancels
+the previous holder’s queued pointer events. The next worker waits for the
+release, up to 100 ms from the handoff. The control loop keeps serving peers.
 
 ## Stream extensions
 

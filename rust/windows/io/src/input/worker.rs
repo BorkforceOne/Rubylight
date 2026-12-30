@@ -3,6 +3,7 @@
 
 use super::*;
 use std::sync::{Arc, Weak};
+mod handoff;
 mod queue;
 use queue::{Input, Queue, Work};
 
@@ -54,6 +55,7 @@ impl Peaks {
 
 pub(super) struct Desktop {
     queue: Weak<Queue>,
+    generation: u64,
     peaks: Arc<Peaks>,
     pub(super) received: Option<Instant>,
     pub(super) queued: bool,
@@ -115,6 +117,7 @@ impl Desktop {
             })?;
         Ok(Self {
             queue,
+            generation: 0,
             peaks,
             received: None,
             queued: false,
@@ -215,6 +218,7 @@ impl Injector {
             .iter()
             .cloned()
             .partition(input_dispatch::is_gamepad_event);
+        worker.follow_transfers();
         let accepted = worker.queue.upgrade().is_some_and(|queue| {
             queue.push(Work::Input(Input {
                 events: desktop,

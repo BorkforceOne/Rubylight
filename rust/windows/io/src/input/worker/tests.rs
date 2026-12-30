@@ -191,3 +191,61 @@ fn blocked_worker_never_queues_refreshes_or_replays_stale_clicks() -> Result<()>
     assert!(rx.into_iter().next().is_none());
     Ok(())
 }
+
+#[test]
+fn pointer_handoff_releases_the_old_drag_before_either_schedule_of_the_new_click() -> Result<()> {
+    for old_first in [false, true] {
+        let (tx, rx) = mpsc::channel();
+        let make = |sender| -> Result<Injector> {
+            let mut peer = Injector::new("", "vhf")?;
+            peer.desktop = Some(Desktop::start(
+                move || recording(sender).unwrap(),
+                |_, _, _| {},
+            )?);
+            Ok(peer)
+        };
+        let mut old = make(tx.clone())?;
+        let mut new = make(tx)?;
+        let second = Duration::from_secs(1);
+        old.apply(&CLICK)?;
+        assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTDOWN.0, 0));
+        let (go, wait) = mpsc::channel();
+        let (entered, busy) = mpsc::channel();
+        old.desktop.as_ref().unwrap().update(move |_| {
+            entered.send(()).unwrap();
+            wait.recv_timeout(second).unwrap();
+        });
+        busy.recv_timeout(second)?;
+        // An old move already in the mailbox loses permission at handoff.
+        old.apply(&Event::Relative { x: 13, y: 0 })?;
+        old.release_for_handoff(false);
+        let mut go = Some(go);
+        if old_first {
+            go.take().unwrap().send(())?;
+            assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTUP.0, 0));
+        }
+        new.apply(&CLICK)?;
+        new.apply(&Event::MouseButton {
+            button: 1,
+            down: false,
+        })?;
+        if let Some(go) = go {
+            let (done, ran) = mpsc::channel();
+            new.desktop
+                .as_ref()
+                .unwrap()
+                .update(move |_| done.send(()).unwrap());
+            assert!(ran.recv_timeout(Duration::from_millis(10)).is_err());
+            go.send(())?;
+            assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTUP.0, 0));
+            ran.recv_timeout(second)?;
+        }
+        drop(old);
+        drop(new);
+        assert_eq!(
+            rx.into_iter().collect::<Vec<_>>(),
+            [(MOUSEEVENTF_LEFTDOWN.0, 0), (MOUSEEVENTF_LEFTUP.0, 0)]
+        );
+    }
+    Ok(())
+}

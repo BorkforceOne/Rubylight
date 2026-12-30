@@ -524,6 +524,9 @@ pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient:
             p.inputs
                 .retain(|event| !is_keyboard_mouse(required_permission(event)));
             if let Some(i) = &mut p.injector {
+                #[cfg(windows)]
+                i.release_for_handoff(false);
+                #[cfg(not(windows))]
                 i.release_mouse();
             }
         }
@@ -533,6 +536,9 @@ pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient:
                 !is_keyboard_mouse(required) && required != KEYBOARD_PERMISSION
             });
             if let Some(i) = &mut p.injector {
+                #[cfg(windows)]
+                i.release_for_handoff(true);
+                #[cfg(not(windows))]
                 i.release_keyboard_mouse();
             }
             p.monitor_switch.reset();
