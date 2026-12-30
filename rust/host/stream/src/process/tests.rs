@@ -479,11 +479,13 @@ fn a_deferred_start_keeps_its_placeholders_session_and_where_the_game_is() {
     let mut placeholder = RunningApp::with_environment(&App::desktop(), BTreeMap::new()).unwrap();
     placeholder.generation = "launch".into();
     placeholder.display = Some("phone".into());
+    placeholder.streamed_by.insert("phone".into());
     let mut started = RunningApp::with_environment(&App::desktop(), BTreeMap::new()).unwrap();
     started.take_place_of(&mut placeholder, "tv".into());
     assert_eq!(started.generation, "launch");
     assert_eq!(started.owner, "tv");
     assert_eq!(started.display.as_deref(), Some("phone"));
+    assert!(started.streamed_by.contains("phone"));
 }
 #[test]
 fn a_display_leaving_brings_back_only_a_game_with_processes_to_name() {

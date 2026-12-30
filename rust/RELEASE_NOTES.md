@@ -107,6 +107,7 @@ New in Nightjar 8.3.0, together with this version: a connection check while you 
 
 - **The PC can’t be reached because the display driver stopped answering.** It stays reachable now. Rubylight checks the driver again and restarts the virtual display once if it stays silent.
 - **After a disconnect, the game stays on the PC’s own monitor.** When you resume, Rubylight brings its windows back to your stream. If someone used the PC in the meantime, the windows stay where they are (#465).
+- **Your stream ends when you come back to it, because another device started the game.** Your device now returns to its stream, also after a lost connection.
 - **Pause and play: the second game keeps the first one’s display and frame rate limit, or is silent at the PC.** It gets its own now. Back in the first game, its window is on the stream again.
 - **The virtual display comes back although you turned it off for one device.** An old setting saved with a game no longer turns it on again.
 - **One graphics card is listed twice.** The copy made by a virtual display is hidden. Two cards of the same model both stay (#383).

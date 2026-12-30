@@ -186,6 +186,23 @@ fn note_client_agent(h: &Shared, uuid: &str, headers: &axum::http::HeaderMap) {
         agents.insert(uuid.to_owned(), agent);
     }
 }
+/// Whether `client` has a stream of the running game to come back to, though another device or
+/// nobody owns the game: `/resume` takes it up again. Nightjar asks this after a lost connection and
+/// when the player returns, and a game that isn't named means that the PC ended the stream. Any
+/// other device learns nothing of the game.
+fn comes_back(h: &Shared, client: &Client, generation: &str) -> bool {
+    if client.perm & VIEW == 0 || crate::invites::invited(client).is_some() {
+        return false;
+    }
+    h.device_guests
+        .place_in(generation, &client.uuid)
+        .unwrap_or_else(|| {
+            h.current_app.lock().unwrap().as_ref().is_some_and(|game| {
+                game.generation == generation
+                    && game.streamed_by.contains(device_uuid(&client.uuid))
+            })
+        })
+}
 #[allow(clippy::too_many_arguments)]
 pub fn serverinfo_response(
     h: &Shared,
@@ -279,7 +296,8 @@ pub fn serverinfo_response(
         .as_ref()
         .filter(|game| {
             client.as_ref().is_some_and(|client| {
-                (device_uuid(&game.owner) == device_uuid(&client.uuid)
+                ((device_uuid(&game.owner) == device_uuid(&client.uuid)
+                    || comes_back(h, client, &game.generation))
                     && remote_owner(h, &client.uuid) == butterpollo_session::remote::Owner::None)
                     || h.confirmations.lock().unwrap().active(
                         &client.uuid,
@@ -536,6 +554,8 @@ pub fn serverinfo_response(
     response
 }
 
+#[cfg(test)]
+mod return_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

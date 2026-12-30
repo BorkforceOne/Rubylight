@@ -76,6 +76,8 @@ struct Claim {
     /// Where the game was: the launch that follows a press records its own display at once.
     previous_display: Option<String>,
     previous_monitor: Option<crate::display_session::PlayersMonitor>,
+    /// The devices that could come back to a stream of it until the press.
+    streamed_by: BTreeSet<String>,
     /// It started a stream of its own since the press: see [`Late::owner_returned`].
     owner_returned: bool,
     generation: String,
@@ -511,6 +513,12 @@ impl Host {
         displaced.remove("");
         displaced.remove(device);
         self.moves.forget(device);
+        // The game is this device's alone from here on. Before the other streams stop: a device that
+        // asks why then reads no game of its own.
+        let streamed_by = locked(&self.current_app)
+            .as_mut()
+            .map(|app| std::mem::take(&mut app.streamed_by))
+            .unwrap_or_default();
         if displaced.is_empty() && previous_owner == device {
             return Ok(());
         }
@@ -531,6 +539,7 @@ impl Host {
             previous_owner,
             previous_display,
             previous_monitor,
+            streamed_by,
             owner_returned: false,
             generation,
             until: Instant::now() + CLAIM_KEPT,
@@ -626,6 +635,7 @@ impl Host {
             app.owner = claim.previous_owner.clone();
             app.display = claim.previous_display.clone();
             app.monitor = claim.previous_monitor.clone();
+            app.streamed_by.extend(claim.streamed_by.iter().cloned());
         }
         self.device_guests.wake_sweeper();
         let now = Instant::now();
@@ -664,13 +674,13 @@ impl Host {
         }) else {
             return;
         };
-        let arrived = {
+        let (streams, launches) = {
             let sessions = locked(&self.sessions);
-            late.owner_returned |= sessions.plain_streams().contains_key(&late.previous_owner)
-                || sessions.plain_launches().contains_key(&late.previous_owner);
-            sessions.plain_streams().contains_key(&late.to)
+            (sessions.plain_streams(), sessions.plain_launches())
         };
-        if !arrived {
+        late.owner_returned |= streams.contains_key(&late.previous_owner)
+            || launches.contains_key(&late.previous_owner);
+        if !streams.contains_key(&late.to) {
             if late.owner_returned
                 && let Some(kept) = locked(&self.moves.0).late.as_mut()
             {
@@ -693,6 +703,11 @@ impl Host {
             .filter(|app| app.owner == late.previous_owner)
         {
             app.owner = late.to.clone();
+            // As at the press, but for a device that streams it again since.
+            app.streamed_by.retain(|device| {
+                let mut playing = streams.keys().chain(launches.keys());
+                playing.any(|uuid| crate::nvhttp::same_device(uuid, device))
+            });
             app.display = crate::display_session::display_of_new_owner(
                 app.display.as_deref(),
                 stream.as_deref(),

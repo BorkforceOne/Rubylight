@@ -111,6 +111,10 @@ pub struct RunningApp {
     #[cfg(windows)]
     pub(crate) pair_notices: Option<butterpollo_win_io::split_games::Notices>,
     pub owner: String,
+    /// The devices that streamed it, its owner among them, each by its first screen's id: the ones
+    /// with a stream of it to come back to. Continue here empties it, as the game is one device's
+    /// from then on. A guest's place is kept apart ([`crate::multiclient`]).
+    pub(crate) streamed_by: std::collections::BTreeSet<String>,
     /// The identity of the virtual display the game is on, as streams lease it:
     /// not the owner's as such, since a press moves the owner while the game
     /// stays. None on a physical display, or before a stream showed it (a game
@@ -231,6 +235,7 @@ impl RunningApp {
     pub fn take_place_of(&mut self, placeholder: &mut RunningApp, owner: String) {
         self.generation = placeholder.generation.clone();
         self.owner = owner;
+        self.streamed_by = std::mem::take(&mut placeholder.streamed_by);
         self.display = placeholder.display.take();
         self.monitor = placeholder.monitor.take();
     }
@@ -443,6 +448,7 @@ impl RunningApp {
                 .get("SUNSHINE_CLIENT_UUID")
                 .cloned()
                 .unwrap_or_default(),
+            streamed_by: Default::default(),
             display: None,
             monitor: None,
             #[cfg(target_os = "linux")]

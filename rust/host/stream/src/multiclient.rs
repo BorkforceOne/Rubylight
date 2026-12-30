@@ -821,6 +821,15 @@ impl DeviceGuests {
         locked(&self.state).quit_restricted_in(generation, device_uuid(device))
     }
 
+    /// Whether `device` still has its guest place in that run of the game, while it streams and
+    /// after it left. None if it never was a guest there.
+    pub(crate) fn place_in(&self, generation: &str, device: &str) -> Option<bool> {
+        let (state, device) = (locked(&self.state), device_uuid(device));
+        state
+            .quit_restricted_in(generation, device)
+            .then(|| state.has_place_in(generation, device, unix_now()))
+    }
+
     /// A Remote Monitor or Remote Input opened before joining has no guest
     /// mark. While this pairing plays as a guest, only its guest streams can
     /// send input or use the clipboard. No lookup on an ordinary game stream.

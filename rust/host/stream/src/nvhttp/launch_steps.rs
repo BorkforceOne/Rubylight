@@ -1129,6 +1129,14 @@ pub(super) fn retain_launch_app(
     } else {
         crate::session_return::hold_game(h, launch);
     }
+    if launch.plain_stream()
+        && launch.guest().is_none()
+        && let Some(game) = &mut *h.current_app.lock().unwrap()
+        && game.id == launch.app_id
+    {
+        let device = device_uuid(&launch.client.uuid);
+        game.streamed_by.insert(device.to_owned());
+    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {
         fixture.retain_resources();

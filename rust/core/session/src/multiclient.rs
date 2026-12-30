@@ -621,6 +621,16 @@ impl Guests {
         self.game.as_deref() == Some(generation) && self.knows(device)
     }
 
+    /// Whether `device` has a place in the game of `generation`, so [`Self::admit`] lets it back in
+    /// at once.
+    pub fn has_place_in(&self, generation: &str, device: &str, now: u64) -> bool {
+        self.game.as_deref() == Some(generation)
+            && self
+                .guests
+                .iter()
+                .any(|g| g.device == device && !g.expired(now))
+    }
+
     /// Only for Quit. In particular, kicking is still different from blocking.
     pub fn quit_restricted_in(&self, generation: &str, device: &str) -> bool {
         self.game.as_deref() == Some(generation)

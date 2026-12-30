@@ -281,7 +281,7 @@ GET /api/native/v1/session
 | `suspended` | The owner disconnected. The game and the virtual display stay alive until `suspended_until_unix_ms` (the reconnect grace period) |
 | `stopping` | Teardown is in progress. Repeating an action is safe |
 
-`owner` is `none`, `you` or `other_device`. Other devices see `state` and `owner` only: `app` is null and every action is refused with `not_session_owner`, the same scoping `/serverinfo` uses for `currentgame`. Without View or Launch permission, `app` is null as well. The host always names the owner of a session that isn't `idle`: `native::session_view` asserts it in debug builds, since without an owner every caller would read as another device.
+`owner` is `none`, `you` or `other_device`. Other devices see `state` and `owner` only: `app` is null and every action is refused with `not_session_owner`. `/serverinfo` names the running game in `currentgame` to its owner and to each device that streamed that run of it with View streams, as `/resume` takes such a device back; a guest reads it while it keeps its place. A device that never streamed it reads 0. Without View or Launch permission, `app` is null as well. The host always names the owner of a session that isn't `idle`: `native::session_view` asserts it in debug builds, since without an owner every caller would read as another device.
 
 The host keeps this state explicitly: `butterpollo_core::session_state::Machine`, fed by `rust/host/src/session_control.rs`. It is a projection of what the host observes plus the transitions the launch and teardown code report, so stock Moonlight flows (`/launch`, `/resume`, `/cancel`, RTSP and ENet disconnects, "Quit app") run unchanged and only record what they do.
 
@@ -321,7 +321,7 @@ Clients poll `/session` about every 2 s while a home or detail screen is visible
 **Continue here (`session.continue_here`).** With this feature, the Session of a caller with List or View names the other device playing: `"playing_on": { "device": "Living room TV", "app": { ... } }`, absent when nobody else plays or the game isn't known. `POST /session/continue-here` (View and Launch, the bits that already let a device replace the running game after confirming) gives that game to the caller. It keeps the launch lock while it:
 
 - writes `moved_to` for each device that loses a plain stream or a kept display, so its own `GET /session` reads `"moved_to": { "device": "Living room TV", "since_unix_ms": 1792303212000 }` for two minutes, or until it streams again, presses Continue here itself, the press fails or the game ends. Without List or View `device` is empty: the device learns that its stream moved, not where to, and a client says "another device";
-- makes the caller the game's owner, so the displaced device's `/serverinfo` no longer shows the game as its own and any recovery that device still runs stops at its running-game check;
+- makes the caller the game's owner and forgets which devices streamed it, so the displaced device's `/serverinfo` no longer shows the game and any recovery that device still runs stops at its running-game check;
 - stops the other devices' plain Stream sessions through the same path as `disconnect`: nothing closes the game and no undo command runs;
 - logs one line naming both devices.
 
