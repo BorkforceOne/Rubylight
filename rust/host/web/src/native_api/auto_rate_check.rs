@@ -25,7 +25,7 @@ pub async fn write(
     };
     let req: wire::Request = serde_json::from_slice(&body).map_err(|_| invalid())?;
     if !wire::RATE.contains(&req.wanted_kbps) || c.second_screen {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     let offer = tokio::task::spawn_blocking(move || auto_rate::idle(&h, &c, &client.uuid, req))
         .await
