@@ -1,3 +1,10 @@
+2026-12-30 — Nightjar applies the chosen launcher palette to the PC and game
+grids, Settings rows and system bars in AppView.java, PcView.java,
+ui/AdapterFragment.java, preferences/StreamSettings.java and utils/UiHelper.java
+under client/app/src/main/java/com/limelight (Moonlight Android,
+https://github.com/moonlight-stream/moonlight-android, Cameron Gutman and
+contributors, GPL-3.0).
+
 2026-12-30 — Nightjar reloads the restored look after manual backup restore in
 client/app/src/main/java/com/limelight/backup/BackupSyncActivity.java (adapted
 from Moonlight V+ by qiin2333 and contributors, GPL-3.0, credited below).
