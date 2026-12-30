@@ -42,8 +42,9 @@ pub(super) fn packaged_version(folder: &Path) -> Option<String> {
     }
     playnite::plugin_version(&std::fs::read_to_string(&file).ok()?)
 }
-pub(super) fn installed_plugin() -> Option<PathBuf> {
-    butterpollo_win_io::playnite::extensions_dir().map(|dir| dir.join("SunshinePlaynite"))
+pub(super) fn installed_plugin(h: &Shared) -> Option<PathBuf> {
+    butterpollo_win_io::playnite::extensions_dir(&h.directory)
+        .map(|dir| dir.join("SunshinePlaynite"))
 }
 pub(super) fn needs_update(packaged: &str, target: &Path) -> bool {
     match version(target) {
@@ -68,7 +69,7 @@ fn packaged_plugin_present(folder: &Path) -> bool {
 /// when it next starts.
 pub fn install_plugin(h: &Shared) -> Result<PathBuf> {
     let source = packaged_plugin(h);
-    let target = installed_plugin().context("Playnite was not found on this PC")?;
+    let target = installed_plugin(h).context("Playnite was not found on this PC")?;
     copy_plugin_as_user(&source, &target)?;
     Ok(target)
 }
@@ -172,14 +173,18 @@ impl Connector {
 
 /// Install missing files or an upgrade before Playnite starts. An existing
 /// process keeps its loaded plugin until the user restarts Playnite.
-pub(super) fn update_plugin(h: &Shared) -> Connector {
-    let Some(target) = installed_plugin() else {
+pub(super) fn update_plugin(h: &Shared, install_missing: bool) -> Connector {
+    let Some(target) = installed_plugin(h) else {
         tracing::warn!("Playnite plugin folder could not be resolved for the signed-in user");
         return Connector::Missing;
     };
+    let installed = version(&target);
+    // Opening the menu may upgrade an installed connector, never opt someone in.
+    if !install_missing && installed.is_none() {
+        return Connector::Missing;
+    }
     let source = packaged_plugin(h);
     let present = plugin_present(&target);
-    let installed = version(&target);
     let packaged = packaged_version(&source);
     let running = butterpollo_win_io::playnite::running().is_some();
     tracing::debug!(folder = %target.display(), ?installed, ?packaged, present, running, "Playnite plugin check");
@@ -208,10 +213,10 @@ pub(super) fn update_plugin(h: &Shared) -> Connector {
     Connector::Script
 }
 
-pub fn uninstall_plugin() -> Result<()> {
+pub fn uninstall_plugin(h: &Shared) -> Result<()> {
     // Always delegate folder check & deletion to the user-token helper (`uninstall_worker`
     // ignores `NotFound`), avoiding unimpersonated SYSTEM filesystem probes on user paths.
-    if let Some(target) = installed_plugin() {
+    if let Some(target) = installed_plugin(h) {
         run_as_user("--playnite-uninstall", &[std::path::absolute(&target)?])
             .with_context(|| format!("removing the Playnite plugin from {}", target.display()))?;
     }

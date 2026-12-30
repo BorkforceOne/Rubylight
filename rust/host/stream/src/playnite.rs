@@ -23,9 +23,9 @@ mod launch;
 mod launch_state;
 mod plugin;
 
+pub use launch::Launch;
 #[cfg(test)]
 use launch::launch_command;
-pub use launch::{Launch, close_fullscreen};
 #[cfg(test)]
 use launch_state::{
     EXIT_GRACE, ExitGrace, GameWatch, LaunchState, Phase, START_TIMEOUT, WATCH_LATER, WATCH_SOON,
@@ -234,8 +234,8 @@ pub fn set_cover(h: &Shared, id: &str, key: &str) -> Result<PathBuf> {
 }
 /// Start Playnite, closing it first if it runs, as Vibepollo's
 /// `/api/playnite/launch`.
-pub fn restart() -> Result<()> {
-    let program = butterpollo_win_io::playnite::install_dir()
+pub fn restart(h: &Shared) -> Result<()> {
+    let program = butterpollo_win_io::playnite::install_dir(&h.directory)
         .and_then(|dir| butterpollo_win_io::playnite::executable(&dir))
         .context("no Playnite executable found; open Playnite once or repair its installation")?;
     let running: BTreeMap<u32, u64> = butterpollo_win_io::playnite::session_processes()?
@@ -455,7 +455,8 @@ pub(crate) fn apply_catalog(
         let synced =
             playnite::reconcile_with_profile(apps, games, settings, now(), artwork, mode, profile);
         let linked = can_prune && crate::library::remember_steam(document, apps, games);
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved | linked
+        let wanted = cfg!(windows) && playnite::wants_fullscreen(settings, true, document);
+        playnite::fullscreen_entry(apps, wanted) | synced | resolved | linked
     })
 }
 struct Watch {
@@ -535,21 +536,25 @@ pub fn watch(h: &Shared) {
     let Some(_running) = RunningGuard::acquire(&RUNNING) else {
         return;
     };
-    let wanted = settings.enabled && settings.fullscreen_entry;
-    // Compare before cloning: the entry step is skipped when it would change nothing, so the
-    // tick does not take the app library's write lock and serialize it for the common case.
-    // `reload_apps` first, as the step itself would, so the check reads the library as it is on
-    // disk.
-    h.reload_apps();
-    if playnite::fullscreen_entry_due(&h.apps.read().unwrap(), wanted)
-        && let Err(error) =
-            crate::steam::update_apps(h, |apps| playnite::fullscreen_entry(apps, wanted))
-    {
-        tracing::warn!(%error, "the Playnite fullscreen app could not be updated");
-    }
-    if settings.enabled
-        && settings.auto_sync
-        && let Some((pid, _)) = butterpollo_win_io::playnite::running()
+    let running = settings
+        .enabled
+        .then(butterpollo_win_io::playnite::running)
+        .flatten();
+    #[cfg(windows)]
+    let found = if settings.enabled && (running.is_some() || settings.fullscreen_entry.is_none()) {
+        butterpollo_win_io::playnite::installation_found(
+            &h.directory,
+            running.as_ref().map(|(_, program)| program.as_path()),
+        )
+    } else {
+        Some(false)
+    };
+    #[cfg(not(windows))]
+    let found = Some(false);
+    refresh_fullscreen(h, &settings, found, cfg!(windows));
+    if settings.auto_sync
+        && let Some((pid, _)) = running
+        && installed_plugin(h).as_deref().and_then(version).is_some()
     {
         let settings_key = format!("{settings:?}");
         let at = Instant::now();
@@ -576,27 +581,53 @@ pub fn watch(h: &Shared) {
     }
 }
 
-/// `/api/playnite/status`.
+fn refresh_fullscreen(h: &Shared, settings: &Settings, found: Option<bool>, supported: bool) {
+    if supported && settings.enabled && settings.fullscreen_entry.is_none() && found.is_none() {
+        return;
+    }
+    let found = found.unwrap_or(false);
+    // Recheck the dismissal under the writer lock so a concurrent delete wins.
+    let wants =
+        |document: &Value| supported && playnite::wants_fullscreen(settings, found, document);
+    h.reload_apps();
+    let wanted = wants(&h.app_document.read().unwrap());
+    if playnite::fullscreen_entry_due(&h.apps.read().unwrap(), wanted)
+        && let Err(error) = crate::steam::update_library(h, |apps, doc| {
+            playnite::fullscreen_entry(apps, wants(doc))
+        })
+    {
+        tracing::warn!(%error, "the Playnite fullscreen app could not be updated");
+    }
+}
+
 /// Whether Playnite keeps the library in step: on, syncing automatically and with its
 /// plugin installed. The launcher sync then leaves the other launchers' games to it.
 pub fn syncs_launchers(h: &Shared) -> bool {
     let settings = Settings::from_config(&h.config.read().unwrap());
-    settings.enabled && settings.auto_sync && installed_plugin().is_some_and(|t| plugin_present(&t))
+    settings.enabled
+        && settings.auto_sync
+        && installed_plugin(h).as_deref().and_then(version).is_some()
 }
+/// `/api/playnite/status`.
 pub fn status(h: &Shared) -> Value {
+    status_with_plugin(h, installed_plugin(h).as_deref())
+}
+
+fn status_with_plugin(h: &Shared, target: Option<&Path>) -> Value {
     let settings = Settings::from_config(&h.config.read().unwrap());
-    let target = installed_plugin();
-    let installed_version = target.as_deref().and_then(version);
+    let installed_version = target.and_then(version);
     let packaged_version = packaged_version(&packaged_plugin(h));
-    let installed = target.as_deref().is_some_and(plugin_present);
+    // A library connector may support sync without our launch and exit script.
+    let complete = target.is_some_and(plugin_present);
     let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
     json!({
         "status": true,
         "enabled": settings.enabled,
         "active": butterpollo_win_io::playnite::running().is_some(),
-        "available": butterpollo_win_io::playnite::install_dir().is_some(),
-        "installed": installed,
-        "extensions_dir": target.as_ref().and_then(|t| t.parent()),
+        "available": butterpollo_win_io::playnite::install_dir(&h.directory).is_some(),
+        "installed": installed_version.is_some(),
+        "complete": complete,
+        "extensions_dir": target.and_then(Path::parent),
         "installed_version": installed_version,
         "packaged_version": packaged_version,
         "update_available": match (&installed_version, &packaged_version) {

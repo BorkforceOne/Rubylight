@@ -493,7 +493,7 @@ fn exclusions_categories_ttl_and_the_fullscreen_entry() {
         .collect();
     assert_eq!(ids, ["aa"]);
     assert_eq!(apps[0]["playnite-source"], "category");
-    settings.fullscreen_entry = true;
+    settings.fullscreen_entry = Some(true);
     assert!(fullscreen_entry(&mut apps, true));
     assert!(!fullscreen_entry(&mut apps, true));
     assert!(fullscreen_entry(&mut apps, false));

@@ -220,9 +220,7 @@ impl RunningApp {
         if let Some(launch) = self.playnite.take() {
             launch.stop(self.exit_timeout);
         }
-        if std::mem::take(&mut self.playnite_fullscreen) {
-            crate::playnite::close_fullscreen(self.exit_timeout);
-        }
+        self.playnite_fullscreen = false;
         if self.steam_big_picture.is_active() {
             let steam_running = butterpollo_win_io::steam::is_running();
             match self.steam_big_picture.on_terminal_teardown(steam_running) {
