@@ -1,2 +1,3 @@
 - **Constant frame rate.** Under Picture → Frame pacing, choose Constant to keep sending at each device’s requested rate on a still desktop and in slower games. It uses more bandwidth and power. Automatic stays the default.
 - **Linux displays.** Select a connected monitor even when it’s off, or let preparation commands switch screens before the game starts. If the screen never appears, the launch error names the available displays.
+- **Linux virtual displays.** The optional DKMS driver builds on Linux 7.4 again. If a build fails for the running kernel, the console points to the build log.

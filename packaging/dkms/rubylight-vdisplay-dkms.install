@@ -1,9 +1,20 @@
+build_advice() {
+  local kernel=$(uname -r) version=${1%-*}
+  if [ ! -d "/usr/lib/modules/$kernel/build/include" ]; then
+    echo ":: No headers for the running kernel $kernel. Install its matching headers or boot the newly installed kernel."
+  else
+    echo ":: If DKMS fails to build the virtual display driver for $kernel, see /var/lib/dkms/rubylight-vdisplay/$version/build/make.log."
+  fi
+}
+
 post_install() {
-  echo ":: Load the virtual display driver with 'modprobe rubylight_vdisplay', or restart."
+  build_advice "$1"
+  echo ":: After DKMS succeeds, load the virtual display driver with 'modprobe rubylight_vdisplay', or restart."
 }
 
 post_upgrade() {
-  echo ":: Restart to use the new Rubylight virtual display driver."
+  build_advice "$1"
+  echo ":: After DKMS succeeds, restart to use the new Rubylight virtual display driver."
 }
 
 pre_remove() {

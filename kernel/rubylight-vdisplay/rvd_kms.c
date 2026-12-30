@@ -537,7 +537,11 @@ static const struct drm_plane_helper_funcs cursor_helper_funcs = {
 static const struct drm_plane_funcs primary_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
+#ifdef RVD_HAVE_PLANE_CREATE_STATE
+	.atomic_create_state = drm_atomic_helper_plane_create_state,
+#else
 	.reset = drm_atomic_helper_plane_reset,
+#endif
 	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
 	.format_mod_supported = primary_format_mod_supported,
@@ -546,7 +550,11 @@ static const struct drm_plane_funcs primary_funcs = {
 static const struct drm_plane_funcs cursor_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
+#ifdef RVD_HAVE_PLANE_CREATE_STATE
+	.atomic_create_state = drm_atomic_helper_plane_create_state,
+#else
 	.reset = drm_atomic_helper_plane_reset,
+#endif
 	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
 	.format_mod_supported = cursor_format_mod_supported,
@@ -589,6 +597,20 @@ static void crtc_destroy_state(struct drm_crtc *crtc, struct drm_crtc_state *sta
 	kfree(to_rvd_crtc_state(state));
 }
 
+#ifdef RVD_HAVE_CRTC_CREATE_STATE
+/* DRM drops the old state and installs the new one. Our extra frame and
+ * cursor references still belong to crtc_destroy_state().
+ */
+static struct drm_crtc_state *crtc_create_state(struct drm_crtc *crtc)
+{
+	struct rvd_crtc_state *state = kzalloc(sizeof(*state), GFP_KERNEL);
+
+	if (!state)
+		return ERR_PTR(-ENOMEM);
+	__drm_atomic_helper_crtc_state_init(&state->base, crtc);
+	return &state->base;
+}
+#else
 static void crtc_reset(struct drm_crtc *crtc)
 {
 	struct rvd_crtc_state *state = kzalloc(sizeof(*state), GFP_KERNEL);
@@ -597,6 +619,7 @@ static void crtc_reset(struct drm_crtc *crtc)
 		crtc_destroy_state(crtc, crtc->state);
 	__drm_atomic_helper_crtc_reset(crtc, state ? &state->base : NULL);
 }
+#endif
 
 static enum drm_mode_status crtc_mode_valid(struct drm_crtc *crtc,
 					    const struct drm_display_mode *mode)
@@ -759,7 +782,11 @@ static const struct drm_crtc_helper_funcs crtc_helper_funcs = {
 static const struct drm_crtc_funcs crtc_funcs = {
 	.set_config = drm_atomic_helper_set_config,
 	.page_flip = drm_atomic_helper_page_flip,
+#ifdef RVD_HAVE_CRTC_CREATE_STATE
+	.atomic_create_state = crtc_create_state,
+#else
 	.reset = crtc_reset,
+#endif
 	.atomic_duplicate_state = crtc_duplicate_state,
 	.atomic_destroy_state = crtc_destroy_state,
 	.enable_vblank = rvd_enable_vblank,
