@@ -932,9 +932,12 @@ impl Guard {
         Ok(())
     }
     /// Repair and publish a paused display before its stream resumes.
-    pub fn resume(&mut self) -> Result<bool> {
+    pub fn resume(
+        &mut self,
+        checked: Option<super::super::virtual_display::Renewal>,
+    ) -> Result<bool> {
         if let Some(display) = &self.virtual_display {
-            crate::lock_unpoisoned(display).recover_now()?;
+            crate::lock_unpoisoned(display).maintain(true, checked)?;
         }
         self.feed()
     }
@@ -956,13 +959,18 @@ impl Guard {
             .find(|m| m.display_name == self.output && display.owns_monitor(m))?;
         Some((monitor, display.expected_mode(), self.hdr))
     }
-    /// Renew an already-verified warm virtual display lease without probing or
-    /// mutating Windows display configuration.
-    pub fn renew_virtual(&mut self) -> Result<()> {
-        if let Some(display) = &self.virtual_display {
-            crate::lock_unpoisoned(display).renew_warm()?;
-        }
-        Ok(())
+    /// Snapshot only the driver handle. The caller releases its prepared
+    /// state before running this check, then validates the answer on return.
+    pub fn resume_check(
+        &self,
+    ) -> Option<impl FnOnce() -> Result<super::super::virtual_display::Renewal> + use<>> {
+        Some(crate::lock_unpoisoned(self.virtual_display.as_ref()?).check_lease(true))
+    }
+
+    pub fn warm_renewed(&mut self, check: &super::super::virtual_display::Renewal) -> bool {
+        self.virtual_display
+            .as_ref()
+            .is_some_and(|display| crate::lock_unpoisoned(display).warm_renewed(check))
     }
 }
 /// Change the HDR of the display a stream leases, under its settings slot's lock. Taking the

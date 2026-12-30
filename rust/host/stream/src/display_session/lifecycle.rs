@@ -454,9 +454,27 @@ impl Ready {
         self.screens.release();
         retry_refused_layout(|| {
             butterpollo_win_io::input::on_input_desktop(|| -> Result<()> {
+                #[cfg(windows)]
+                let checked = {
+                    let check = self
+                        .settled_state()
+                        .display
+                        .as_ref()
+                        .and_then(Guard::resume_check);
+                    check.map(|run| run()).transpose()?
+                };
                 let mut prepared = self.settled_state();
                 let has_arrangement = prepared._arrangement.is_some();
-                let warm = prepared.try_warm_resume();
+                #[cfg(windows)]
+                let renewed = checked.as_ref().is_none_or(|check| {
+                    prepared
+                        .display
+                        .as_mut()
+                        .is_some_and(|guard| guard.warm_renewed(check))
+                });
+                #[cfg(not(windows))]
+                let renewed = true;
+                let warm = renewed.then(|| prepared.try_warm_resume()).flatten();
                 resume_or_fallback(
                     warm,
                     |applied| {
@@ -465,6 +483,12 @@ impl Ready {
                         }
                     },
                     || {
+                        #[cfg(windows)]
+                        let fed = prepared
+                            .display
+                            .as_mut()
+                            .map_or(Ok(false), |guard| guard.resume(checked));
+                        #[cfg(not(windows))]
                         let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
                         prepared.finish_feed_with(fed, false)?;
                         if prepared._arrangement.is_some() {
@@ -1239,6 +1263,7 @@ impl Prepared {
         if !check.is_warm_noop() {
             return None;
         }
+        #[cfg(not(windows))]
         if let Err(error) = self.display.as_mut()?.renew_virtual() {
             tracing::debug!(
                 output = %self.output,
