@@ -469,10 +469,6 @@ fn metadata(
     let game_mode = butterpollo_win_io::game_mode::active();
     #[cfg(not(target_os = "linux"))]
     let game_mode = false;
-    #[cfg(target_os = "macos")]
-    let permission = butterpollo_win_io::permission::missing();
-    #[cfg(not(target_os = "macos"))]
-    let permission: Option<&str> = None;
     let virtual_display = &inventory["virtual_display"];
     let capable = virtual_display["capable"].as_bool().unwrap_or(false);
     let config = shared.config.read().unwrap().clone();
@@ -517,6 +513,19 @@ fn metadata(
     let enhancements = butterpollo_stream::nvidia_enhance::status(shared);
     butterpollo_stream::host_warnings::automatic_gpu(&shared.warnings, &config);
     let virtual_display_os = butterpollo_win_display::display::virtual_display_os();
+    let capture_status = json!({
+        "configured_backend": config.get("capture", "auto"),
+        "virtual_display_configured": config.virtual_display_mode(virtual_display_os) != "disabled",
+        "displays": inventory["displays"],
+        "error": inventory["display_error"],
+        "game_mode": game_mode,
+    });
+    #[cfg(target_os = "macos")]
+    let capture_status = {
+        let mut status = capture_status;
+        status["permission"] = json!(butterpollo_win_io::permission::missing());
+        status
+    };
     Ok(json!({
         "status": true,
         "platform": std::env::consts::OS,
@@ -545,14 +554,7 @@ fn metadata(
             "pyrowave": codecs & 0x800000 != 0,
             "yuv444": butterpollo_media_policy::codec_support::native_444_labels(codecs),
         },
-        "capture_status": {
-            "configured_backend": config.get("capture", "auto"),
-            "virtual_display_configured": config.virtual_display_mode(virtual_display_os) != "disabled",
-            "displays": inventory["displays"],
-            "error": inventory["display_error"],
-            "game_mode": game_mode,
-            "permission": permission,
-        },
+        "capture_status": capture_status,
         "virtual_display": virtual_display,
         "gpus": inventory["gpus"],
         "gpu_error": inventory["gpu_error"],
