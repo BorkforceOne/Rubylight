@@ -218,21 +218,8 @@ impl Encoder {
         // and normally converts on the compute queue through
         // `beside` after the session opens.
         let compute = compute.filter(|_| supports_compute(&coded));
-        // When AV1 10-bit SDR runs on API 12.2+, feed 8-bit NV12 so NVENC's
-        // hardware performs 8->10-bit upconversion (`nvEncodeAPI.h:2116-2119`),
-        // halving compute output and NVENC input VRAM bandwidth.
-        let planned_av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-            coded.codec,
-            runtime.maximum,
-            coded.sdr_10bit,
-            coded.hdr,
-            coded.yuv444,
-            config.chroma_packing,
-        );
-        let converter_ten_bit = config.ten_bit() && !planned_av1_8_to_10;
         let setup_started = Instant::now();
         let converter = compute
-            .clone()
             .map(|compute| -> Result<_> {
                 let mut converter = if coded.yuv444 {
                     crate::compute::Converter::new_ayuv(compute, coded.width, coded.height)?
@@ -241,7 +228,7 @@ impl Encoder {
                         compute,
                         coded.width,
                         coded.height,
-                        converter_ten_bit,
+                        config.ten_bit(),
                     )?
                 };
                 converter.set_max_targets(tuning.d3d12_max_in_flight() + 2);
@@ -252,7 +239,7 @@ impl Encoder {
                 Ok(Box::new(converter))
             })
             .transpose()?;
-        let mut conversion_setup = setup_started.elapsed();
+        let conversion_setup = setup_started.elapsed();
         if coded.yuv444 {
             use butterpollo_media_policy::nvenc::Input444;
             let input = match (
@@ -314,32 +301,6 @@ impl Encoder {
             )?
         };
         session.watch_device(lost::probe(converter.as_deref(), &gpu));
-        // If `Session::open` negotiated an API below 12.2 after we built an 8-bit
-        // NV12 compute converter for AV1 10-bit SDR, rebuild it as 10-bit P010.
-        let actual_av1_8_to_10 = session.av1_nv12.is_some();
-        let converter = if planned_av1_8_to_10 != actual_av1_8_to_10
-            && let Some(compute) = compute
-        {
-            // Release the previous converter's D3D12 descriptor heaps and YUV pools
-            // before allocating the rebuilt one so both are never live at once.
-            drop(converter);
-            let rebuild_started = Instant::now();
-            let mut rebuilt = crate::compute::Converter::new(
-                compute,
-                coded.width,
-                coded.height,
-                config.ten_bit() && !actual_av1_8_to_10,
-            )?;
-            rebuilt.set_max_targets(tuning.d3d12_max_in_flight() + 2);
-            if config.chroma_packing != 0 {
-                rebuilt.pack_chroma()?;
-            }
-            rebuilt.prepare_yuv()?;
-            conversion_setup += rebuild_started.elapsed();
-            Some(Box::new(rebuilt))
-        } else {
-            converter
-        };
         if let Err(error) = session.start_output_thread() {
             tracing::warn!(
                 %error,
@@ -829,7 +790,7 @@ impl Encoder {
         // Decide before focus and either submission path. Pending keyframes
         // count too, so another repeat cannot request a second rollover.
         let idr = idr || (repeat && self.session.needs_idr_rollover(self.session.next, true));
-        let conversion = self.session.conversion_config(&self.config);
+        let conversion = &self.config;
         let hdr_max_nits =
             crate::gpu_color::source_max_nits(conversion.sdr_tone_map && !conversion.hdr, image);
         let focus_active = self.focus.settings.is_some() || self.focus.fixed.is_some();
@@ -885,11 +846,8 @@ impl Encoder {
                 .as_ref()
                 .map(|cursor| converter.pointer(cursor))
                 .transpose()?;
-            converter.values = crate::gpu_color::frame_constants(
-                self.session.conversion_config(&self.config),
-                image,
-                self.luminance,
-            );
+            converter.values =
+                crate::gpu_color::frame_constants(&self.config, image, self.luminance);
             converter.set_overlay(self.overlay.as_ref());
             let converted = converter.convert(
                 &texture,
@@ -998,7 +956,7 @@ impl Encoder {
             self.session.clear_inputs()?;
             self.converter = Some(crate::gpu_color::Converter::new(
                 &self.gpu,
-                self.session.conversion_config(&self.config),
+                &self.config,
                 source,
             )?);
             self.source = Some(source);

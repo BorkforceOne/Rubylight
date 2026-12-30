@@ -533,12 +533,13 @@ export const settings: Setting[] = [
   {
     key: 'playnite_fullscreen_entry_enabled',
     label: 'Playnite Fullscreen app',
-    description: 'Add a Playnite (Fullscreen) entry to your library so you can browse and launch games directly from your device.',
+    description: 'Automatic adds Playnite Fullscreen when Rubylight finds Playnite. You can play without a plugin.',
     category: 'library',
     group: 'Playnite',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Enable Playnite integration and install the Rubylight plugin in Playnite.',
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'true', label: 'On' }, { value: 'false', label: 'Off' }] },
+    aliases: { match: 'case', spellings: { '1': 'true', yes: 'true', on: 'true', enable: 'true', enabled: 'true', '0': 'false', no: 'false', off: 'false', disable: 'false', disabled: 'false' } },
+    default: 'auto',
+    inactiveHint: 'Enable Playnite integration.',
     visibleWhen: playnite,
   },
   {

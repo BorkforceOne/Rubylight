@@ -31,7 +31,7 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
             panic!()
         };
         let mut playnite = playnite::Settings::from_config(&Config::default());
-        playnite.fullscreen_entry = false;
+        playnite.fullscreen_entry = Some(false);
         let export = |game: &playnite::Game, complete| {
             crate::playnite::apply_catalog(
                 &f.host,
@@ -274,7 +274,7 @@ fn late_alias_steam_replacement_preserves_a_working_launch_after_exit() {
             .unwrap();
             let mut manual = host.app_document.read().unwrap()["apps"][before + 1].clone();
             let mut settings = playnite::Settings::from_config(&Config::default());
-            settings.fullscreen_entry = false;
+            settings.fullscreen_entry = Some(false);
             let export = |ids: &[&str], complete| {
                 let mut games: Vec<_> = ids
                     .iter()

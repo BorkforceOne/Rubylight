@@ -132,6 +132,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   quick_suspend: ['pause game', 'pause and play', 'quick suspend', 'freeze game', 'quick resume'],
   launch_curtain: ['hide desktop', 'splash', 'loading screen'],
   steam_big_picture: ['gamepad ui', 'steamos', 'couch mode'],
+  playnite_fullscreen_entry_enabled: ['playnite', 'big picture', 'fullscreen'],
   library_local_folders: ['add games', 'custom games', 'portable games'],
   library_rom_profiles: ['emulator games', 'retroarch', 'roms'],
   steamgriddb_api_key: ['game covers', 'artwork', 'missing pictures'],

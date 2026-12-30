@@ -486,8 +486,10 @@ export interface PlayniteStatus {
   active: boolean;
   /** Playnite was found on the host. */
   available: boolean;
-  /** The plugin is in Playnite's extensions. */
+  /** A library connector is installed. */
   installed: boolean;
+  /** The launcher script is present as well. */
+  complete: boolean;
   installed_version: string | null;
   packaged_version: string | null;
   update_available: boolean;

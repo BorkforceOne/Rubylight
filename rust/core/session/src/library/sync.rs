@@ -115,6 +115,9 @@ pub fn dismissal_keys(app: &Value) -> Vec<String> {
     if let Some(id) = app["playnite-id"].as_str().filter(|id| !id.is_empty()) {
         keys.push(playnite_dismissed_key(id));
     }
+    if crate::playnite::is_entry(app) {
+        keys.push(crate::playnite::FULLSCREEN_KEY.to_owned());
+    }
     keys.dedup();
     keys
 }

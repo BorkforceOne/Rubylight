@@ -868,6 +868,14 @@ These limits apply to the Moonlight app list and Nightjar’s Home library. They
 
 ## When a Playnite game closes
 
+On Windows, **Playnite (Fullscreen)** appears beside **Steam Big Picture** when Rubylight finds Playnite. Open a portable copy once. Rubylight remembers its folder until the copy is removed. Select the tile to browse with a controller. Close a game to return to Playnite, then exit Playnite to end the stream. If Playnite was in Desktop mode, Rubylight switches it back when you finish.
+
+In **Settings → Games → Playnite**, **Playnite Fullscreen app** (`playnite_fullscreen_entry_enabled`) defaults to **Automatic** (`auto`). **On** (`true`) keeps the tile even while Playnite is unavailable. **Off** (`false`) hides it. Saved choices still apply. Automatic leaves edited tiles alone when Playnite disappears. To undo a deletion, use **Games → Restore removed games**.
+
+The fullscreen menu works without the plugin. To sync individual games, choose **Games → Where your games come from → Playnite → Install plugin**, then restart Playnite. If Playnite closes when a game starts, Rubylight waits for the game window it detected and reopens the menu after the game exits. If a launcher closes before the game window appears or Steam or Epic takes a long time to start the game, the menu can return early or the stream can end. Leave Playnite open or install the plugin so it can report the game directly.
+
+To go straight there, open the tile’s menu in Nightjar and choose **Open when Nightjar starts**. You can cancel the three-second countdown. If the last automatic start failed, Nightjar skips the next one.
+
 The stream of a tracked Steam, launcher, or Playnite game ends once no process in the game's folder has run for **Game exit grace delay** (`game_exit_grace_secs`, default `5` seconds, range `0` to `60`, under **Settings → Games → App behavior**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
 
 **App shutdown timeout** (`exit_timeout`, default `10` seconds) is a different wait: how long an app gets to close cleanly when you manually quit it before Rubylight forces it closed.
@@ -1639,7 +1647,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Playnite: Included categories | `playnite_sync_categories` | none | Additional Playnite categories to sync as a JSON list, e.g. ["Couch", "Racing"]. |
 | Playnite: Excluded games | `playnite_exclude_games` | none | JSON list of Playnite game IDs to exclude from sync. Deleting a game on the Games page also excludes it. |
 | Playnite: Remove unplayed after (days) | `playnite_autosync_delete_after_days` | `14` days | Automatically remove synced Playnite apps that are not played within this many days. Set to 0 to keep indefinitely. |
-| Playnite: Playnite Fullscreen app | `playnite_fullscreen_entry_enabled` | `false` | Add a Playnite (Fullscreen) entry to your library so you can browse and launch games directly from your device. |
+| Playnite: Playnite Fullscreen app | `playnite_fullscreen_entry_enabled` | `auto` (Automatic) | Automatic adds Playnite Fullscreen when Rubylight finds Playnite. You can play without a plugin. |
 | Playnite: Included library plugins | `playnite_sync_plugins` | none | Additional Playnite library plugin IDs to sync as a JSON list. |
 | Playnite: Excluded categories | `playnite_exclude_categories` | none | JSON list of Playnite category names to exclude from sync. |
 | Playnite: Excluded library plugins | `playnite_exclude_plugins` | none | JSON list of Playnite library plugin IDs to exclude from sync. |

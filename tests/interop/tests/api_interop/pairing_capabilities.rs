@@ -273,6 +273,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("GamepadOverrideVersion", Reading::Read),
     ("WifiKeepAwakeVersion", Reading::Read),
     ("GuestsChangedVersion", Reading::Read),
+    ("GuestLaunchVersion", Reading::Read),
     ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     ("PrivateNetworksEpoch", Reading::Read),
@@ -472,6 +473,8 @@ fn expected(feature: Feature) -> Availability {
         // modes; the fixture has none, so ScreenChangeVersion is not sent.
         Feature::ScreenChange => Unsupported(None),
         Feature::GuestsChanged => Supported,
+        // Always listed: the host checks a guest's rights against the app a launch really starts.
+        Feature::GuestLaunch => Supported,
         // The launch curtain is off by default (`launch_curtain`).
         Feature::LaunchCurtain => Unsupported(None),
         // Always listed; the device has every permission, View and Launch among them.

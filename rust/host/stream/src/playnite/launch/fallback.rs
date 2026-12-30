@@ -22,15 +22,7 @@ pub(super) fn launch(
     state: &Mutex<LaunchState>,
 ) -> bool {
     let game_args = ["--start", id];
-    match butterpollo_win_io::playnite::launch(
-        program,
-        if id.is_empty() {
-            &["--startfullscreen"]
-        } else {
-            &game_args
-        },
-        environment,
-    ) {
+    match butterpollo_win_io::playnite::launch(program, &game_args, environment) {
         Ok(()) => {
             tracing::warn!(
                 id,

@@ -87,13 +87,6 @@ pub struct Nvenc {
     pub split: u32,
     /// Spatial adaptive quantization; enabled in balanced/reference and off in lowest latency.
     pub spatial_aq: bool,
-    /// Ask av1_nvenc for 10-bit output from NV12 input.
-    pub highbitdepth: bool,
-}
-/// Probe before allocating or writing any input planes. Older FFmpeg keeps P010.
-pub fn av1_nvenc_highbitdepth() -> bool {
-    // SAFETY: Reads only FFmpeg's static codec option descriptors.
-    unsafe { ffi::rl_av1_nvenc_highbitdepth() != 0 }
 }
 
 impl Default for Nvenc {
@@ -102,7 +95,6 @@ impl Default for Nvenc {
             multipass: 1,
             split: 0,
             spatial_aq: true,
-            highbitdepth: false,
         }
     }
 }
@@ -511,7 +503,7 @@ impl Encoder {
             multipass: int(s.nvenc.multipass),
             split: int(s.nvenc.split),
             spatial_aq: s.nvenc.spatial_aq.into(),
-            highbitdepth: s.nvenc.highbitdepth.into(),
+            reserved: 0,
             primaries: s.colour.primaries.into(),
             transfer: s.colour.transfer.into(),
             matrix: s.colour.matrix.into(),

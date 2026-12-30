@@ -38,6 +38,10 @@ test('a cover without art keeps its tint per game and draws the Desktop and Big 
   assert.equal(portal.icon, null);
   assert.equal(placeholder('Desktop').icon, 'monitor');
   assert.equal(placeholder('Steam Big Picture').icon, 'gamepad');
+  assert.equal(placeholder('Playnite (Fullscreen)').icon, 'library');
+  assert.equal(placeholder(' playnite big picture ').icon, 'library');
+  assert.equal(gen.resolveCoverStyle('Playnite (Fullscreen)'), 'emblem');
+  assert.match(gen.generateCoverSvg({ name: 'Playnite Fullscreen' }), /<rect x="-45"/);
   const hues = new Set(['Portal 2', 'Fortnite', 'Diablo IV', 'Hades II', 'Forza Horizon 5', 'Alan Wake 2'].map((name) => placeholder(name).hue));
   assert.ok(hues.size > 2, 'different games get different tints');
   for (const hue of hues) assert.ok(hue >= 0 && hue < 360);

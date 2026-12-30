@@ -655,44 +655,7 @@ fn auto_split_forces_multi_engine_above_500_mpix_per_sec_even_at_1440p_p1() -> R
 }
 
 #[test]
-fn input_settings_follow_the_opened_api_and_are_reused_for_each_frame() -> Result<()> {
-    let stream = Negotiated {
-        codec: 2,
-        sdr_10bit: true,
-        ss_audio_codec_accept: Some("EAC3".into()),
-        ..Default::default()
-    };
-    for fallback in [false, true] {
-        reset();
-        if fallback {
-            state(|d| {
-                d.reject_open = Some(ApiVersion(13, 0));
-                d.reject_initialize = Some(ApiVersion(12, 2));
-            });
-        }
-        let encoder = session(&stream, ApiVersion(13, 0))?;
-        let input = encoder.conversion_config(&stream);
-        assert!(stream.ten_bit() && encoder.stream.ten_bit());
-        assert_eq!(input.ten_bit(), fallback);
-        assert_eq!(ptr::eq(input, &stream), fallback);
-        assert_eq!(
-            encoder.api,
-            if fallback {
-                ApiVersion(12, 1)
-            } else {
-                ApiVersion(13, 0)
-            }
-        );
-        assert_eq!(buffer_format(input), encoder.input_buffer_format());
-        assert!(ptr::eq(input, encoder.conversion_config(&stream)));
-        drop(encoder);
-        assert_clean();
-    }
-    Ok(())
-}
-
-#[test]
-fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Result<()> {
+fn av1_sdr_10bit_preserves_p010_input() -> Result<()> {
     reset();
     let av1_sdr10 = Negotiated {
         codec: 2,
@@ -701,15 +664,42 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
         yuv444: false,
         ..Default::default()
     };
-    let mut encoder = session(&av1_sdr10, ApiVersion(13, 0))?;
+    // A driver falling back to the older packed depth fields must register the same P010 surface.
+    for fallback in [false, true] {
+        reset();
+        if fallback {
+            state(|d| {
+                d.reject_open = Some(ApiVersion(13, 0));
+                d.reject_initialize = Some(ApiVersion(12, 2));
+            });
+        }
+        let mut encoder = session(&av1_sdr10, ApiVersion(13, 0))?;
+        let expected = if fallback {
+            ApiVersion(12, 1)
+        } else {
+            ApiVersion(13, 0)
+        };
+        assert_eq!(encoder.api, expected);
+        let slot = input(&mut encoder, 401)?;
+        state(|d| {
+            assert_eq!(
+                d.resources[&401],
+                _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+            )
+        });
+        encoder.submit(slot, None, true, Instant::now())?;
+        assert_eq!(encoder.poll()?.len(), 1);
+        drop(encoder);
+        assert_clean();
+    }
+
+    reset();
+    let encoder = session(&av1_sdr10, ApiVersion(12, 2))?;
     let (_, cfg) = initialized();
     // SAFETY: AV1 was configured.
     let av1 = unsafe { cfg.encodeCodecConfig.av1Config };
-    assert_eq!(av1.inputBitDepth, 8);
+    assert_eq!(av1.inputBitDepth, 10);
     assert_eq!(av1.outputBitDepth, 10);
-    let slot = input(&mut encoder, 401)?;
-    encoder.submit(slot, None, true, Instant::now())?;
-    assert_eq!(encoder.poll()?.len(), 1);
     drop(encoder);
     assert_clean();
 
@@ -721,7 +711,6 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
         ..av1_sdr10.clone()
     };
     let encoder = session(&av1_hdr, ApiVersion(13, 0))?;
-    assert!(ptr::eq(encoder.conversion_config(&av1_hdr), &av1_hdr));
     // SAFETY: AV1 was configured.
     let av1 = unsafe { initialized().1.encodeCodecConfig.av1Config };
     assert_eq!(av1.inputBitDepth, 10);
@@ -736,7 +725,6 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
         ..av1_sdr10
     };
     let encoder = session(&hevc_sdr10, ApiVersion(13, 0))?;
-    assert!(ptr::eq(encoder.conversion_config(&hevc_sdr10), &hevc_sdr10));
     // SAFETY: HEVC was configured.
     let hevc = unsafe { initialized().1.encodeCodecConfig.hevcConfig };
     assert_eq!(hevc.inputBitDepth, 10);
@@ -744,11 +732,13 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
     drop(encoder);
     assert_clean();
 
-    // Packed 4:4:4 AV1 10-bit (both SDR and HDR, both packing versions) converts
-    // via `coded()` which zeroes `coded.chroma_packing` and sets `sdr_10bit = true`,
-    // `hdr = false`. The session must preserve the original `chroma_packing` so it
-    // stays on 10-bit YUV420_10BIT / inputBitDepth = 10 instead of NV12 (#253).
-    for (chroma_packing, hdr, sdr_10bit) in [(1, false, true), (1, true, false), (2, false, true)] {
+    // D3D11 and D3D12 must agree on P010 for plain and packed 4:4:4 AV1 (#253).
+    for (chroma_packing, hdr, sdr_10bit) in [
+        (0, false, true),
+        (1, false, true),
+        (1, true, false),
+        (2, false, true),
+    ] {
         for use_d3d12 in [false, true] {
             reset();
             if use_d3d12 {
@@ -781,7 +771,6 @@ fn av1_sdr_10bit_uses_hardware_8_to_10_bit_nv12_input_on_api_12_2_plus() -> Resu
                 raw.chroma_packing,
                 &tuning,
             )?;
-            assert!(ptr::eq(encoder.conversion_config(&raw), &raw));
             let (init, cfg) = initialized();
             // SAFETY: AV1 was configured.
             let av1 = unsafe { cfg.encodeCodecConfig.av1Config };

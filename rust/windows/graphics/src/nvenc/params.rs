@@ -145,29 +145,6 @@ pub(super) fn buffer_format(config: &Negotiated) -> NV_ENC_BUFFER_FORMAT {
     }
 }
 
-/// Effective NVENC input buffer format for `(config, api, chroma_packing)`:
-/// uses 8-bit `NV12` when hardware AV1 8->10-bit upconversion
-/// (`nvEncodeAPI.h:2116-2119`) is active for plain 10-bit SDR AV1 on API 12.2+,
-/// otherwise [`buffer_format`].
-pub(super) fn input_buffer_format(
-    config: &Negotiated,
-    api: ApiVersion,
-    chroma_packing: u8,
-) -> NV_ENC_BUFFER_FORMAT {
-    if butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-        config.codec,
-        api,
-        config.sdr_10bit,
-        config.hdr,
-        config.yuv444,
-        config.chroma_packing | chroma_packing,
-    ) {
-        _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12
-    } else {
-        buffer_format(config)
-    }
-}
-
 /// Direct packed-RGB NVENC input format when the hardware encoder accepts desktop RGB
 /// directly without a colour-conversion shader pass (`nvEncodeAPI.h:395,411`):
 /// - 8-bit SDR (`DXGI_FORMAT_B8G8R8A8_UNORM`) -> `NV_ENC_BUFFER_FORMAT_ARGB` (`0x01000000`)

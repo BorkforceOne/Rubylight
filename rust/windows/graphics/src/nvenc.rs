@@ -302,12 +302,7 @@ struct Session {
     config: Box<NV_ENC_CONFIG>,
     initialize: Box<Padded<NV_ENC_INITIALIZE_PARAMS>>,
     stream: Negotiated,
-    /// Only AV1 hardware upconversion has a different input bit depth.
-    /// Recomputed on session open, including API fallback and focus probes.
-    av1_nv12: Option<Box<Negotiated>>,
-    /// Original stream's chroma-packing mode before [`coded`] cleared it, so
-    /// AV1 8->10-bit hardware upconversion stays disabled for packed 4:4:4
-    /// (#253).
+    /// Native 4:4:4 compute eligibility needs the packing mode before `coded` clears it.
     chroma_packing: u8,
     metadata: Metadata,
     hdr_metadata: butterpollo_media_policy::hdr::Metadata,

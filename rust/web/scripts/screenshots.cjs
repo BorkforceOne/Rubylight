@@ -148,6 +148,7 @@ const replies = {
   ],
   '/api/apps': { apps: [
     { uuid: 'desktop', name: 'Desktop' }, { uuid: 'steam', name: 'Steam Big Picture', cmd: 'steam://open/bigpicture' },
+    { uuid: 'playnite', name: 'Playnite (Fullscreen)', 'playnite-fullscreen': true, 'image-path': 'playnite_boxart.png' },
     { uuid: 'steam-620', name: 'Skybound', 'steam-id': '620', 'synced-by': 'steam', 'config-overrides': { fec_percentage: 10 },
       'device-overrides': { tv: { 'config-overrides': { max_bitrate: 80000, hevc_mode: '2', frame_limiter_fps_limit: 60 } } } },
     { uuid: 'ashen', name: 'Ashen Crown', 'launcher-source': 'ubisoft', 'launcher-id': '13504', 'synced-by': 'launcher' },

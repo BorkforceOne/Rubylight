@@ -506,8 +506,7 @@ fn launch_in(
     crate::nvhttp::launch::timed("Steam account", || {
         crate::steam_account::before_launch(h, &app, args, &config, background)
     })?;
-    let sdl_gamepad = !fullscreen
-        && playnite_id.is_none()
+    let sdl_gamepad = playnite_id.is_none()
         && match args.get(SDL_GAMEPAD_ARG) {
             Some(value) => value == "1",
             None => crate::stream::console_sdl_gamepad(&config, &app)?,
@@ -604,7 +603,7 @@ fn launch_in(
             } else {
                 playnite_id.as_deref()
             },
-            &running.environment,
+            &game_environment(&running.environment, fullscreen && sdl_gamepad),
             background,
             running.settings_swap.is_some(),
         );

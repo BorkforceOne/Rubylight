@@ -253,7 +253,8 @@ export interface RemovedGame {
  */
 export function removedGames(keys: string[], installed: DiscoveredGame[]): RemovedGame[] {
   const compare = gameNameOrder();
-  const names = new Map(installed.map((game) => [`${game.source}:${game.id}`, game.name]));
+  const names = new Map<string, string>(installed.map((game) => [`${game.source}:${game.id}`, game.name]));
+  names.set('playnite:fullscreen', 'Playnite (Fullscreen)');
   return keys
     .map((key) => {
       const source = key.slice(0, key.indexOf(':'));

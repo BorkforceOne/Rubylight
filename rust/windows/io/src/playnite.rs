@@ -88,10 +88,70 @@ fn find_running(
 }
 /// The running Playnite's folder, then the user's association, installer
 /// record and default installation folder.
-pub fn install_dir() -> Option<PathBuf> {
-    if let Some((_, exe)) = running() {
-        return exe.parent().map(PathBuf::from);
+pub fn install_dir(state: &Path) -> Option<PathBuf> {
+    locate(state, running().as_ref().map(|(_, exe)| exe.as_path()))
+        .ok()
+        .flatten()
+}
+
+/// None means the signed-in user or a volume is not available yet. Do not remove a tile then.
+pub fn installation_found(state: &Path, running: Option<&Path>) -> Option<bool> {
+    locate(state, running).ok().map(|folder| folder.is_some())
+}
+
+fn locate(state: &Path, running: Option<&Path>) -> std::io::Result<Option<PathBuf>> {
+    let record = crate::process::user_sid().map(|sid| state.join(format!("playnite-{sid}.txt")));
+    if running.is_none() && record.is_none() {
+        return Err(std::io::ErrorKind::NotConnected.into());
     }
+    resolve_from(record, running, registered_dirs)
+}
+
+/// Prefer the running program, then a registered installation, then the
+/// portable folder last used by this Windows account.
+fn resolve_from(
+    record: Option<PathBuf>,
+    running: Option<&Path>,
+    registered: impl FnOnce() -> Vec<PathBuf>,
+) -> std::io::Result<Option<PathBuf>> {
+    if let Some(dir) = running.and_then(Path::parent) {
+        if let (Some(file), Some(path)) = (&record, dir.to_str())
+            && std::fs::read_to_string(file).ok().as_deref() != Some(path)
+            && let Err(error) = butterpollo_session::state::atomic_write(file, path.as_bytes())
+        {
+            tracing::debug!(%error, "could not remember the Playnite folder");
+        }
+        return Ok(Some(dir.to_owned()));
+    }
+    let mut candidates = registered();
+    let mut unavailable = None;
+    if let Some(file) = record {
+        match std::fs::read_to_string(file) {
+            Ok(dir) => candidates.push(PathBuf::from(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => unavailable = Some(e),
+        }
+    }
+    for dir in candidates.into_iter().filter(|dir| dir.is_absolute()) {
+        if executable(&dir).is_some() {
+            return Ok(Some(dir));
+        }
+        // A missing file on an accessible drive is a removal. A missing drive,
+        // locked directory or unreachable network share is inconclusive.
+        let root = dir.ancestors().last().unwrap_or(&dir);
+        if let Err(e) = std::fs::metadata(root).and_then(|_| {
+            for name in PROCESSES {
+                dir.join(name).try_exists()?;
+            }
+            Ok(())
+        }) {
+            unavailable = Some(e);
+        }
+    }
+    unavailable.map_or(Ok(None), Err)
+}
+
+fn registered_dirs() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(sid) = crate::process::user_sid() {
         if let Some(command) = registry_string(
@@ -131,10 +191,7 @@ pub fn install_dir() -> Option<PathBuf> {
     {
         candidates.push(PathBuf::from(local).join("Playnite"));
     }
-    find_install(candidates)
-}
-fn find_install(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    candidates.into_iter().find(|dir| executable(dir).is_some())
+    candidates
 }
 /// A wall-clock time on this PC (Unix seconds as if it were UTC) as Unix seconds,
 /// by the time zone's rule on that date: Playnite's times without an offset.
@@ -174,8 +231,8 @@ pub fn executable(dir: &Path) -> Option<PathBuf> {
 }
 /// Where Playnite loads extensions from: the user's roaming folder for an
 /// installed Playnite, the program folder for a portable one.
-pub fn extensions_dir() -> Option<PathBuf> {
-    let dir = install_dir()?;
+pub fn extensions_dir(state: &Path) -> Option<PathBuf> {
+    let dir = install_dir(state)?;
     let environment = crate::process::user_environment().ok();
     extensions_at(
         &dir,
@@ -193,6 +250,42 @@ fn extensions_at(dir: &Path, roaming: Option<&Path>) -> Option<PathBuf> {
         Some(dir.join("Extensions"))
     }
 }
+/// The fullscreen window has this title. Its untitled loading window can take
+/// focus first, before the controller can actually operate the menu.
+fn menu_window(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+    crate::lossless::windows_of(pid)
+        .into_iter()
+        .find(|&window| {
+            let mut title = [0; 32];
+            // SAFETY: the title buffer outlives the read. A closed window yields zero.
+            let len = unsafe { GetWindowTextW(window, &mut title) } as usize;
+            title[..len].iter().copied().eq("Playnite".encode_utf16())
+        })
+}
+
+pub fn menu_visible(pid: u32) -> bool {
+    menu_window(pid).is_some()
+}
+
+pub fn focus_menu(pid: u32) -> bool {
+    menu_window(pid).is_some_and(|window| {
+        // SAFETY: no arguments, only comparing the borrowed window handle.
+        (unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == window)
+            || crate::lossless::to_front(window)
+    })
+}
+
+pub fn can_restore_desktop() -> bool {
+    crate::process::active_user_desktop()
+}
+
+pub fn shutting_down() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    // SAFETY: GetSystemMetrics reads only the given system metric.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+
 /// Start the resolved executable in the signed-in user's session, without
 /// depending on a URI association or cmd.exe reporting a launch failure.
 pub fn launch(

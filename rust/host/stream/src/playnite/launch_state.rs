@@ -174,6 +174,19 @@ fn direct_game(exe: &str) -> bool {
 }
 
 impl LaunchState {
+    /// A large library may take minutes to load. Only spend the focus budget
+    /// after the real menu appears. A game starting in the meantime wins.
+    pub(super) fn take_focus(&mut self, menu_ready: bool) -> Option<bool> {
+        if std::mem::take(&mut self.focus_game) {
+            self.focus_menu = false;
+            Some(false)
+        } else if menu_ready && std::mem::take(&mut self.focus_menu) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// A library connection reports every game. Only a specific tile and a
     /// confirmed executable can identify our target, never a shared folder.
     pub(super) fn library_start(&mut self, id: &str, message: Message) -> bool {
@@ -349,6 +362,26 @@ impl LaunchState {
     pub(super) fn poll_fullscreen(&mut self, running: bool) {
         self.poll_fullscreen_at(running, Instant::now());
     }
+    /// A game can outlive the menu even when no extension reported its ID.
+    /// Wait for that process to exit, then use the normal grace and return path.
+    pub(super) fn poll_menu(&mut self, running: bool, playing: bool, at: Instant) {
+        if self.fullscreen && matches!(self.phase, Phase::Starting | Phase::Untracked) {
+            if running {
+                self.game_ended = false;
+            }
+            if playing {
+                self.focus_menu = false;
+                self.fullscreen_missing_since = None;
+                self.fullscreen_seen |= running;
+                if !running {
+                    self.game_ended = true;
+                }
+                return;
+            }
+        }
+        self.poll_fullscreen_at(running, at);
+    }
+
     pub(super) fn poll_fullscreen_at(&mut self, running: bool, at: Instant) {
         if !self.fullscreen {
             return;

@@ -143,6 +143,9 @@ test('the default is shown only when the saved value would differ from it', () =
 test('spellings the host reads as an option show as that option', () => {
   const shown = (key, stored) => values.normalise(settings.get(key), stored);
   for (const [key, stored, option] of [
+    ['playnite_fullscreen_entry_enabled', true, 'true'],
+    ['playnite_fullscreen_entry_enabled', 'false', 'false'],
+    ['playnite_fullscreen_entry_enabled', 'off', 'false'],
     // encoder_policy.rs tristate; the fallback console writes true and false.
     ['amd_enforce_hrd', true, 'enabled'],
     ['amd_enforce_hrd', 'false', 'disabled'],

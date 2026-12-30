@@ -284,37 +284,6 @@ impl RateControl {
     }
 }
 
-/// Whether NVENC AV1 can accept 8-bit `NV12` input and perform hardware 8->10-bit
-/// upconversion internally (`nvEncodeAPI.h:2116-2119`: "HW will do the bitdepth
-/// conversion internally from inputBitDepth -> outputBitDepth if bit depths differ.
-/// Support for 8 bit input to 10 bit encode conversion only").
-///
-/// Eligible only for AV1 10-bit SDR (`sdr_10bit && !hdr && !yuv444 && chroma_packing == 0`)
-/// on API 12.2+ (`modern_depth`). Never applied to HEVC (`nvEncodeAPI.h:2007` documents
-/// software conversion for HEVC), HDR (which needs full 10-bit PQ/HLG input precision),
-/// native 4:4:4, or packed 4:4:4.
-pub const fn av1_hw_8_to_10_input(
-    codec: u8,
-    api: ApiVersion,
-    sdr_10bit: bool,
-    hdr: bool,
-    yuv444: bool,
-    chroma_packing: u8,
-) -> bool {
-    api.modern_depth() && av1_sdr_nv12(codec, sdr_10bit, hdr, yuv444, chroma_packing)
-}
-
-/// Stream eligibility only. Windows checks the API version, Linux checks av1_nvenc's options.
-pub const fn av1_sdr_nv12(
-    codec: u8,
-    sdr_10bit: bool,
-    hdr: bool,
-    yuv444: bool,
-    chroma_packing: u8,
-) -> bool {
-    codec == 2 && sdr_10bit && !hdr && !yuv444 && chroma_packing == 0
-}
-
 /// Pixel-rate threshold (500 Mpix/s) above which multi-engine `auto` split-frame
 /// encoding engages even below NVIDIA's implicit 2112/2048-row height floor
 /// (e.g. 1440p144 = 530.8 Mpix/s, 1440p240 = 884.7 Mpix/s, 4K120 = 995.3 Mpix/s,
