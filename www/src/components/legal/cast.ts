@@ -48,6 +48,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'Siri, Shortcuts and HDR white level on iPhone and iPad', de: 'Siri, Kurzbefehle und HDR-Weißpegel auf iPhone und iPad' }, by: [['JustAnotherPU', github('JustAnotherPU')]] },
       { role: { en: 'Controller layouts by PC and game, Top Shelf prototype, remote mouse controls and decoder details', de: 'Controller-Belegung je PC und Spiel, Top-Shelf-Prototyp, Maus per Fernbedienung und Decoder-Anzeige' }, by: [['NickMagic25', github('NickMagic25')]] },
       { role: { en: 'Nightjar on Apple TV', de: 'Nightjar auf dem Apple TV' }, by: [['Wan Arif', github('zerofltexx')]] },
+      { role: { en: '120 Hz on Apple TV', de: '120 Hz auf dem Apple TV' }, by: [['Slowie', github('dwojc6')]] },
       { role: { en: 'iPhone Duo and folding screens', de: 'iPhone Duo und faltbare Displays' }, by: [['Cliwen21', github('cliwen21')]] },
       { role: { en: 'Checking the Apple versions', de: 'Prüfung der Apple-Versionen' }, by: [['Karan Misra', github('kidoman')]] },
       { role: { en: 'Nightjar on LG TVs', de: 'Nightjar auf LG-Fernsehern' }, by: [['NanashiGIT', github('NanashiGIT')]] },

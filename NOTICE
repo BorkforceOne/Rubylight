@@ -143,6 +143,18 @@ Cameron Gutman and contributors, GPL-3.0). Under client/app/src/main/java/com/li
 Game.java, GameConnection.java, GameMenuActions.java, GameTouchInput.java, GameVideoOutput.java,
 binding/input/ControllerHandler.java and binding/input/ControllerGamepadRouter.java.
 
+2026-12-30 — Nightjar added Apple TV output at 120 Hz. Finding the TV and its modes,
+selecting a mode by size, rate and range and setting it back in
+client/protocol/desktop-media/src/ios_bridge/tv_mode.m are adapted from
+Limelight/ViewControllers/StreamFrameViewController.m of Moonlight 120Hz
+(https://github.com/lajoerkk/moonlight-120hz/tree/9397c4cb32b2d4619e8ce38739a5aaed34737852,
+2 and 3 December 2026) by Lauri Erkkilä (lajoerkk), a fork of Moonlight iOS/tvOS
+(https://github.com/moonlight-stream/moonlight-ios) by Diego Waxemberg, Cameron Gutman and
+contributors, Copyright (c) 2015 Moonlight Stream, both GPL-3.0. Slowie (dwojc6) brought it to
+Nightjar. When to switch and what to restore in client/protocol/desktop-media/src/sdl/tv_mode.rs
+is Nightjar's own. RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo).
+
 2026-12-30 — Nightjar updated the stream activity based on Moonlight Android
 (https://github.com/moonlight-stream/moonlight-android, Cameron Gutman and
 contributors, GPL-3.0). Under client/app/src/main/java/com/limelight, Game.java,
