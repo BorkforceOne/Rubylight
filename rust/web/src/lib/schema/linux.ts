@@ -3,6 +3,9 @@
 import type { Option, Setting } from '../settings-types';
 import { read, type Values } from './rules.gen';
 
+/** A Steam that runs already starts games with its own environment, not the one the host passes. */
+export const LIMITER_LAUNCH_OPTION = 'RUBYLIGHT_LIMITER=1 %command%';
+
 export const linuxWindowHint = 'Blank while waiting for the window or when minimized. You can show the desktop on focus loss or close.';
 
 const windowsOnly = new Set([
@@ -103,7 +106,11 @@ function adapt(setting: Setting): Setting {
     case 'frame_limiter_enable':
       return {
         ...setting, description: 'Limit Vulkan games to the stream rate. Also works with Vulkan games running through Proton.',
-        details: 'Install the Rubylight Vulkan layer before starting the game.',
+        details: 'Install the Rubylight Vulkan layer before starting the game. If a game has its own frame limit, put DISABLE_RUBYLIGHT_LIMITER=1 before %command% in its launch options instead.',
+        paste: {
+          text: 'If Steam was already open, games may start without the limit. Put this into the game’s launch options in Steam:',
+          value: LIMITER_LAUNCH_OPTION,
+        },
         control: options(setting, (items) => items.map((item) => item.value === 'off' ? { ...item, label: 'Off' } : item)),
       };
     case 'hdr_picture':

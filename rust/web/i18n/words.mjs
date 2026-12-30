@@ -3,6 +3,8 @@
 /** Written strings that look like words but are identifiers: everywhere (`true`) or in files whose path starts so. */
 export const NOT_TEXT = {
   Rubylight: true,
+  // Pasted into Steam as it is.
+  'RUBYLIGHT_LIMITER=1 %command%': true,
   // The page names of App.svelte's loader.
   Setup: ['App.svelte'],
   Login: ['App.svelte'],
