@@ -100,7 +100,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
-                priority(probe);
+                let _priority = crate::capture::Priority::encoder(probe);
                 let ran = objc2::rc::autoreleasepool(|_| run(plan, session, &state));
                 if let Err(error) = ran {
                     state.fail(error);
@@ -506,20 +506,6 @@ fn wait(answers: &mpsc::Receiver<Answer>, deadline: Instant, stopped: impl Fn() 
                 return Err(anyhow!("the Mac's video encoder lost a picture"));
             }
         }
-    }
-}
-
-/// The stream waits for this thread: it must not run on the slow cores behind other work.
-fn priority(probe: bool) {
-    let qos = if probe {
-        libc::qos_class_t::QOS_CLASS_UTILITY
-    } else {
-        libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
-    };
-    // SAFETY: Sets the class of the calling thread only.
-    let status = unsafe { libc::pthread_set_qos_class_self_np(qos, 0) };
-    if status != 0 {
-        tracing::debug!(status, "the encoder thread keeps its ordinary priority");
     }
 }
 
