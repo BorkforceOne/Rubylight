@@ -552,7 +552,7 @@ impl SessionThread<'_> {
                     &mut inline_sender,
                     peer,
                     latest,
-                    #[cfg(windows)]
+                    #[cfg(any(windows, target_os = "macos"))]
                     last_image.as_ref(),
                     &mut admission_trace,
                 )?;

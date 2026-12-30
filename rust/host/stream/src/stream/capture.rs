@@ -661,7 +661,7 @@ impl<T> Latest<T> {
         state.check()?;
         if predicate(&state) && wake.prepare_wait()? {
             drop(state);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if precise && let Some(output) = extra {
                 return Ok(timer.until_claim(deadline, &[wake, output], || true)? == WaitEnd::Extra);
             }
@@ -717,7 +717,7 @@ impl<T> Latest<T> {
     }
     /// Recheck the grid slot just before the timer's spin tail. Compare the
     /// pinned allocation without holding a capture texture through the wait.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(super) fn fresh_for_grid(&self, last: Option<&Weak<T>>) -> bool {
         self.state
             .lock()

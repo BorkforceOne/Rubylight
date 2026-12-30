@@ -286,6 +286,40 @@ impl Timer {
         Ok(false)
     }
 
+    /// Meets a frame claim's deadline while capture and the encoder's output, in that order, can
+    /// still end the wait. Without a `fresh` picture near the end it sleeps on instead of spinning.
+    pub fn until_claim(
+        &self,
+        deadline: Instant,
+        signals: &[&Signal],
+        fresh: impl FnOnce() -> bool,
+    ) -> Result<WaitEnd> {
+        if let Some(wake) = deadline.checked_sub(SPIN_LEAD)
+            && Instant::now() < wake
+        {
+            let end = self.wait_until(wake, signals)?;
+            if end != WaitEnd::Deadline {
+                return Ok(end);
+            }
+        }
+        if !fresh() {
+            return self.wait_until(deadline, signals);
+        }
+        loop {
+            if let Some(index) = signals.iter().position(|signal| signal.is_set()) {
+                return Ok(if index == 0 {
+                    WaitEnd::Signal
+                } else {
+                    WaitEnd::Extra
+                });
+            }
+            if Instant::now() >= deadline {
+                return Ok(WaitEnd::Deadline);
+            }
+            std::hint::spin_loop();
+        }
+    }
+
     /// Like [`Self::until_precise`]; a signal ends the wait at any time.
     pub fn until_or_signal_precise(&self, deadline: Instant, signal: &Signal) -> Result<bool> {
         if let Some(wake) = deadline.checked_sub(SPIN_LEAD)
@@ -505,6 +539,34 @@ mod tests {
         );
         assert!(start.elapsed() < Duration::from_secs(5));
         thread.join().unwrap()
+    }
+
+    #[test]
+    fn a_claim_hears_both_signals_to_the_end_and_spins_only_for_a_fresh_picture() -> Result<()> {
+        let (timer, capture, output) = (Timer::new()?, Signal::new()?, Signal::new()?);
+        let signals = [&capture, &output];
+        output.set()?;
+        let far = Instant::now() + Duration::from_secs(20);
+        assert_eq!(
+            timer.until_claim(far, &signals, || unreachable!())?,
+            WaitEnd::Extra
+        );
+        let expired = Instant::now();
+        assert_eq!(
+            timer.until_claim(expired, &signals, || true)?,
+            WaitEnd::Extra
+        );
+        capture.set()?;
+        assert_eq!(
+            timer.until_claim(expired, &signals, || true)?,
+            WaitEnd::Signal
+        );
+        for fresh in [false, true] {
+            let due = Instant::now() + Duration::from_millis(2);
+            assert_eq!(timer.until_claim(due, &[], || fresh)?, WaitEnd::Deadline);
+            assert!(Instant::now() >= due);
+        }
+        Ok(())
     }
 
     #[test]
