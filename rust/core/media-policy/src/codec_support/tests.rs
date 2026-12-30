@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn only_the_mac_names_videotoolbox() {
+    assert_eq!(
+        encoder_driver_label("videotoolbox", "", ""),
+        if cfg!(target_os = "macos") {
+            "Mac's video encoder"
+        } else {
+            "encoder driver"
+        }
+    );
+}
+
 /// A fake probe for one GPU: the codecs its engine encodes succeed, the
 /// rest fail with the driver's text.
 fn pass(_adapter: &str, found: &[Codec]) -> Vec<(Codec, Outcome)> {
@@ -393,4 +405,18 @@ fn a_codec_turned_off_leaves_the_offer_in_every_mode() {
     assert!(turned_off(&no_hevc, 1) && !turned_off(&no_hevc, 2));
     assert!(!turned_off(&no_av1, 0) && !turned_off(&no_av1, 3));
     assert!(turned_off_reason(2).starts_with("AV1 is turned off"));
+}
+
+#[test]
+fn no_packets_means_the_encoder_opened() {
+    let missing = explain_with_backend(
+        "RTX 5090",
+        "nvenc",
+        HEVC,
+        &Outcome::Failed("the encoder produced no packets".into()),
+    )
+    .unwrap();
+    assert!(missing.reason.contains("opened"));
+    assert!(missing.reason.contains("no packets"));
+    assert!(!missing.reason.contains("refused"));
 }

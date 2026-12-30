@@ -944,11 +944,31 @@ pub(super) fn prepare_launch_app(
             crate::game_updates::note_at_start(h, app);
         }
         let running = timed("app start", || {
-            crate::process::launch(
-                h,
-                app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?,
-                &process_args,
-            )
+            let app =
+                app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?;
+            #[cfg(target_os = "linux")]
+            if launch.preparation.lock().unwrap().is_none()
+                && let Some(output) = crate::display_session::command_output(h, launch, app)?
+            {
+                return crate::process::launch_after_prep(h, app, &process_args, || {
+                    let config = crate::stream::effective_config(h, launch)?;
+                    let activate = matches!(
+                        config.get("dd_configuration_option", "verify_only"),
+                        "ensure_active" | "ensure_primary" | "ensure_only_display"
+                    );
+                    butterpollo_win_display::display::after_display_commands(
+                        &output,
+                        activate,
+                        || h.launch_stopped(),
+                    )?;
+                    let prepared = timed("display preparation", || {
+                        prepare_launch_display(h, args, launch)
+                    })?;
+                    *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
+                    Ok(())
+                });
+            }
+            crate::process::launch(h, app, &process_args)
         })?;
         if let Some(message) = h.steam_account.kept() {
             launch.warnings.set(

@@ -220,11 +220,12 @@ fn formats_the_mac_has_no_encoder_for_are_refused_in_words() {
     };
     assert!(plan(|_| {}).is_ok());
     for change in [
-        (|c| c.codec = 2) as fn(&mut Negotiated),
+        (|c| (c.codec, c.yuv444) = (2, true)) as fn(&mut Negotiated),
         |c| c.codec = 3,
-        |c| c.hdr = true,
-        |c| c.sdr_10bit = true,
-        |c| c.yuv444 = true,
+        |c| (c.codec, c.hdr) = (0, true),
+        |c| (c.codec, c.sdr_10bit) = (0, true),
+        |c| (c.codec, c.yuv444) = (0, true),
+        |c| c.chroma_packing = 1,
         |c| c.csc_mode = 4,
     ] {
         let error = plan(change).unwrap_err();
@@ -282,14 +283,15 @@ fn only_streams_that_macos_would_slow_down_are_hurried() {
         plan.hurried_fps()
     };
     assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
-    assert_eq!(hurried(1, 1920, 1080, 120), None);
+    assert_eq!(hurried(1, 1920, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
     assert_eq!(hurried(0, 1728, 1080, 60), None);
     assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(0, 1280, 720, 120), None);
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
-    let capped = hurried(0, 1728, 1080, 144).unwrap();
+    assert_eq!(hurried(0, 1728, 1080, 144), Some(288.));
+    let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
 }
 
@@ -302,7 +304,7 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
         };
         Plan::new(&config, &Config::default()).unwrap().control
     };
-    assert_eq!(control(1920, 1080, 120), Control::Bounded);
+    assert_eq!(control(1920, 1080, 120), Control::Streaming);
     assert_eq!(control(2560, 1440, 60), Control::Bounded);
     assert_eq!(control(2560, 1440, 120), Control::Streaming);
     assert_eq!(control(3840, 2160, 60), Control::Streaming);
@@ -317,5 +319,74 @@ fn throughput_only_applies_to_the_measured_chip_and_codec() {
         let encoder = Encoder::new_gpu(&stream(codec, 640, 480), &image).unwrap();
         assert_eq!(encoder.capability(name), measured);
         assert_eq!(encoder.capability("Av1CapMaxThroughput"), None);
+    }
+}
+
+#[test]
+fn hevc_profiles_round_trip_colour_and_signal_the_requested_depth() {
+    let _alone = alone();
+    let image = upload(&bars(640, 368));
+    for (ten_bit, yuv444, hdr) in [
+        (true, false, false),
+        (true, false, true),
+        (false, true, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        for full in [false, true] {
+            let config = Negotiated {
+                sdr_10bit: ten_bit && !hdr,
+                yuv444,
+                hdr,
+                csc_mode: 2 + u8::from(full),
+                ..stream(1, 640, 368)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+            let out = encode(&mut encoder, &image, true);
+            let bytes = &out[0].bytes;
+            let sps = nal::units(bytes).find_map(nal::hevc_sps).unwrap();
+            assert_eq!(sps.chroma_format_idc, if yuv444 { 3 } else { 1 });
+            assert_eq!(
+                (sps.bit_depth_luma, sps.bit_depth_chroma),
+                (config.bit_depth(), config.bit_depth())
+            );
+            assert_eq!(sps.colour.full_range, full);
+            assert_eq!(
+                sps.colour.description,
+                Some(if hdr { (9, 16, 9) } else { (1, 1, 1) })
+            );
+            use butterpollo_media_policy::hdr_static_sei::{
+                HEVC_SEI_MASTERING_DISPLAY, hevc_has_prefix_sei,
+            };
+            assert_eq!(hevc_has_prefix_sei(bytes, HEVC_SEI_MASTERING_DISPLAY), hdr);
+            let picture = Decoder::default().decode(1, full, bytes);
+            for (bar, colour) in BARS.into_iter().enumerate() {
+                let got = picture.at(bar * 80 + 40, 180);
+                for (got, want) in got.into_iter().zip(expected(colour, config.csc_mode)) {
+                    if !hdr {
+                        assert!(
+                            (f64::from(got) - want).abs() <= 3.,
+                            "{ten_bit} {yuv444} {full} {colour:?}: {got} vs {want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::print_stdout)]
+fn av1_requires_hardware_and_a_streamable_keyframe() {
+    let _alone = alone();
+    let config = stream(2, 640, 480);
+    assert_eq!(
+        Plan::new(&config, &Config::default()).unwrap().control,
+        Control::Streaming
+    );
+    let image = bars(640, 480);
+    match Encoder::new(&config, "").and_then(|mut encoder| encoder.encode(&image, true, 0)) {
+        Ok(out) => assert!(out.first().is_some_and(|p| p.idr && !p.bytes.is_empty())),
+        Err(error) => println!("AV1 unavailable: {error:#}"),
     }
 }

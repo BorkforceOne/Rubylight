@@ -63,6 +63,10 @@ pub(crate) enum PostedEvent {
         horizontal: i32,
         flags: u64,
     },
+    Media {
+        key: u16,
+        down: bool,
+    },
     Key {
         keycode: u16,
         down: bool,
@@ -87,6 +91,7 @@ impl PostedEvent {
         match self {
             Self::MouseButton { down, .. }
             | Self::Key { down, .. }
+            | Self::Media { down, .. }
             | Self::FlagsChanged { down, .. }
             | Self::Unicode { down, .. } => !down,
             Self::MouseMove { .. } | Self::Scroll { .. } => false,
@@ -256,6 +261,7 @@ impl CgEventSink {
                 CGEvent::set_flags(Some(&cg), CGEventFlags::from_bits_retain(flags));
                 Ok(cg)
             }
+            PostedEvent::Media { key, down } => media_event(key, down),
             PostedEvent::Key {
                 keycode,
                 down,
@@ -360,4 +366,30 @@ pub(crate) fn system_double_click_interval() -> Duration {
         }
     }
     DEFAULT_DOUBLE_CLICK_INTERVAL
+}
+
+/// AppKit encodes transport keys in NX_SYSDEFINED events, subtype NX_SUBTYPE_AUX_CONTROL_BUTTONS.
+fn media_event(key: u16, down: bool) -> Result<CFRetained<CGEvent>> {
+    use objc2::{class, msg_send, rc::autoreleasepool, runtime::AnyObject};
+    let flags: usize = if down { 0xa00 } else { 0xb00 };
+    autoreleasepool(|_| {
+        // SAFETY: NSEvent's factory accepts NSPoint, NSUInteger flags, NSTimeInterval,
+        // NSInteger window number and data, a nullable context and a short subtype.
+        // Retain the borrowed CGEvent before the autorelease pool drains.
+        unsafe {
+            let event: *mut AnyObject = msg_send![class!(NSEvent),
+                otherEventWithType:14usize, location:CGPoint::new(0.0,0.0),
+                modifierFlags:flags, timestamp:0.0f64, windowNumber:0isize,
+                context:std::ptr::null_mut::<AnyObject>(), subtype:8i16,
+                data1:(((key as isize)<<16)|flags as isize), data2:-1isize
+            ];
+            let event = event
+                .as_ref()
+                .context("AppKit could not create media event")?;
+            let cg: *mut CGEvent = msg_send![event, CGEvent];
+            Ok(CFRetained::retain(
+                std::ptr::NonNull::new(cg).context("missing media CGEvent")?,
+            ))
+        }
+    })
 }

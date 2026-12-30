@@ -37,6 +37,34 @@ pub(super) async fn handle(
                 Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }
         }
+        #[cfg(target_os = "macos")]
+        ("POST", "/api/power/mac") => {
+            use butterpollo_session::power_action::Action;
+            use butterpollo_stream::power_action::idle_or_busy;
+            let h = h.clone();
+            let action = data
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            match tokio::task::spawn_blocking(move || {
+                let _gate = idle_or_busy(&h).map_err(|busy| anyhow::Error::msg(busy.message()))?;
+                let backend = h.power.backend();
+                match action.as_str() {
+                    "sleep" if h.power.supported() => h.wake.explicit_sleep(|| backend.suspend()),
+                    "restart" => backend.power_off(Action::Restart),
+                    "shutdown" => backend.power_off(Action::Shutdown),
+                    "lock" => backend.lock_screen(),
+                    _ => anyhow::bail!("Power action unavailable"),
+                }
+            })
+            .await
+            {
+                Ok(Ok(())) => Json(json!({"status":true})).into_response(),
+                Ok(Err(e)) => error(StatusCode::CONFLICT, &format!("{e:#}")),
+                Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
         ("POST", "/api/power/wake/fix") => fix(h, data).await,
         _ => error(StatusCode::BAD_REQUEST, "unknown API endpoint"),
     }

@@ -312,7 +312,7 @@ fn encoder_driver_label(backend: &str, adapter: &str, driver: &str) -> &'static 
     if backend_lower == "amf" {
         return "AMF driver";
     }
-    if backend_lower == "videotoolbox" {
+    if cfg!(target_os = "macos") && backend_lower == "videotoolbox" {
         return "Mac's video encoder";
     }
     let adapter_upper = adapter.to_ascii_uppercase();
@@ -381,6 +381,13 @@ pub fn explain_with_backend(
                 } else {
                     adapter
                 },
+            ),
+        ),
+        Outcome::Failed(error) if error == "the encoder produced no packets" => (
+            Cause::Failed,
+            format!(
+                "{} encoding is not available: the encoder opened but produced no packets.",
+                codec.label()
             ),
         ),
         // AMD's table says nothing about 4:4:4, which VCN never encodes: the

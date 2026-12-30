@@ -64,7 +64,7 @@ fn swap_chain_processor_reports_not_running_before_run() {
     assert_eq!(status.render_luid_low, 7);
     let swap_chain = control::MONITOR_SWAP_CHAIN | control::MONITOR_D3D12;
     assert_eq!(status.flags & swap_chain, 0);
-    drop(monitor.take_swap());
+    assert!(monitor.stop_swap());
 }
 
 #[test]
@@ -172,4 +172,23 @@ fn a_slower_custom_rate_keeps_the_stream_rate_but_not_stale_history() {
         assert_eq!(&history[0].refresh_mhz[..2], &[90_000, 120_000]);
         assert!(flatten(&history).all(|m| m.refresh_mhz <= 120_000));
     }
+}
+
+#[test]
+fn departure_waits_for_a_replacement_that_already_took_the_worker() {
+    let monitor = Monitor::pending(1, 1, 101, Vec::new(), false, false);
+    *lock(&monitor.swap) = Some(SwapChainProcessor::new());
+    let (worker, guard) = monitor.take_swap().unwrap();
+    assert!(worker.is_some());
+    thread::scope(|scope| {
+        let removal = scope.spawn(|| monitor.teardown());
+        while !monitor.is_gone() {
+            thread::yield_now();
+        }
+        assert!(monitor.take_swap().is_none());
+        assert!(!removal.is_finished());
+        drop(worker);
+        drop(guard);
+        removal.join().unwrap();
+    });
 }

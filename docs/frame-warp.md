@@ -244,7 +244,7 @@ When pictures are lost, the last whole one stands still until the stream recover
 keeps it moving instead: the host sends how the camera moved from each picture to the next, and the
 client draws the picture it holds where the one that is missing would be. It works with Frame Warp
 or without it, and like it is off until a client asks (`rlMotionCover=1` at launch, then a request
-on `0x5559`).
+on `0x5559`). See [Nightjar’s renderer and HDR requirements](../client/docs/video-and-latency.md#smooth-over-lost-frames) for the cost even on a clean link.
 
 - **Measuring.** The host fits one homography to each pair of thumbnails: from the nine cells'
   shifts, then refined on the brightness itself (Gauss-Newton), with the HUD left out and whatever

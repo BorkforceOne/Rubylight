@@ -495,6 +495,17 @@ fn stop_source(pid: u32, handle: usize) -> String {
 /// supervisor.
 pub struct Signal(OwnedHandle);
 impl Signal {
+    pub fn display_timeout() -> Result<Self> {
+        // SAFETY: static name, default security, one owned auto-reset event.
+        Ok(Self(owned(unsafe {
+            CreateEventW(
+                None,
+                false,
+                false,
+                windows::core::w!(r"Global\RubylightDisplayTimeout"),
+            )?
+        })))
+    }
     pub fn new() -> Result<Self> {
         // SAFETY: Null attributes and name create a new unnamed event that Signal owns.
         Ok(Self(owned(unsafe {

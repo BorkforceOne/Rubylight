@@ -737,6 +737,9 @@ pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
     let profiles: Value = serde_json::from_str(&overlay::status())?;
     let mut answer = json!({
         "profiles": profiles,
+        // start() runs before the console listens. It leaves BIND empty
+        // for loopback, including a command-line listen address.
+        "loopbackOnly": BIND.lock().unwrap().is_none(),
         "enabled": enabled(&h.config_snapshot()),
         "tailscale": overlay::available("tailscale"),
         "zerotier": overlay::available("zerotier"),

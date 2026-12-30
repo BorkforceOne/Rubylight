@@ -60,6 +60,13 @@ DKMS rebuilds the module when a kernel is updated. If a build fails, that kernel
 starts without virtual displays and with everything else. The log is
 `/var/lib/dkms/rubylight-vdisplay/1.0.0/build/make.log`.
 
+If the build log names the running kernel and reports a compiler error, opening
+the console also shows the kernel and log path. Check `uname -r` and install the
+matching headers first. For Linux 7.4 use the updated source (package 1.0.0-2
+or newer). Rebuild with `makepkg -si` in `packaging/dkms`, then check
+`dkms status rubylight-vdisplay -k "$(uname -r)"` before loading the module.
+If the kernel was upgraded while the PC was running, boot that kernel first.
+
 ## Remove
 
 ```sh

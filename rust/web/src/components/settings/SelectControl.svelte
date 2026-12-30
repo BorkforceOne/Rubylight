@@ -86,8 +86,15 @@
           const matches = current !== '' && [name, display.device_id].some((field) => field && same(field, current));
           const choice = matches ? current : name;
           if (options.some((option) => option.value === choice)) continue;
-          const text = display.friendly_name || `Display ${options.length}`;
+          const text = meta?.platform === 'linux' && display.friendly_name !== name
+            ? [display.friendly_name, name].filter(Boolean).join(' · ')
+            : display.friendly_name || `Display ${options.length}`;
           options.push({ value: choice, label: display.primary ? `${text} · primary` : text });
+        }
+        for (const name of meta?.capture_status?.inactive_connectors ?? []) {
+          if (!options.some((option) => same(option.value, name))) {
+            options.push({ value: name, label: [name, 'Off'].join(' · ') });
+          }
         }
         break;
       case 'audio':

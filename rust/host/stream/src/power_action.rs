@@ -39,6 +39,10 @@ const BODY_LIMIT: usize = 1024;
 pub trait Backend: Send + Sync {
     fn states(&self) -> Result<SleepStates>;
     fn suspend(&self) -> Result<()>;
+    #[cfg(target_os = "macos")]
+    fn lock_screen(&self) -> Result<()> {
+        anyhow::bail!("Screen lock is unavailable")
+    }
     /// Asks Windows to restart or shut down, without closing apps by force.
     /// Returns once Windows took the request or refused it.
     fn power_off(&self, action: Action) -> Result<()>;
@@ -63,6 +67,10 @@ impl Backend for Native {
             Action::Shutdown => butterpollo_win_io::power::power_off(false),
             Action::Hibernate => butterpollo_win_io::power::hibernate(),
         }
+    }
+    #[cfg(target_os = "macos")]
+    fn lock_screen(&self) -> Result<()> {
+        butterpollo_win_io::power::lock_screen()
     }
     fn native(&self) -> bool {
         true

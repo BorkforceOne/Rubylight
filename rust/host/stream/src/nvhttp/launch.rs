@@ -374,6 +374,30 @@ fn start_received(
         },
     );
     let resume = effective_resume(resume, invited_view, control, owner, guest.is_some());
+    // Stock clients can omit mode on /resume. The fallback (usually 1080p)
+    // cannot acquire a still-live Mac virtual display of a different size.
+    #[cfg(target_os = "macos")]
+    let args = {
+        let mut args = args;
+        if resume && !args.contains_key("mode") {
+            let display = h
+                .app_display
+                .lock()
+                .unwrap()
+                .get(&client.uuid)
+                .and_then(|(lease, _)| lease.display_identity().map(str::to_owned));
+            if let Some((width, height, mhz)) = display
+                .as_deref()
+                .and_then(butterpollo_win_display::display::joinable_mode)
+            {
+                args.insert(
+                    "mode".into(),
+                    format!("{width}x{height}x{}.{:03}", mhz / 1000, mhz % 1000),
+                );
+            }
+        }
+        args
+    };
     let result = (|| -> Result<Started> {
         if let Some(id) = guest
             && !h.device_guests.guest_live(&h, id)
@@ -764,6 +788,19 @@ fn launch_back_half(
         sessions.queue(launch.clone())?
     };
     drop(canceled);
+    #[cfg(target_os = "linux")]
+    let after_commands = role == Role::Stream
+        && !resume
+        && launch.nucleus.is_none()
+        && !launch.is_guest_room()
+        && !crate::gamescope::held(&launch)
+        && h.current_app.lock().unwrap().is_none()
+        && app.as_ref().is_some_and(|app| {
+            crate::display_session::command_output(h, &launch, app)
+                .is_ok_and(|output| output.is_some())
+        });
+    #[cfg(not(target_os = "linux"))]
+    let after_commands = false;
     // Snapshot the user's pre-stream audio defaults BEFORE display preparation can
     // turn off physical HDMI/DP monitors in exclusive virtual-display mode and cause
     // Windows to fall back to Steam Streaming Speakers (#217).
@@ -780,7 +817,7 @@ fn launch_back_half(
             fixture.prepare_monitor(h, &launch, output.as_deref());
             fixture.launch_outputs.lock().unwrap().push(output);
         }
-        if launch.preparation.lock().unwrap().is_none() {
+        if !after_commands && launch.preparation.lock().unwrap().is_none() {
             let prepared = timed("display preparation", || {
                 prepare_launch_display(h, args, &launch)
             });
@@ -795,7 +832,8 @@ fn launch_back_half(
         }
     }
     // The rest of the launch and the client's handshake need no GPU: open it meanwhile.
-    let gpu = if role != Role::InputOnly
+    let gpu = if !after_commands
+        && role != Role::InputOnly
         && launch.nucleus.is_none()
         && !crate::gamescope::held(&launch)
     {

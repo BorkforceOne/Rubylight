@@ -458,7 +458,7 @@ impl<'a> App<'a> {
                 metalfx: false,
                 upscaler: nightjar_policy::doctor_v2::ActiveUpscaler::Off,
                 receive_buffer: None,
-                wireless: false,
+                wireless: running.network.wireless(),
                 wifi_keepawake_active: false,
             };
             let can = nightjar_policy::doctor_v2::Abilities {
@@ -471,8 +471,11 @@ impl<'a> App<'a> {
                 wifi_keepawake: false,
             };
             let host = self.overlay.doctor.snapshot();
-            let diagnosis =
+            let mut diagnosis =
                 nightjar_policy::doctor_v2::diagnose(&report, host, &facts, &device, &can);
+            running
+                .session
+                .packet_diagnosis(&mut diagnosis, &report, device.wireless);
             let technical = self
                 .overlay
                 .stats
@@ -519,6 +522,7 @@ impl<'a> App<'a> {
         let next_start = self.overlay.next_start_kbps;
         let mut keep_bitrate = false;
         let overlay_on = self.stream_shows.overlay;
+        let mut favorites_changed = false;
         let mut row_chosen: Option<&'static str> = None;
         let settings_asked = self.overlay.settings_asked;
         let disconnect_quits = self.disconnect_quits();
@@ -565,6 +569,7 @@ impl<'a> App<'a> {
         let sources = frame_generation
             .sources(None)
             .filter(|sources| sources.names().len() > 1);
+        let favorites = &mut self.launcher.settings.control_center_favorites;
         let mut settings = Vec::new();
         if runtime_bitrate {
             settings.push((BITRATE, tr("Bitrate")));
@@ -618,7 +623,7 @@ impl<'a> App<'a> {
                 shown
             }
             center::View::Row if page == MenuPage::Grid => {
-                let mut row = stream_menu::row(ctx, &dock, &now, disconnect_quits, back);
+                let mut row = stream_menu::row(ctx, &dock, &now, disconnect_quits, back, favorites);
                 (row.notice, row.vitals) = (notice, vitals);
                 center::row(ctx, center, &frame, &row)
             }
@@ -689,6 +694,8 @@ impl<'a> App<'a> {
                 match page {
                     MenuPage::Grid => {
                         if tab == Module::Quick {
+                            favorites_changed |=
+                                stream_menu::favorites::quick_editor(ui, favorites);
                             for line in &problems.lines {
                                 cards::notice_row(ui, line);
                                 ui.add_space(cards::GAP);
@@ -985,6 +992,19 @@ impl<'a> App<'a> {
             }
             Some(center::Press::Item(stream_menu::PICTURE)) => center.go(ctx, center::View::Tune),
             Some(center::Press::Item(stream_menu::MORE)) => center.go(ctx, center::View::More),
+            Some(center::Press::Item(id @ ("controller_settings" | "reconnect"))) => {
+                if id == "controller_settings" {
+                    center.select(ctx, Module::Controller);
+                }
+                row_chosen = Some(id);
+            }
+            Some(center::Press::Item(
+                id @ ("guests" | "night_mode" | "frame_generation" | "help" | "stream_volume"),
+            )) => {
+                if let Some(module) = nightjar_policy::control_center::module_of(id) {
+                    center.select(ctx, module);
+                }
+            }
             Some(center::Press::Item(id)) => match stream_menu::row_leave(id) {
                 Some(way) => leave = Some(way),
                 None => chosen = Some(Chosen::Tile(id)),
@@ -1009,6 +1029,9 @@ impl<'a> App<'a> {
             || send.is_some()
             || run.is_some()
             || next.is_some();
+        if favorites_changed {
+            self.save_settings();
+        }
         self.overlay.bitrate_kbps = kbps;
         if slid {
             self.overlay.bitrate_by_hand = true;
@@ -1022,6 +1045,15 @@ impl<'a> App<'a> {
             self.overlay.next_start_kbps = self.next_start_kbps();
         }
         match doctor_action {
+            Some(nightjar_desktop_ui::ui::doctor_card::Action::ChangePackets) => {
+                if self
+                    .running
+                    .as_ref()
+                    .is_some_and(|r| r.session.change_packets())
+                {
+                    self.reconnect();
+                }
+            }
             Some(nightjar_desktop_ui::ui::doctor_card::Action::Apply(
                 nightjar_policy::doctor_v2::Remedy::BitrateStepdown { on_host: true, .. },
             )) => self.doctor_step(None),

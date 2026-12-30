@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
@@ -29,6 +30,43 @@ test('the platform is one of Windows, Linux and macOS', () => {
   assert.deepEqual(flags(platform), ['macos', false, false, true, true]);
 });
 
+test('Mac host wording preserves names and source keys', async () => {
+  const { t, sourceText } = await load('/src/lib/i18n.ts');
+  assert.equal(t('This PC'), 'This Mac');
+  assert.equal(sourceText('This Mac'), 'This PC');
+  assert.equal(t('On this PC: {title}', { title: 'This PC' }), 'On this Mac: This PC');
+});
+
+test('translated Home, Settings and Updates name the Mac and preserve client names', async () => {
+  const { LANGUAGES, t, useLanguage, sourceText } = await load('/src/lib/i18n.ts');
+  const { schema } = await load('/src/lib/settings-schema.ts');
+  const settings = schema.settings.flatMap(s => [s.label, s.description, s.details])
+    .filter(text => typeof text === 'string').map(sourceText).filter(text => /\bPC\b/.test(text));
+  assert.ok(settings.includes('PC name'));
+  const { textId } = await load('/src/lib/text-id.ts');
+  try {
+    for (const { id } of LANGUAGES.slice(1)) {
+      const dict = JSON.parse(readFileSync(new URL(`./i18n/locale/${id}.json`, import.meta.url), 'utf8'));
+      const keys = [...settings, 'This PC', 'If this PC isn’t listed, add it by address. <span/>',
+        'For every stream from this PC. A game or a device can have its own.',
+        Object.keys(dict).find(key => key.includes('Waiting for the PC to be idle'))];
+      const texts = Object.fromEntries(keys.map(key => [textId(key), dict[key]]));
+      useLanguage(id, { texts, host: [] });
+      for (const key of keys) {
+        assert.ok(dict[key], key);
+        assert.match(t(key), /Mac|Makiem/, `${id}: ${t(key)}`);
+      }
+    }
+    useLanguage('de', { texts: { [textId('Your PC')]: 'Dein PC', [textId('Client PC')]: 'Client-PC' }, host: [] });
+    assert.equal(t('Your PC'), 'Dein Mac');
+    assert.equal(t('Client PC'), 'Client-PC');
+    assert.equal(t('Another PC'), 'Another PC');
+    assert.equal(t('Client PC name'), 'Client PC name');
+    assert.equal(t('From this PC to another PC'), 'From this PC to another PC');
+    assert.equal(t('Name: {name}', { name: 'Dieser PC' }), 'Name: Dieser PC');
+  } finally { useLanguage('en', null); }
+});
+
 test('a Mac build quotes paths as POSIX does', async () => {
   const { commandFor } = await load('/src/lib/paths.ts');
   assert.equal(commandFor('/Applications/A B/a'), '"/Applications/A B/a"');
@@ -36,7 +74,7 @@ test('a Mac build quotes paths as POSIX does', async () => {
 
 test('pages with nothing behind them on a Mac say so and offer nothing', async () => {
   const { MAC_UNAVAILABLE } = platform;
-  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work], ['Stream', MAC_UNAVAILABLE.browser], ['Clips', MAC_UNAVAILABLE.clips]]) {
+  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work]]) {
     const body = await page(`/src/pages/${name}.svelte`);
     says(body, text);
     assert.doesNotMatch(body, /<button|<input|<select/, name);
@@ -44,20 +82,40 @@ test('pages with nothing behind them on a Mac say so and offer nothing', async (
   }
 });
 
-test('Troubleshoot on a Mac keeps restart and backup only', async () => {
+test('the Mac offers browser play and its network settings', async () => {
+  const body = await page('/src/pages/Stream.svelte');
+  says(body, 'stereo sound');
+  says(await page('/src/pages/Clips.svelte'), 'Instant replays');
+  assert.doesNotMatch(body, otherSystems);
+  const { schema } = await load('/src/lib/settings-schema.ts');
+  for (const key of ['webrtc_server', 'webrtc_port', 'webrtc_media_port', 'dvr_enabled', 'dvr_directory', 'quick_suspend']) {
+    assert.ok(schema.settings.some(setting => setting.key === key), key);
+  }
+});
+
+test('Mac diagnostics show private crash records without offering Windows memory dumps', async () => {
   const body = await page('/src/pages/Troubleshoot.svelte');
-  says(body, platform.MAC_UNAVAILABLE.usb);
-  says(body, 'Restart and settings backup.');
-  assert.doesNotMatch(body, /USB\/IP driver|Crash reports|Disconnect|Co-op/);
+  says(body, 'Crash reports');
+  says(body, 'Reports and backup');
+  assert.doesNotMatch(body, /USB|Disconnect|Co-op/);
+  const help = await page('/src/pages/Help.svelte');
+  says(help, 'Download support bundle');
+  assert.doesNotMatch(help, /memory dump|Windows|Linux/);
+  const { primary } = await load('/src/lib/navigation.ts');
+  assert.ok(!primary.some(item => item.path === '/workstations'));
   assert.doesNotMatch(body, otherSystems);
 });
 
-test('the update and power panels show the host’s own words', async () => {
-  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates], ['PowerPanel', platform.MAC_UNAVAILABLE.power]]) {
-    const body = await page(`/src/components/maintenance/${panel}.svelte`);
-    says(body, text);
-    assert.doesNotMatch(body, /<button|<input|<select/, panel);
-  }
+test('the Mac power panel offers the four explicit actions without a Windows adapter fix', async () => {
+  const body = await page('/src/components/maintenance/PowerPanel.svelte');
+  for (const action of ['Lock screen', 'Sleep', 'Restart', 'Shut down']) says(body, action);
+  assert.doesNotMatch(body, /Fast Startup|Apply changes/);
+});
+
+test('the update panel offers updates on a Mac', async () => {
+  const panel = await page('/src/components/maintenance/UpdatesPanel.svelte');
+  says(panel, 'Updates');
+  assert.doesNotMatch(panel, /unavailable|aren.t available/i);
 });
 
 test('Home checks picture, display and sound on a Mac', async () => {
@@ -76,19 +134,29 @@ test('Home checks picture, display and sound on a Mac', async () => {
     encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
     capture_status: { virtual_display_configured: true, displays: [], permission: 'Allow it.' },
   }).at(-1);
+  const input = hostChecks({
+    encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
+    capture_status: { virtual_display_configured: true, displays: [], input_denied: true },
+  }).at(-1);
+  assert.equal(input.id, 'accessibility');
+  assert.equal(input.tone, 'warn');
+  assert.ok(!input.blocking);
   assert.deepEqual([refused.id, refused.blocking, refused.text], ['capture', true, 'Allow it.']);
 });
 
 test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
-  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'gamepad', 'sleep_after_idle_minutes', 'system_tray',
     'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }
-  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
-    'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+  for (const key of ['updates', 'update_check_interval', 'sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
+    'clipboard_image', 'clipboard_image_max_mb', 'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+  assert.deepEqual(schema.settings.find(({ key }) => key === 'audio_capture_mode').control.options.map(({ value }) => value), ['system', 'game']);
+  assert.ok(keys.has('privacy_curtain_required'));
+  assert.deepEqual(schema.settings.find(({ key }) => key === 'privacy_curtain_mode').control.options.map(({ value }) => value), ['off', 'blank']);
   // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
   assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);
   assert.equal(platform.MAC_UNAVAILABLE.controllers, undefined);

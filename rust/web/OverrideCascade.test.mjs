@@ -138,6 +138,8 @@ test('Desktop on one TV can set a still-picture rate or return to automatic paci
   const rate = lib.cascadeSetting(key);
   const effective = text => lib.resolve(rate, layers({ pair: { [key]: lib.storedValue(rate, text) }, app: { [key]: 20 } }));
   assert.equal(lib.shown(rate, lib.resolve(rate, layers()).value), 'Automatic');
+  assert.equal(lib.rangeError(rate, '-1'), '');
+  assert.equal(lib.shown(rate, effective('-1').value), 'Constant');
   assert.equal(lib.rangeError(rate, '48'), '');
   assert.equal(lib.shown(rate, effective('48').value), '48 fps');
   assert.equal(lib.shown(rate, effective('0').value), 'Automatic');

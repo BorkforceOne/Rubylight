@@ -5,6 +5,7 @@ mod modes;
 mod monitor;
 mod resize;
 mod retained;
+mod settle;
 mod snapshot;
 mod topology;
 mod virtual_display;
@@ -25,6 +26,7 @@ pub use modes::{
 pub use monitor::Monitor;
 pub use resize::{ScaleRule, SizeChange};
 pub use retained::Retained;
+pub use settle::after_display_commands;
 pub use snapshot::Snapshot;
 pub use topology::{
     Topology, active_device_ids, active_displays, apply_layout, edid_refresh, monitors,

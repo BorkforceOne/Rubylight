@@ -6,7 +6,7 @@
 //! command line once per device.
 //!
 //! A device is there exactly as long as its helper process lives. Each helper runs under a small
-//! shell that ends it when this host's end of a pipe closes, so a host that crashes takes its
+//! supervisor that ends it when this host's end of a pipe closes, so a host that crashes takes its
 //! devices with it. A record per helper lets the next host end one that outlived both.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -40,18 +40,78 @@ const END_WAIT: Duration = Duration::from_secs(3);
 const PEER_WAIT: Duration = Duration::from_secs(2);
 const RECORDS: &str = "usb-helpers";
 
-/// Ends the helper when the host's end of the pipe on its standard input closes: when the host
-/// closes it, exits or is killed. The helper removes its device on SIGTERM. Once the helper is gone
-/// its number may be another process's, so the watch ends with it.
-const WATCHED: &str = r#"exec 3<&0
-"$@" </dev/null 3<&- &
-p=$!
-echo "HELPER_PID $p"
-{ read -r _ <&3; kill -TERM "$p"; } >/dev/null 2>&1 &
-w=$!
-wait "$p"
-kill "$w" 2>/dev/null
-"#;
+/// Keep ownership of the child until it has exited, even if the host is killed.
+/// The owner is the only process signalling the helper, so the PID cannot be
+/// recycled between checking it and escalating to SIGKILL.
+fn supervise(mut child: Child) -> Result<()> {
+    use std::io::Write;
+    let mut pipe = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut output = child.stdout.take().context("missing USB helper output")?;
+    let relay = writeln!(std::io::stdout(), "HELPER_PID {}", child.id()).and_then(|_| {
+        std::thread::Builder::new()
+            .name("usb-output".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut output, &mut std::io::stdout());
+            })
+    });
+    if relay.is_ok() {
+        loop {
+            if child.try_wait()?.is_some() {
+                return Ok(());
+            }
+            // SAFETY: one live pollfd for the host's pipe. EOF is also readable.
+            let ready = unsafe { libc::poll(&mut pipe, 1, 100) };
+            if ready > 0
+                || (ready < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted)
+            {
+                break;
+            }
+        }
+    }
+    Live.signal(child.id() as i32, libc::SIGTERM);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait()?;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    relay?;
+    Ok(())
+}
+
+/// Hidden supervisor entry point. Resolve and verify the installed app here,
+/// immediately before spawning it. The caller cannot select a program to run.
+pub fn watch_mac_usb(tcp: u16, busid: &str) -> Result<()> {
+    ensure!(tcp != 0 && valid_bus(busid), "invalid USB/IP attachment");
+    let path = binary(&AtomicBool::new(false)).context("MacUSBIP signature not accepted")?;
+    let mut command = Command::new(&path);
+    command
+        .args(["--usbip-cli", "attach"])
+        .arg(format!("127.0.0.1:{tcp}"))
+        .arg(busid);
+    supervise(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()?,
+    )
+}
+
+fn valid_bus(busid: &str) -> bool {
+    !busid.is_empty()
+        && busid.len() <= 32
+        && busid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+}
 
 /// What this module asks of other processes. Tests answer for them.
 pub(super) trait Processes {
@@ -187,19 +247,39 @@ fn candidates(exe: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
 
 /// Whether the app at `app` is MacUSBIP as its author signed it: the bundle identifier, the
 /// Developer ID team and an intact seal. The host runs a program it did not ship.
-fn signed(app: &Path) -> bool {
+fn signed(app: &Path, until: Instant, cancel: &AtomicBool) -> bool {
     let requirement = format!(
         "-R=identifier \"{BUNDLE_ID}\" and anchor apple generic and certificate leaf[subject.OU] = \"{TEAM_ID}\""
     );
-    Command::new("/usr/bin/codesign")
-        .arg("--verify")
+    let mut command = Command::new("/usr/bin/codesign");
+    command
+        .args(["--verify", "--strict", "--all-architectures"])
         .arg(requirement)
         .arg(app)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    verified(&mut command, until, cancel)
+}
+
+fn verified(command: &mut Command, until: Instant, cancel: &AtomicBool) -> bool {
+    let expired = || cancel.load(Ordering::Acquire) || Instant::now() >= until;
+    if expired() {
+        return false;
+    }
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    while !expired() {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 /// Whether only this user and the Mac's administrators can change `file`, going by the owner and
@@ -242,7 +322,8 @@ static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
 
 /// The helper's program, when the app is installed and its signature holds. The signature is
 /// checked once for each app as it is on disk (50 ms), and again before the app runs.
-fn binary() -> Option<PathBuf> {
+fn binary(cancel: &AtomicBool) -> Option<PathBuf> {
+    let until = Instant::now() + Duration::from_secs(2);
     let exe = std::env::current_exe().ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     for app in candidates(exe.as_deref(), home.as_deref()) {
@@ -256,20 +337,29 @@ fn binary() -> Option<PathBuf> {
             continue;
         }
         let Some(now) = stamp(&binary) else { continue };
-        let mut checked = CHECKED.lock().unwrap();
-        let known = checked
+        let known = CHECKED
+            .lock()
+            .unwrap()
             .iter()
             .find(|(path, was, _)| *path == binary && *was == now)
             .map(|(.., good)| *good);
-        let good = known.unwrap_or_else(|| {
-            let good = signed(app);
-            if !good {
-                tracing::warn!(app = %app.display(), "this app is not MacUSBIP as its author signed it; controllers do not use it");
+        let good = if let Some(good) = known {
+            good
+        } else {
+            // Verification may run for seconds. Do not block unrelated cache lookups or
+            // turn an interrupted verification into a permanent negative cache entry.
+            let good = signed(app, until, cancel);
+            if cancel.load(Ordering::Acquire) || Instant::now() >= until {
+                return None;
             }
+            if !good {
+                tracing::warn!("the installed USBIP Client signature was not accepted");
+            }
+            let mut checked = CHECKED.lock().unwrap();
             checked.retain(|(path, ..)| *path != binary);
             checked.push((binary.clone(), now, good));
             good
-        });
+        };
         if good {
             return Some(binary);
         }
@@ -281,7 +371,7 @@ fn binary() -> Option<PathBuf> {
 struct Running {
     id: u32,
     tcp: u16,
-    shell: Child,
+    supervisor: Child,
     /// Closing it ends the helper.
     hold: Option<ChildStdin>,
     helper: Arc<Mutex<Option<i32>>>,
@@ -294,24 +384,21 @@ impl Running {
         drop(self.hold.take());
         let deadline = Instant::now() + within;
         let ended = loop {
-            match self.shell.try_wait() {
+            match self.supervisor.try_wait() {
                 Ok(Some(_)) | Err(_) => break true,
                 Ok(None) if Instant::now() >= deadline => break false,
                 Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             }
         };
         if !ended {
-            // The shell still waits for the helper, so the id is still the helper's.
-            if let Some(pid) = *self.helper.lock().unwrap() {
-                tracing::warn!(
-                    pid,
-                    "the USB helper did not remove its device in time; ending it"
-                );
-                Live.signal(pid, libc::SIGKILL);
-            }
-            let _ = self.shell.kill();
-            let _ = self.shell.wait();
+            // The supervisor owns this private process group until it is reaped.
+            // SAFETY: a live unreaped child leads the group created in start_command.
+            unsafe { libc::kill(-(self.supervisor.id() as i32), libc::SIGKILL) };
+            let _ = self.supervisor.kill();
+            let _ = self.supervisor.wait();
         }
+        // Synchronize with registration in the reader, including a late first line.
+        *self.helper.lock().unwrap() = Some(-1);
         if let Some(record) = self.record.lock().unwrap().take() {
             let _ = std::fs::remove_file(record);
         }
@@ -427,21 +514,29 @@ pub fn clean_up_after_earlier_hosts() {
 /// is no longer wanted stops waiting.
 pub struct UsbipDriver {
     binary: PathBuf,
-    pub(super) cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl UsbipDriver {
     pub fn find() -> Option<Self> {
+        Self::find_until_cancelled(Arc::default())
+    }
+    pub(super) fn find_until_cancelled(cancel: Arc<AtomicBool>) -> Option<Self> {
         clean_up_after_earlier_hosts();
         Some(Self {
-            binary: binary()?,
-            cancel: Arc::default(),
+            binary: binary(&cancel)?,
+            cancel,
         })
     }
 
     /// Whether the connection from `peer` to the export at `server` is the helper's that this
     /// host started for that export.
     pub fn connected(peer: SocketAddr, server: SocketAddr) -> Result<bool> {
+        if peer.ip() != std::net::Ipv4Addr::LOCALHOST
+            || server.ip() != std::net::Ipv4Addr::LOCALHOST
+        {
+            return Ok(false);
+        }
         let deadline = Instant::now() + PEER_WAIT;
         let mut peers = PEERS.0.lock().unwrap();
         let pid = loop {
@@ -461,26 +556,26 @@ impl UsbipDriver {
     /// Starts a helper that attaches `busid` from the export on loopback port `tcp_port`, and
     /// returns once macOS has the device. The number names this attachment.
     pub fn attach(&self, tcp_port: u16, busid: &str) -> Result<u32> {
-        ensure!(
-            busid
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')),
-            "invalid USB/IP bus id"
-        );
+        ensure!(valid_bus(busid), "invalid USB/IP bus id");
         let key = (tcp_port, busid.to_owned());
         ensure!(
             !ATTACHED.lock().unwrap().contains_key(&key),
             "USB/IP connection already attached"
         );
+        let deadline = Instant::now() + ATTACH_WAIT;
         // Again right before it runs: the app may have been replaced since it was found.
         let app = bundle(&self.binary).context("no app folder")?;
         ensure!(
-            protected(&self.binary) && signed(app),
+            protected(&self.binary) && signed(app, deadline, &self.cancel),
             "MacUSBIP is no longer as its author signed it"
         );
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let (running, ready) = start(&self.binary, id, tcp_port, busid)?;
-        let deadline = Instant::now() + ATTACH_WAIT;
+        let mut owner = Command::new(std::env::current_exe()?);
+        owner
+            .arg("--watch-mac-usb")
+            .arg(tcp_port.to_string())
+            .arg(busid);
+        let (running, ready) = start_command(&mut owner, id, tcp_port)?;
         let outcome = loop {
             match ready.recv_timeout(Duration::from_millis(20)) {
                 Ok(outcome) => break outcome,
@@ -556,15 +651,8 @@ impl UsbipDriver {
 type Ready = mpsc::Receiver<std::result::Result<(), String>>;
 
 /// Starts the watched helper and a thread that reads what it says.
-fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Ready)> {
-    let mut shell = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(WATCHED)
-        .arg("rubylight-usb")
-        .arg(binary)
-        .args(["--usbip-cli", "attach"])
-        .arg(format!("127.0.0.1:{tcp}"))
-        .arg(busid)
+fn start_command(owner: &mut Command, id: u32, tcp: u16) -> Result<(Running, Ready)> {
+    let mut supervisor = owner
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -572,8 +660,8 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
         .process_group(0)
         .spawn()
         .context("starting the USB helper")?;
-    let hold = shell.stdin.take();
-    let output = shell
+    let hold = supervisor.stdin.take();
+    let output = supervisor
         .stdout
         .take()
         .context("the USB helper has no output")?;
@@ -589,7 +677,11 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
                     let Ok(pid) = pid.trim().parse::<i32>() else {
                         continue;
                     };
-                    *found.lock().unwrap() = Some(pid);
+                    let mut current = found.lock().unwrap();
+                    if pid <= 1 || current.is_some() {
+                        continue;
+                    }
+                    *current = Some(pid);
                     *noted.lock().unwrap() = records()
                         .ok()
                         .and_then(|folder| record(&Live, &folder, pid));
@@ -607,7 +699,7 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
     let running = Running {
         id,
         tcp,
-        shell,
+        supervisor,
         hold,
         helper,
         record: record_path,
@@ -699,12 +791,40 @@ mod tests {
     }
 
     #[test]
+    fn slow_verification_is_cancelled_or_times_out_and_is_reaped() {
+        for cancel_early in [false, true] {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let started = Instant::now();
+            let timeout = if cancel_early {
+                let cancel = cancelled.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    cancel.store(true, Ordering::Release);
+                });
+                Duration::from_secs(5)
+            } else {
+                Duration::from_millis(50)
+            };
+            assert!(!verified(
+                Command::new("/bin/sleep").arg("4"),
+                started + timeout,
+                &cancelled
+            ));
+            assert!(started.elapsed() < Duration::from_secs(2));
+        }
+    }
+
+    #[test]
     fn an_unsigned_app_of_that_name_is_refused() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let app = folder.path().canonicalize()?.join(APP);
         std::fs::create_dir_all(app.join("Contents/MacOS"))?;
         std::fs::write(app.join(BINARY), "#!/bin/sh\n")?;
-        assert!(!signed(&app));
+        assert!(!signed(
+            &app,
+            Instant::now() + Duration::from_secs(2),
+            &AtomicBool::new(false)
+        ));
         Ok(())
     }
 
@@ -740,6 +860,10 @@ mod tests {
             .unwrap()
             .insert(server.port(), (0, std::process::id() as i32));
         assert!(UsbipDriver::connected(peer, server)?);
+        assert!(!UsbipDriver::connected(
+            (Ipv4Addr::UNSPECIFIED, peer.port()).into(),
+            server
+        )?);
         PEERS.0.lock().unwrap().remove(&server.port());
         Ok(())
     }
@@ -836,29 +960,65 @@ mod tests {
         Ok(())
     }
 
-    /// The watching shell with a stand-in for the helper: it must end the stand-in when the
+    #[test]
+    fn fake_owner() -> Result<()> {
+        let Some(script) = std::env::var_os("RUBYLIGHT_TEST_MAC_USB_STANDIN") else {
+            return Ok(());
+        };
+        supervise(
+            Command::new(script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()?,
+        )
+    }
+
+    /// The watching process with a stand-in for the helper: it must end the stand-in when the
     /// host's pipe closes, as it does when the host is killed.
     #[test]
     fn the_helper_ends_when_the_hosts_pipe_closes() -> Result<()> {
-        let folder = tempfile::tempdir()?;
-        let script = folder.path().join("helper");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\ntrap 'echo DETACH_BEGIN; exit 0' TERM\necho ATTACH_READY\nwhile :; do sleep 0.05; done\n",
-        )?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        let port = 1;
-        let (running, ready) = start(&script, 77, port, "1-1")?;
-        assert_eq!(ready.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
-        let helper = running.helper.lock().unwrap().unwrap();
-        assert!(Live.started(helper).is_some());
-        assert_eq!(PEERS.0.lock().unwrap().get(&port), Some(&(77, helper)));
-        let began = Instant::now();
-        running.end(Duration::from_secs(5));
-        assert!(began.elapsed() < Duration::from_secs(4));
-        assert!(Live.started(helper).is_none());
-        assert_eq!(PEERS.0.lock().unwrap().get(&port), None);
+        for ignores_term in [true, false] {
+            let folder = tempfile::tempdir()?;
+            let script = folder.path().join("helper");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ntrap '{}' TERM\necho ATTACH_READY\nwhile :; do sleep 0.05; done\n",
+                    if ignores_term { "" } else { "exit 0" }
+                ),
+            )?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+            let port = 1;
+            let mut owner = Command::new(std::env::current_exe()?);
+            owner
+                .args([
+                    "--exact",
+                    "input::usb_helper::tests::fake_owner",
+                    "--quiet",
+                    "--nocapture",
+                ])
+                .env("RUBYLIGHT_TEST_MAC_USB_STANDIN", &script);
+            let (mut running, ready) = start_command(&mut owner, 77, port)?;
+            assert_eq!(ready.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
+            let helper = running.helper.lock().unwrap().unwrap();
+            assert!(Live.started(helper).is_some());
+            assert_eq!(PEERS.0.lock().unwrap().get(&port), Some(&(77, helper)));
+            let began = Instant::now();
+            drop(running.hold.take());
+            // No help from Running::end, as when the host dies.
+            while running.supervisor.try_wait()?.is_none()
+                && began.elapsed() < Duration::from_secs(4)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let gone = Live.started(helper).is_none();
+            running.end(Duration::from_secs(1));
+            assert!(gone);
+            assert!(began.elapsed() < Duration::from_secs(4));
+            assert!(Live.started(helper).is_none());
+            assert_eq!(PEERS.0.lock().unwrap().get(&port), None);
+        }
         Ok(())
     }
 }

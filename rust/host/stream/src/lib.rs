@@ -39,6 +39,7 @@ pub mod nucleus;
 pub mod nvhttp;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
+pub mod outbound;
 pub mod pairing_approvals;
 pub mod pc_access;
 pub mod playnite;
@@ -92,7 +93,3 @@ pub mod webhooks;
 pub mod webrtc_bridge;
 pub mod win_bridge;
 pub mod workstation;
-
-/// Refusal shared by the browser stream, its guests and their capabilities.
-pub const MACOS_BROWSER_STREAM_UNAVAILABLE: &str =
-    "Streaming to a browser isn't available on macOS yet. Use Nightjar or Moonlight.";

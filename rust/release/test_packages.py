@@ -26,6 +26,15 @@ def rendered():
 
 
 class PackagesTest(unittest.TestCase):
+    def test_homebrew_only_when_the_mac_image_is_in_the_checksums(self):
+        files, digests = rendered()
+        cask = "homebrew/Casks/rubylight.rb"
+        self.assertNotIn(cask, files)
+        digests[f"rubylight-{VERSION}-macos-arm64.dmg"] = "ab" * 32
+        files = packages.rubylight(packages.Release(VERSION, digests, packages.REPOSITORY), "2026-12-21")
+        self.assertIn("ab" * 32, files[cask])
+        self.assertIn(f'version "{VERSION}"', files[cask])
+
     def test_a_setup_without_the_option_is_not_packaged(self):
         with self.assertRaisesRegex(ValueError, "--installed-by"):
             packages.rubylight(packages.Release("8.0.1", published(), packages.REPOSITORY), "2026-12-21")

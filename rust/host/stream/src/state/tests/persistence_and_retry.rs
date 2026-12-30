@@ -824,3 +824,18 @@ fn legacy_cleanup_workers_belong_to_one_host_and_release_it_while_sleeping() {
     drop(runtime);
     assert!(!second.host.legacy_cleanup_retry_running());
 }
+
+#[test]
+fn partial_codec_failure_retries_three_times_while_other_codecs_work() {
+    let warnings = Warnings::default();
+    let mut now = Instant::now();
+    let mut retry = CodecRetry::new(now);
+    for delay in [5, 10, 20] {
+        assert!(retry.completed(0x201, Some("no packets"), &warnings, now));
+        now += Duration::from_secs(delay);
+        assert!(!retry.due(now - Duration::from_millis(1), false));
+        assert!(retry.due(now, false));
+    }
+    assert!(!retry.completed(0x201, Some("no packets"), &warnings, now));
+    assert!(warnings.snapshot().is_empty());
+}

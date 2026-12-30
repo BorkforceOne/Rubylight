@@ -19,13 +19,20 @@ use objc2_core_video::{
     CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeightOfPlane,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferPool,
     CVPixelBufferUnlockBaseAddress, kCVImageBufferColorPrimaries_ITU_R_709_2,
-    kCVImageBufferColorPrimaries_SMPTE_C, kCVImageBufferColorPrimariesKey,
-    kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferTransferFunctionKey,
+    kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferColorPrimaries_SMPTE_C,
+    kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferTransferFunctionKey,
     kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-    kCVImageBufferYCbCrMatrixKey, kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey,
-    kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
-    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVImageBufferYCbCrMatrixKey, kCVPixelBufferHeightKey,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey,
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+    kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+    kCVPixelFormatType_444YpCbCr8BiPlanarFullRange,
+    kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange,
+    kCVPixelFormatType_444YpCbCr10BiPlanarFullRange,
+    kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange,
 };
 use objc2_video_toolbox::{
     VTPixelTransferSession, VTSessionSetProperty, kVTDownsamplingMode_Average,
@@ -51,6 +58,11 @@ pub(super) fn signal(matrix: Matrix) -> Signal {
                 primaries: kCVImageBufferColorPrimaries_SMPTE_C,
                 transfer: kCVImageBufferTransferFunction_ITU_R_709_2,
                 matrix: kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+            },
+            Matrix::Pq => Signal {
+                primaries: kCVImageBufferColorPrimaries_ITU_R_2020,
+                transfer: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
+                matrix: kCVImageBufferYCbCrMatrix_ITU_R_2020,
             },
             Matrix::Bt709 => Signal {
                 primaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
@@ -164,10 +176,15 @@ impl Converter {
             pool: Pool::new(
                 plan.width,
                 plan.height,
-                if plan.full_range {
-                    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-                } else {
-                    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                match (plan.yuv444, plan.ten_bit, plan.full_range) {
+                    (false, false, false) => kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                    (false, false, true) => kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                    (false, true, false) => kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                    (false, true, true) => kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+                    (true, false, false) => kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange,
+                    (true, false, true) => kCVPixelFormatType_444YpCbCr8BiPlanarFullRange,
+                    (true, true, false) => kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange,
+                    (true, true, true) => kCVPixelFormatType_444YpCbCr10BiPlanarFullRange,
                 },
             )?,
             plan,
@@ -225,8 +242,14 @@ impl Converter {
         if let Some(overlay) = overlay {
             overlay.validate([target.0, target.1])?;
         }
-        if image.pixel != Pixel::Bgra8 {
-            return Err(NotOnThisGpu("HDR pictures can't be encoded on macOS.".into()).into());
+        if image.pixel != Pixel::Bgra8
+            && !(image.pixel == Pixel::Rgba10Pq
+                && self.plan.matrix == Matrix::Pq
+                && image.pixel_buffer().is_some())
+        {
+            return Err(
+                NotOnThisGpu("The captured colours do not match the video format.".into()).into(),
+            );
         }
         let (_, _, width, height) = display_policy::letterbox((image.width, image.height), target);
         let letterboxed = (width, height) != target;
@@ -276,8 +299,12 @@ impl Converter {
         });
         self.panel.draw(
             overlay,
-            self.plan.matrix,
-            self.plan.full_range,
+            panel::Format {
+                matrix: self.plan.matrix,
+                full_range: self.plan.full_range,
+                ten_bit: self.plan.ten_bit,
+                yuv444: self.plan.yuv444,
+            },
             luma,
             chroma,
         );

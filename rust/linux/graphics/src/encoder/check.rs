@@ -33,8 +33,18 @@ impl SharedDevice {
 
 /// What a stream reports when VA-API does not start on an AMD GPU.
 pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
+    let os = crate::host_diag::cached().os.as_deref().unwrap_or_default();
+    let driver = if os.starts_with("Fedora") {
+        "Mesa with codec support (mesa-va-drivers-freeworld from RPM Fusion)"
+    } else if os.starts_with("openSUSE") {
+        "Mesa-libva with codec support"
+    } else if os.starts_with("Ubuntu") || os.starts_with("Debian") {
+        "mesa-va-drivers"
+    } else {
+        "Mesa with VA-API support"
+    };
     error.context(format!(
-        "the VA-API encoder could not start on {adapter}. Check that libva-mesa-driver is installed and that this user may open the GPU's render node, or select another codec on the device"
+        "the VA-API encoder could not start on {adapter}. Check that {driver} is installed and that this user may open the GPU's render node, or select another codec on the device"
     ))
 }
 /// What a stream reports when NVENC does not start on `adapter`.

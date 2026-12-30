@@ -1,6 +1,7 @@
 // The console in the reader's language. The English text is the key: a build step
 // (i18n/transform.mjs) wraps the texts written in the sources in the lookups below, so the
 // sources stay plain English and a text without a translation shows in English.
+import { macHost } from './host-platform';
 import { textId } from './text-id';
 
 /** A translation, or its plural forms for a text with a count. */
@@ -143,12 +144,40 @@ const fill = (text: string, args?: Args): string =>
 /** The key without the sense a text with several meanings carries ("Open##verb"). */
 const english = (key: string): string => key.replace(/##\w+$/, '');
 
+// Use the English key to identify the host, even when the translation puts the
+// noun first or drops the article. Leave mixed references and client PCs alone.
+const HOST_PC = /\b(?:[Tt]his|[Tt]he|[Yy]our|local|[Ll]ock|[Kk]eep|on|at|for|Re-check) PC\b|\bPC (?=name|details|audio|checks|commands|monitors|status|folders|playback|primary|surround)/g;
+
+function hostWording(key: string, text: string): string {
+  if (!macHost || !/\bPC\b/.test(key)) return text;
+  if (/\b(?:client|another|other|different|remote) PC\b/i.test(key) || /\bPCs?\b/.test(key.replace(HOST_PC, ''))) return text;
+  if (current === 'ko') {
+    // Korean particles depend on the final sound of the preceding word.
+    const particle: Record<string, string> = { 가: '이', 를: '을', 와: '과', 는: '은', 로: '으로', 나: '이나' };
+    return text.replace(/\bPC([가를와는로나]?)/g, (_, suffix) => 'Mac' + (particle[suffix] ?? suffix));
+  }
+  if (current === 'pl') {
+    const noun: Record<string, string> = { komputer: 'Mac', komputerze: 'Macu', komputera: 'Maca', komputerem: 'Makiem', komputerowi: 'Macowi' };
+    return text.replace(/\bkomputer(?:ze|a|em|owi)?\b/gi, word => noun[word.toLowerCase()]!);
+  }
+  if (current === 'tr') {
+    const suffix: Record<string, string> = {
+      da: 'te', de: 'te', daki: 'teki', deki: 'teki', ın: 'in', nin: 'in', ı: 'i', yi: 'i', a: 'e', dan: 'ten', la: 'le',
+    };
+    return text.replace(/\b(?:[Bb]ilgisayar|PC[’']?)(\p{L}*)/gu,
+      (word, ending) => !ending ? 'Mac' : suffix[ending] ? 'Mac’' + suffix[ending] : word);
+  }
+  if (current.startsWith('zh')) return text.replace(/电脑|電腦/g, 'Mac').replace(/(\p{Script=Han})Mac/gu, '$1 Mac').replace(/Mac(?=\p{Script=Han})/gu, 'Mac ');
+  return text.replace(/\bPC\b|\bPCs\b|ПК/g, word => word === 'PCs' ? 'Macs' : 'Mac');
+}
+
 /** A text in the reader's language. */
 export function t(key: string, args?: Args): string {
   const found = file?.texts[textId(key)];
-  if (typeof found !== 'string') return fill(english(key), args);
-  if (!args) origins.set(found, english(key));
-  return fill(found, args);
+  const template = typeof found === 'string' ? found : english(key);
+  const text = hostWording(key, template);
+  if (!args && (typeof found === 'string' || text !== template)) origins.set(text, english(key));
+  return fill(text, args);
 }
 
 /** A text with a count: `one` says whether English takes the singular; the key holds both forms. */
@@ -156,10 +185,10 @@ export function tn(one: boolean, count: unknown, key: string, args?: Args): stri
   const forms = file?.texts[textId(key)];
   if (forms && typeof forms === 'object') {
     const form = forms[plurals!.select(Number(count) || 0)] ?? forms.other;
-    if (form) return fill(form, args);
+    if (form) return fill(hostWording(key, form), args);
   }
   const [single, many] = english(key).split(' || ');
-  return fill((one ? single : many) ?? key, args);
+  return fill(hostWording(key, (one ? single : many) ?? key), args);
 }
 
 /** A number written with `toFixed`, with the language's decimal sign. */
@@ -221,7 +250,7 @@ export function hostText(message: string): string {
   if (known !== undefined) return known;
   const said = message.trim();
   const exact = file.texts[textId(said)];
-  let words = typeof exact === 'string' ? exact : message;
+  let words = typeof exact === 'string' ? hostWording(said, exact) : message;
   if (words === message) {
     patterns ??= file.host.map(([from, to]) => {
       const names: string[] = [];
@@ -234,7 +263,7 @@ export function hostText(message: string): string {
         // A value right behind another one is left out or goes on with the sentence: ", or choose stereo".
         return index > 1 && !parts[index - 1] ? '((?:(?:[,:;]| \\()[\\s\\S]*?)?)' : '([\\s\\S]*?)';
       }).join('');
-      return { test: new RegExp(`^${body}$`), start: parts[0]!, to, names };
+      return { test: new RegExp(`^${body}$`), start: parts[0]!, to: hostWording(from, to), names };
     });
     for (const pattern of patterns) {
       const match = said.startsWith(pattern.start) ? said.match(pattern.test) : null;

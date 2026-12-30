@@ -362,6 +362,15 @@ impl BackendState {
     }
 
     fn deliver_key(&mut self, code: Key, extended: bool, down: bool) -> Result<()> {
+        let transport = match (code, extended) {
+            (Key::Virtual(0xb3), _) | (Key::Scan(0x22), true) => Some(16),
+            (Key::Virtual(0xb0), _) | (Key::Scan(0x19), true) => Some(17),
+            (Key::Virtual(0xb1), _) | (Key::Scan(0x10), true) => Some(18),
+            _ => None,
+        };
+        if let Some(key) = transport {
+            return self.sink.post(&PostedEvent::Media { key, down });
+        }
         let keycode = mac_keycode(code, extended).with_context(|| {
             format!("client key ({code:?}, extended={extended}) has no macOS mapping")
         })?;

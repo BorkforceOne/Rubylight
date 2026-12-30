@@ -1,0 +1,1 @@
+- Rubylight remembers a successful PyroWave check at the Windows sign-in screen until the graphics card, driver or Rubylight version changes.

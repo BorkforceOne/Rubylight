@@ -46,7 +46,7 @@ pub(crate) trait Http {
 /// fifteen in all, and at most 16 MiB read.
 struct Web;
 static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
-    reqwest::Client::builder()
+    crate::outbound::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(15))

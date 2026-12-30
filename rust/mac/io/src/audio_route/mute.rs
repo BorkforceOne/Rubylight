@@ -5,13 +5,16 @@ use crate::core_audio::{Output, Outputs};
 use anyhow::{Context, Result};
 use butterpollo_session::state::recovery as hooks;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub(super) const JOURNAL: &str = "audio-recovery.json";
 
 /// What this host changed. Devices go by the name that survives a reconnect.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 struct Journal {
     muted: Vec<String>,
     moved: Option<Moved>,
@@ -23,11 +26,15 @@ struct Moved {
     to: String,
 }
 impl Journal {
-    fn read(directory: &Path) -> Self {
-        std::fs::read(directory.join(JOURNAL))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    fn read(directory: &Path) -> Result<Option<Self>> {
+        let bytes = match std::fs::read(directory.join(JOURNAL)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).context("could not read the sound recovery file"),
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .context("invalid sound recovery file; leaving it and the outputs unchanged")
     }
     fn save(&self, directory: &Path) -> Result<()> {
         let path = directory.join(JOURNAL);
@@ -73,7 +80,7 @@ impl Mute {
         let Some(default) = outputs.iter().find(|output| output.default) else {
             return Ok(Heard::No);
         };
-        let mut journal = Journal::read(&self.directory);
+        let mut journal = Journal::read(&self.directory)?.unwrap_or_default();
         if journal
             .moved
             .as_ref()
@@ -132,11 +139,30 @@ impl Mute {
     }
     /// Puts back what the host changed. A device that is away stays noted until it is back.
     pub(super) fn release(directory: &Path, devices: &dyn Outputs) -> Result<()> {
-        if !directory.join(JOURNAL).exists() {
+        Self::release_with(directory, devices, std::thread::sleep)
+    }
+
+    fn release_with(
+        directory: &Path,
+        devices: &dyn Outputs,
+        mut wait: impl FnMut(Duration),
+    ) -> Result<()> {
+        let Some(mut journal) = Journal::read(directory)? else {
             return Ok(());
+        };
+        let mut outputs = devices.outputs()?;
+        if let Some(moved) = &journal.moved {
+            // A killed host may have submitted set_default without observing it.
+            // Keep the journal and the stand-in's mute until Core Audio has had
+            // the same settling time as a live switch. A third output wins at once.
+            for _ in 0..10 {
+                if !outputs.iter().any(|o| o.default && o.uid == moved.from) {
+                    break;
+                }
+                wait(crate::core_audio::DEFAULT_WAIT / 10);
+                outputs = devices.outputs()?;
+            }
         }
-        let mut journal = Journal::read(directory);
-        let outputs = devices.outputs()?;
         let mut failed = None;
         // The default first, so nothing sounds on the stand-in as its mute goes.
         if let Some(moved) = &journal.moved {
@@ -153,7 +179,20 @@ impl Mute {
                 journal.moved = None;
             }
         }
-        failed = unmute(&mut journal, &outputs, devices, None).or(failed);
+        // A connected device can reject a write transiently without emitting
+        // another device notification. Retry just the remaining writes. Missing
+        // devices stay journaled for PendingRestoreWatch without delaying exit.
+        let mut unmute_error = unmute(&mut journal, &outputs, devices, None);
+        for delay in [10, 50, 250] {
+            if unmute_error.is_none() {
+                break;
+            }
+            journal.save(directory)?;
+            wait(Duration::from_millis(delay));
+            outputs = devices.outputs()?;
+            unmute_error = unmute(&mut journal, &outputs, devices, None);
+        }
+        failed = unmute_error.or(failed);
         journal.save(directory)?;
         failed.map_or(Ok(()), Err)
     }
@@ -252,6 +291,51 @@ mod tests {
     const HEADSET: Device = ("headset", false, Some(false), true);
 
     #[test]
+    fn a_profile_without_the_lease_cannot_undo_the_owner_or_change_a_new_default() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let devices = Fake::new("tv", &[SPEAKERS, TV, HEADSET]);
+        let owner = Mute::new(folder.path());
+        owner.hold(&devices).unwrap();
+        std::fs::copy(folder.path().join(JOURNAL), other.path().join(JOURNAL)).unwrap();
+        let refused = super::super::Active {
+            mute: Mute::new(other.path()),
+            guard: None,
+            routes: Default::default(),
+            heard: Heard::Yes,
+        };
+        refused.release(&devices).unwrap();
+        assert!(devices.is_muted("speakers"));
+        assert!(other.path().join(JOURNAL).exists());
+        devices.play_on("headset");
+        // Host killed before another maintenance pass.
+        Mute::release(folder.path(), &devices).unwrap();
+        assert_eq!(*devices.default.lock().unwrap(), "headset");
+        assert!(!devices.is_muted("speakers"));
+        refused.release(&devices).unwrap();
+        assert!(other.path().join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn unreadable_recovery_blocks_both_changes_and_cleanup() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(JOURNAL);
+        let devices = Fake::new("speakers", &[SPEAKERS]);
+        for bytes in ["{", "{}", r#"{"muted":[],"future":1}"#] {
+            std::fs::write(&file, bytes).unwrap();
+            assert!(Mute::new(folder.path()).hold(&devices).is_err());
+            assert!(!devices.is_muted("speakers"));
+            assert!(Mute::release(folder.path(), &devices).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes);
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(Mute::new(folder.path()).hold(&devices).is_err());
+        assert!(Mute::release(folder.path(), &devices).is_err());
+        assert!(file.is_dir());
+    }
+
+    #[test]
     fn the_speakers_are_muted_for_the_stream_and_given_back() {
         let folder = tempfile::tempdir().unwrap();
         let (devices, mute) = (
@@ -316,6 +400,60 @@ mod tests {
         Mute::release(folder.path(), &devices).unwrap();
         assert!(!devices.is_muted("headset"));
         assert!(!folder.path().join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn release_waits_for_a_late_switch_but_never_overrides_another_choice() -> Result<()> {
+        for target in ["speakers", "headset", "tv"] {
+            let folder = tempfile::tempdir()?;
+            let devices = Fake::new("tv", &[TV, HEADSET, SPEAKERS]);
+            Mute::new(folder.path()).hold(&devices)?;
+            devices.play_on("tv");
+            let mut polls = 0;
+            Mute::release_with(folder.path(), &devices, |_| {
+                assert!(devices.is_muted("speakers"));
+                assert!(
+                    Journal::read(folder.path())
+                        .unwrap()
+                        .unwrap()
+                        .moved
+                        .is_some()
+                );
+                polls += 1;
+                if polls == 2 {
+                    devices.play_on(target);
+                }
+            })?;
+            assert_eq!(polls, if target == "tv" { 10 } else { 2 });
+            assert_eq!(
+                *devices.default.lock().unwrap(),
+                if target == "headset" { "headset" } else { "tv" }
+            );
+            assert!(!devices.is_muted("speakers"));
+            assert!(!folder.path().join(JOURNAL).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn one_failed_unmute_is_retried_without_a_device_event() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let devices = Fake::new("speakers", &[SPEAKERS]);
+        Mute::new(folder.path()).hold(&devices)?;
+        devices.change("speakers", |d| d.2 = None);
+        let mut attempts = 0;
+        Mute::release_with(folder.path(), &devices, |_| {
+            assert_eq!(
+                Journal::read(folder.path()).unwrap().unwrap().muted,
+                ["speakers"]
+            );
+            attempts += 1;
+            devices.change("speakers", |d| d.2 = Some(true));
+        })?;
+        assert_eq!(attempts, 1);
+        assert!(!devices.is_muted("speakers"));
+        assert!(!folder.path().join(JOURNAL).exists());
+        Ok(())
     }
 
     #[test]

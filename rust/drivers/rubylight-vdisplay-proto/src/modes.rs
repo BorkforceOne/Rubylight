@@ -222,6 +222,30 @@ pub fn with_game_sizes(mut modes: Vec<Mode>) -> Vec<Mode> {
     if w > h && w.is_multiple_of(16) && w / 16 * 10 < h {
         add(w / 2, w / 16 * 5);
     }
+    // 2026-12-30: append classic fullscreen sizes after every existing
+    // mode. One 60 Hz timing per new size keeps enumeration short. An
+    // exact full-height 4:3 image needs a whole number of 4x3 blocks.
+    let full_height = (h / 3).saturating_mul(4);
+    for (width, height) in [
+        (800, 600),
+        (1024, 768),
+        (1280, 960),
+        (1600, 1200),
+        (full_height, h),
+    ] {
+        if width <= w
+            && height <= h
+            && height >= 600
+            && height.is_multiple_of(6)
+            && !modes.iter().any(|m| (m.width, m.height) == (width, height))
+        {
+            modes.push(Mode {
+                width,
+                height,
+                refresh_mhz: vec![60_000],
+            });
+        }
+    }
     modes
 }
 
@@ -424,6 +448,36 @@ mod tests {
         let list = with_game_sizes(advertised_modes(mode(3840, 2160, &[240_000]), &[]));
         assert_eq!(list.iter().filter(|m| m.width == 1920).count(), 1);
         assert_eq!(list[2], mode(1920, 1080, &[60_000, 120_000]));
+    }
+
+    #[test]
+    fn classic_modes_fit_once_after_existing_modes_without_changing_the_preference() {
+        for (w, h) in [
+            (1920, 1080),
+            (2560, 1440),
+            (3840, 2160),
+            (1600, 1200),
+            (1280, 720),
+        ] {
+            let original = advertised_modes(mode(w, h, &[120_000]), &[]);
+            let list = with_game_sizes(original.clone());
+            assert!(list.starts_with(&original));
+            for size in [
+                (800, 600),
+                (1024, 768),
+                (1280, 960),
+                (1600, 1200),
+                (h / 3 * 4, h),
+            ] {
+                let found = list.iter().filter(|m| (m.width, m.height) == size).count();
+                assert_eq!(
+                    found,
+                    usize::from(size.0 <= w && size.1 <= h),
+                    "{w}x{h}: {size:?}"
+                );
+            }
+            assert_eq!(with_game_sizes(list.clone()), list);
+        }
     }
 
     #[test]

@@ -581,6 +581,8 @@ impl Drop for Prepared {
     fn drop(&mut self) {
         self.machine.mark_restored();
         butterpollo_win_io::input::on_input_desktop(|| {
+            #[cfg(windows)]
+            let _ = super::game_windows::remember(self);
             self._profile.take();
             let remains = (self.display.take(), self._activation.take());
             match self._arrangement.take() {

@@ -63,7 +63,7 @@
   /** Who decides a setting for this game on `device`, the deciding layer first (override-cascade.ts). */
   function layersOf(device: string): Layer[] {
     const client = clients.find((known) => known.uuid === device);
-    const appValues = gameLayer(draft.app);
+    const appValues = gameLayer(draft.app, client?.virtual_display_mode);
     return [
       { id: 'pair', name: 'This game, this device', values: layerValues(record(record(record(draft.app['device-overrides'])?.[device])?.[CONFIG_KEY])) },
       { id: 'app', name: 'This game', values: appValues },

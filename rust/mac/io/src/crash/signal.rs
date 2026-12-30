@@ -1,7 +1,10 @@
 //! Only async-signal-safe system calls and bounded stack storage after a fault.
 //! Record the module and file offset without unwinding or taking the loader lock.
 use super::{CRASHED, PATH};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 
 fn write(fd: i32, mut bytes: &[u8]) {
     while !bytes.is_empty() {
@@ -14,13 +17,6 @@ fn write(fd: i32, mut bytes: &[u8]) {
     }
 }
 
-/// The start of dyld's record of what is loaded, `dyld_all_image_infos`.
-#[repr(C)]
-struct AllImages {
-    version: u32,
-    count: u32,
-    images: *const Image,
-}
 /// `mach_header_64`.
 #[repr(C)]
 struct Header {
@@ -32,42 +28,58 @@ struct Header {
     flags: u32,
     reserved: u32,
 }
-#[repr(C)]
+// dyld invokes the add callback for existing images too. Each slot is published once,
+// never reused or freed. A signal may interrupt either callback at any instruction.
 struct Image {
-    header: *const Header,
-    path: *const libc::c_char,
-    modified: usize,
+    start: usize,
+    size: usize,
+    name: Box<[u8]>,
+    loaded: AtomicBool,
 }
-#[repr(C)]
-#[derive(Default)]
-struct DyldInfo {
-    address: u64,
-    size: u64,
-    format: i32,
-}
-unsafe extern "C" {
-    static mach_task_self_: libc::mach_port_t;
-    fn task_info(task: libc::mach_port_t, flavor: u32, out: *mut i32, count: *mut u32) -> i32;
-}
-static IMAGES: AtomicPtr<AllImages> = AtomicPtr::new(std::ptr::null_mut());
 
-/// Finds dyld's record while asking is still safe. It stays where it is for the process' life.
-fn find_images() {
-    const TASK_DYLD_INFO: u32 = 17;
-    let mut info = DyldInfo::default();
-    // The kernel counts the structure without its padding.
-    let mut count = 5;
-    // SAFETY: the out-pointers are live and the count is what fits.
-    let result = unsafe {
-        task_info(
-            mach_task_self_,
-            TASK_DYLD_INFO,
-            (&raw mut info).cast(),
-            &mut count,
-        )
+const LIMIT: usize = 2048;
+static IMAGES: [OnceLock<Image>; LIMIT] = [const { OnceLock::new() }; LIMIT];
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" {
+    fn _dyld_register_func_for_add_image(callback: extern "C" fn(*const Header, isize));
+    fn _dyld_register_func_for_remove_image(callback: extern "C" fn(*const Header, isize));
+}
+
+extern "C" fn added(header: *const Header, _: isize) {
+    let Some(slot) = IMAGES.get(NEXT.fetch_add(1, Ordering::Relaxed)) else {
+        return;
     };
-    if result == 0 {
-        IMAGES.store(info.address as *mut AllImages, Ordering::Release);
+    // SAFETY: dyld keeps the image loaded throughout this callback. Copy the name now.
+    unsafe {
+        let mut info: libc::Dl_info = std::mem::zeroed();
+        if libc::dladdr(header.cast(), &mut info) == 0 || info.dli_fname.is_null() {
+            return;
+        }
+        let path = std::ffi::CStr::from_ptr(info.dli_fname).to_bytes();
+        let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
+        if name.is_empty()
+            || name.len() > 255
+            || !name
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(b))
+        {
+            return;
+        }
+        let _ = slot.set(Image {
+            start: header as usize,
+            size: code_size(header),
+            name: name.into(),
+            loaded: AtomicBool::new(true),
+        });
+    }
+}
+
+extern "C" fn removed(header: *const Header, _: isize) {
+    for image in IMAGES.iter().filter_map(OnceLock::get) {
+        if image.start == header as usize {
+            image.loaded.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -95,50 +107,24 @@ unsafe fn code_size(header: *const Header) -> usize {
 
 /// Writes the name of the image that contains the interrupted instruction and the offset in it.
 /// Paths and absolute addresses never go into the report.
-fn record_place(fd: i32, ip: usize) {
-    let all = IMAGES.load(Ordering::Acquire);
-    if all.is_null() {
+fn record_place(fd: i32, ip: usize, images: &[OnceLock<Image>]) {
+    for image in images.iter().filter_map(OnceLock::get) {
+        let Some(mut offset) = ip.checked_sub(image.start) else {
+            continue;
+        };
+        if offset >= image.size || !image.loaded.load(Ordering::Acquire) {
+            continue;
+        }
+        let mut hex = [0; size_of::<usize>() * 2];
+        for digit in hex.iter_mut().rev() {
+            *digit = b"0123456789abcdef"[offset & 15];
+            offset >>= 4;
+        }
+        write(fd, &image.name);
+        write(fd, b" ");
+        write(fd, &hex);
+        write(fd, b"\n");
         return;
-    }
-    // SAFETY: dyld's record is live. Its list is null while dyld changes it, and there is no
-    // lock to take that the interrupted thread could not hold itself.
-    unsafe {
-        let images = (&raw const (*all).images).read_volatile();
-        if images.is_null() {
-            return;
-        }
-        for index in 0..(*all).count as usize {
-            let image = &*images.add(index);
-            let start = image.header as usize;
-            if image.path.is_null()
-                || start == 0
-                || ip < start
-                || ip - start >= code_size(image.header)
-            {
-                continue;
-            }
-            let path = std::ffi::CStr::from_ptr(image.path).to_bytes();
-            let name = path.rsplit(|&b| b == b'/').next().unwrap_or_default();
-            if name.is_empty()
-                || name.len() > 255
-                || !name
-                    .iter()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(b))
-            {
-                return;
-            }
-            let mut offset = ip - start;
-            let mut hex = [0; size_of::<usize>() * 2];
-            for digit in hex.iter_mut().rev() {
-                *digit = b"0123456789abcdef"[offset & 15];
-                offset >>= 4;
-            }
-            write(fd, name);
-            write(fd, b" ");
-            write(fd, &hex);
-            write(fd, b"\n");
-            return;
-        }
     }
 }
 
@@ -172,7 +158,7 @@ extern "C" fn crashed(signal: i32, _: *mut libc::siginfo_t, context: *mut libc::
                 let ip = (*state).__ss.__pc as usize;
                 #[cfg(target_arch = "x86_64")]
                 let ip = (*state).__ss.__rip as usize;
-                record_place(fd, ip);
+                record_place(fd, ip, &IMAGES);
                 libc::close(fd);
             }
         }
@@ -187,7 +173,14 @@ extern "C" fn crashed(signal: i32, _: *mut libc::siginfo_t, context: *mut libc::
 }
 
 pub(super) fn watch(signals: &[i32]) -> std::io::Result<()> {
-    find_images();
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        // SAFETY: these callbacks live for the lifetime of the process.
+        unsafe {
+            _dyld_register_func_for_remove_image(removed);
+            _dyld_register_func_for_add_image(added);
+        }
+    });
     // SAFETY: action is filled before the call. The handler lives for the process.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
@@ -200,4 +193,31 @@ pub(super) fn watch(signals: &[i32]) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn interrupted_image_changes_do_not_block_or_attribute_a_reused_address() {
+    use std::{
+        io::{Read, Seek},
+        os::fd::AsRawFd,
+    };
+    let mut log = tempfile::tempfile().unwrap();
+    let images = [OnceLock::new(), OnceLock::new()];
+    for (i, name) in ["old", "new"].into_iter().enumerate() {
+        let image = images[i].get_or_init(|| {
+            record_place(log.as_raw_fd(), 0x103, &images);
+            Image {
+                start: 0x100,
+                size: 8,
+                name: name.as_bytes().into(),
+                loaded: AtomicBool::new(true),
+            }
+        });
+        record_place(log.as_raw_fd(), 0x103, &images);
+        image.loaded.store(false, Ordering::Release);
+    }
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert_eq!(text, "old 0000000000000003\nnew 0000000000000003\n");
 }

@@ -34,6 +34,8 @@ fn to_wire_status(snap: CurtainSnapshot) -> PrivacyCurtainStatus {
         emergency_dismissed: snap.emergency_dismissed,
         can_toggle: snap.can_toggle,
         monitors_covered: snap.monitors_covered,
+        monitors_total: Some(snap.monitors_total),
+        coverage_complete: Some(snap.coverage_complete),
     }
 }
 

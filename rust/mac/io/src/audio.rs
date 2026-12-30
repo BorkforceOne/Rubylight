@@ -96,6 +96,7 @@ impl Inbox {
 /// Everything the Mac plays, mixed to the channels the stream has.
 pub struct Loopback {
     _capture: Option<capture::Capture>,
+    application: Option<AudioProcess>,
     inbox: Arc<Inbox>,
     /// The other half of the exchange with the callback queue, so neither side allocates.
     taken: Vec<f32>,
@@ -126,7 +127,7 @@ impl Loopback {
         trace: bool,
     ) -> Result<Self> {
         let mut loopback = Self::detached(output_channels, output_rate, trace)?;
-        loopback._capture = Some(capture::Capture::open(loopback.inbox.clone())?);
+        loopback._capture = Some(capture::Capture::open(loopback.inbox.clone(), None)?);
         Ok(loopback)
     }
     fn detached(output_channels: usize, output_rate: u32, trace: bool) -> Result<Self> {
@@ -136,6 +137,7 @@ impl Loopback {
         resampler.preallocate_drift_table();
         Ok(Self {
             _capture: None,
+            application: None,
             inbox: Arc::new(Inbox::new(trace)),
             taken: Vec::with_capacity(Inbox::LIMIT),
             mixed: Vec::new(),
@@ -147,11 +149,22 @@ impl Loopback {
             drained: None,
         })
     }
+    pub fn for_application(process: AudioProcess, channels: usize, rate: u32) -> Result<Self> {
+        ensure!(process.alive(), "game exited before capture");
+        let mut capture = Self::detached(channels, rate, false)?;
+        capture._capture = Some(capture::Capture::open(
+            capture.inbox.clone(),
+            Some(process.identity.pid),
+        )?);
+        ensure!(process.alive(), "game changed during audio setup");
+        capture.application = Some(process);
+        Ok(capture)
+    }
     pub fn process_identity(&self) -> Option<Identity> {
-        None
+        self.application.as_ref().map(|p| p.identity)
     }
     pub fn current(&self) -> bool {
-        true
+        self.application.as_ref().is_none_or(AudioProcess::alive)
     }
     pub fn continue_from(&mut self, _old: &mut Self) -> bool {
         false
@@ -237,6 +250,7 @@ impl Loopback {
     }
     /// As [`Self::read`], into `out` (emptied first): whether a whole packet was there.
     pub fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> Result<bool> {
+        ensure!(self.current(), "game audio process ended");
         self.drain_pending();
         {
             let waiting = self.inbox.lock();

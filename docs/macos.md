@@ -1,48 +1,88 @@
 # Stream from a Mac
 
-Rubylight runs on a Mac and streams its desktop and games to Nightjar or Moonlight. There is no
-package yet: build it and start it yourself. It was made and tried on one Mac, a Mac mini with an M6
-and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
-[Experimental](hardware-matrix.md) for now.
+Rubylight streams your desktop and games to Nightjar, Moonlight or a web browser. The app requires an
+Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before you stream.
+
+[Karan Misra](https://github.com/kidoman) wrote the Mac host.
 
 | Works | Not yet |
 | --- | --- |
-| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder | HDR and 10-bit, PyroWave. AV1 needs a Mac that can encode it, which the M6 can't |
-| A virtual display in your device's own size and refresh rate | Hiding the picture from the Mac's own screen |
-| Sound in stereo, with the Mac's speakers muted meanwhile | Surround, sound of one game only, microphone |
+| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder. AV1 on a Mac that can encode it, which the M5 and M6 can't | PyroWave |
+| 10-bit color, full color (4:4:4) and HDR from an HDR screen | HDR on a virtual display |
+| A virtual display in your device's own size and refresh rate, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
+| System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
-| Steam, Epic, GOG and local games in the library | Work, clips, streams to a browser, updates, power controls |
+| Steam, Epic, GOG, Heroic and local games in the library | Work |
+| Browser play, clips, instant replay and manual pause and play | Browser surround sound |
 
-## Build and start
+In the console, open Stream to play in a browser. The codec choices depend on what the browser
+can decode. Enable instant replay in Settings before saving a clip. Troubleshoot has crash reports,
+and Help offers a support bundle with names and addresses removed.
 
-You need Xcode's command line tools, [Rust](https://rustup.rs), Python 3, Node.js and Homebrew's Opus
-(`brew install opus`). In a copy of the repository:
+For CrossOver or Game Porting Toolkit, add the folder containing your games’ Mac app launchers
+to the library. Rubylight opens the app wrappers and leaves the choice of Wine settings to them.
+A Windows executable alone does not tell Rubylight which bottle to use.
 
-```sh
-python3 tools/dev.py cargo -- build --release -p butterpollo --bin butterpollo
-(cd rust/web && npm ci && RUBYLIGHT_TARGET=macos npm run build)
-```
+## Install and start
 
-The first command prints its target folder. Start `release/butterpollo` from there, as the user whose
-desktop you want to stream and never with `sudo`:
+1. Download the **macos-arm64.dmg** and its **.sha256** file from the
+   [Rubylight releases](https://github.com/RamazanKara/Rubylight/releases). Open the image,
+   drag Rubylight to **Applications**, eject the image and open the installed copy.
+2. Rubylight is signed by the project. Apple has not notarized it. If macOS says Apple cannot
+   verify that Rubylight is free of malware, click **Done**. Only for a download you trust,
+   go to **System Settings → Privacy & Security → Security**, find Rubylight and click
+   **Open Anyway**. Confirm and enter your Mac login password if asked.
+   [Apple says](https://support.apple.com/guide/mac-help/mh40616/mac) the button stays for
+   about an hour after you try to open the app. Stop if macOS reports damage or malware.
+3. The console opens in your browser. Set a password and pair a device. Rubylight lives in
+   the menu bar. Use **Open Rubylight** to return to the console and **Notifications** to
+   allow pairing requests and problem alerts.
+4. Choose **Start at login** in the menu if you want Rubylight whenever you sign in.
+   If macOS asks, allow it in **Login Items**. A background start opens no setup windows.
+   Rubylight retries a crashed host up to three times in a minute. Choosing **Quit** stops it.
 
-```sh
-<target folder>/release/butterpollo --assets rust/web/dist --no-tray
-```
-
-Then open <https://localhost:47990>, set a password and pair your device.
+To build from source, see [Build and sign Rubylight](../packaging/macos/README.md).
 
 ## Permissions
 
-macOS asks for both when the first stream starts. Allow them in **System Settings, Privacy &
-Security**, for the app you started Rubylight from (such as Terminal):
+Only devices you pair can receive a stream. Choose **Review permissions** in the Rubylight menu.
 
-- **Screen & System Audio Recording**, for the picture and the sound. Restart Rubylight afterwards.
-- **Accessibility**, for keyboard and mouse.
+- **Screen & System Audio Recording** shares your whole desktop, including notifications, and system
+  sound. You can set up the host and pair without it, but you need it to stream.
+- **Accessibility** lets paired devices use your keyboard and mouse, including opening apps
+  and changing files. Choose **Watch only** to keep picture and sound without granting control.
+  If both keyboard and mouse are off, Rubylight skips this step.
 
-Home in the console says when one is missing. A Mac that nobody has signed in to since it started
-can't stream.
+The buttons open **System Settings → Privacy & Security**. Turn on Rubylight in the relevant list.
+If it is missing, drag it in from Finder or use **+**. You can turn access off there at any time.
+Rubylight checks for changes for five minutes and restarts after setup. If you grant access later,
+choose **Restart Rubylight**. Home reports missing screen access separately from missing input.
+
+Before leaving the Mac unattended, try a short stream. macOS may ask you to confirm screen access
+again. Respond on the Mac. The host cannot answer for you.
+
+## Update or go back
+
+Choose **Check for updates** from the menu, or open **Settings → This Mac → Updates**. Install now
+ends streams. Install when idle waits until streams and apps have stopped. The host checks the
+GitHub download and signing certificate, then restarts. Settings and pairings stay in your profile.
+To go back, quit Rubylight and replace it with the copy in the **Rubylight Previous** folder beside
+the app. Delete old backup folders when you no longer need them.
+
+If the folder is read-only, download the new image and replace the old app in Finder. Same-signer
+updates are designed to retain permissions. An ad hoc test build has a separate identity and needs
+a manual install. Moving to a future Apple Developer ID release changes the identity too. Expect
+to grant Screen Recording and Accessibility again on the Mac.
+
+## Remove
+
+Turn off **Start at login**, choose **Quit Rubylight**, and move Rubylight and any previous copies
+to the Trash. If you already deleted the app with login enabled, use **Go → Go to Folder** in Finder
+to open `~/Library/LaunchAgents` and remove `io.github.ramazankara.rubylight.plist`.
+Remove Rubylight from both permission lists. To erase settings and pairings as well,
+use **Go → Go to Folder** in Finder to open `~/Library/Application Support` and remove only the
+`Rubylight` folder.
 
 ## Screen and sound
 
@@ -53,6 +93,41 @@ field are on it. Your own arrangement returns when the stream ends.
 Sound plays on your device and the Mac is quiet. The Mac can't mute most monitors and TVs: Rubylight
 then moves sound to the Mac's own speakers, muted, and back to the monitor after the stream. To hear it
 in both places, turn on **Keep PC audio playing**.
+
+**Game only** sends sound from the launched application. A game that plays sound in a separate
+helper may be silent. Other apps stay out of the stream even while the game starts or exits.
+
+With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**.
+Click a black screen to dismiss it. The windows disappear when the stream or host ends. The
+curtain leaves the Mac unlocked. It cannot cover the physical display being captured,
+a mirrored copy, or system screens such as the login window. Choose **Require full monitor
+coverage** to end the stream if a monitor stays uncovered for three seconds. This also applies
+when someone clicks to dismiss the curtain.
+
+## Clipboard and input
+
+Allow clipboard sharing only for trusted devices. macOS can ask for pasteboard access the first
+time. For automatic sharing, allow access in System Settings. If access is set to Ask or Deny,
+Rubylight skips background reads. A Mac can share plain text, PNG or TIFF images and local files. Images
+and files also need their own settings and permissions. Items marked as concealed or transient by
+a password manager are skipped. Unmarked passwords look like ordinary text.
+
+Windows keys act as Command, Alt as Option and Ctrl as Control. Client layout reports support US,
+US International, UK, German and French AZERTY positions. Select the corresponding input source on
+the Mac to type the expected characters. The host also passes relative mouse movement, horizontal
+and vertical scrolling, volume, play/pause and track changes. Touch and pen act as a pointer.
+Mac apps expecting native multitouch contacts or a tablet with pressure need a local device.
+
+## Power
+
+Use the console to lock, sleep, restart or shut down the Mac. A paired client needs power
+permission for power requests. To lock from a keyboard, send Control–Command–Q. Lock needs
+Accessibility. Restart and shutdown go through the Mac's login service and can be refused by
+macOS or cancelled by an open application. Rubylight never asks for an administrator password.
+
+For network wake, choose **Wake for network access** in Battery or Energy settings. Support
+depends on the Mac, its power source and network adapter. This setting does not start a Mac
+that is shut down.
 
 ## Controllers
 

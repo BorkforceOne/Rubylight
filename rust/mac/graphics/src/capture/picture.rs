@@ -66,8 +66,15 @@ impl GpuImage {
         captured: Instant,
         detected: Instant,
     ) -> Result<Self> {
+        let format = CVPixelBufferGetPixelFormatType(&buffer);
+        let hdr = gpu.display_in_hdr() == Some(true);
         ensure!(
-            CVPixelBufferGetPixelFormatType(&buffer) == kCVPixelFormatType_32BGRA,
+            format
+                == if hdr {
+                    objc2_core_video::kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+                } else {
+                    kCVPixelFormatType_32BGRA
+                },
             "ScreenCaptureKit returned a picture in an unexpected format"
         );
         let width = CVPixelBufferGetWidth(&buffer).try_into()?;
@@ -79,7 +86,9 @@ impl GpuImage {
         Ok(Self {
             width,
             height,
-            pixel: Pixel::Bgra8,
+            // The common tag describes PQ sample depth. The actual CVPixelBuffer
+            // layout stays private to VideoToolbox and cannot be read as packed RGB.
+            pixel: if hdr { Pixel::Rgba10Pq } else { Pixel::Bgra8 },
             captured,
             detected,
             wgc_stamp: Some(captured),
@@ -156,6 +165,7 @@ impl GpuImage {
         if let Some(buffer) = self.pixel_buffer() {
             ensure!(
                 self.pixel == Pixel::Bgra8
+                    && CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA
                     && CVPixelBufferGetWidth(buffer) == self.width as usize
                     && CVPixelBufferGetHeight(buffer) == self.height as usize,
                 "The picture does not match its captured surface"

@@ -231,10 +231,15 @@ fn opening_without_permission_fails_with_one_plain_sentence_and_never_opens_sink
 fn capabilities_and_pointing_fallback_tell_the_truth() {
     let config = Config::parse("mouse=true\nnative_pen_touch=true\nnative_touchpad=true").unwrap();
     // Nothing native for touch, pen or touchpad; controller motion and touch with the helper.
-    assert_eq!(capabilities_with(&config, false), 0);
-    assert_eq!(capabilities_with(&config, true), 2);
+    assert_eq!(capabilities_with(&config, || false), 0);
+    assert_eq!(capabilities_with(&config, || true), 2);
     let off = Config::parse("controller=false").unwrap();
-    assert_eq!(capabilities_with(&off, true), 0);
+    assert_eq!(
+        capabilities_with(&off, || panic!(
+            "disabled controllers must not run codesign"
+        )),
+        0
+    );
     let fallback = pointing_fallback();
     assert!(fallback.contains("mouse mode"));
     assert!(!fallback.contains("Experimental"));
@@ -1606,6 +1611,13 @@ fn cg_event_builder_populates_coregraphics_fields_without_posting() {
     // Constructs real `CGEvent` objects in memory and reads every field back; NEVER calls post().
     let sink = CgEventSink::open().expect("CGEventSource::new(Private) must succeed");
 
+    for down in [true, false] {
+        let media = sink
+            .build_cg_event(&PostedEvent::Media { key: 16, down })
+            .unwrap();
+        assert_eq!(CGEvent::r#type(Some(&media)).0, 14);
+    }
+
     // 1. Relative MouseMove with raw delta fields and flags.
     let flags = CGEventFlags::MaskCommand.bits() | NX_DEVICE_LCMD_MASK;
     let mv = sink
@@ -1817,4 +1829,29 @@ fn only_letting_go_is_a_release() {
     assert!(modifier(KVK_SHIFT, false, control).is_release());
     assert!(!modifier(KVK_CAPS_LOCK, true, 0).is_release());
     assert!(!modifier(KVK_SHIFT, true, control).is_release());
+}
+
+#[test]
+fn transport_keys_release_on_disconnect() {
+    for (vk, key) in [(0xb0, 17), (0xb1, 18), (0xb3, 16)] {
+        assert!(PostedEvent::Media { key, down: false }.is_release());
+        assert!(!PostedEvent::Media { key, down: true }.is_release());
+        let sink = MockSink::new((100.0, 100.0));
+        let mut injector = make_injector(
+            "display-1",
+            "",
+            sink.clone(),
+            dual_displays,
+            Duration::from_millis(500),
+        );
+        injector.apply(&key_event(vk, true)).unwrap();
+        injector.release_all();
+        assert_eq!(
+            sink.take_events(),
+            vec![
+                PostedEvent::Media { key, down: true },
+                PostedEvent::Media { key, down: false }
+            ]
+        );
+    }
 }

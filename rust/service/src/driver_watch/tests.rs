@@ -314,3 +314,24 @@ fn display_driver_watch_is_skipped_below_windows_11_23h2() {
         vec![Display, Gamepad]
     );
 }
+
+#[test]
+fn a_timeout_hint_requires_independent_confirmation_and_respects_cooldown() {
+    let mut watch = DriverWatch::new(Driver::Display);
+    let start = Instant::now();
+    watch.answered(Some(true), start);
+    watch.timeout_hint(start);
+    assert_eq!(watch.poll(true, start), Step::AskHost);
+    watch.answered(Some(false), start);
+    assert_eq!(watch.poll(true, start), Step::Wait);
+    let later = start + DriverWatch::GRACE;
+    watch.timeout_hint(later);
+    assert_eq!(watch.poll(true, later), Step::AskHost);
+    watch.answered(Some(false), later);
+    assert_eq!(watch.poll(true, later), Step::Repair);
+    for sec in 0..3600 {
+        let now = later + Duration::from_secs(sec);
+        watch.timeout_hint(now);
+        assert_eq!(watch.poll(true, now), Step::Wait);
+    }
+}

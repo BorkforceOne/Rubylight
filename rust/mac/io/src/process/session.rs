@@ -21,12 +21,8 @@ pub fn ensure_streaming_session() -> Result<()> {
         !super::console_moved_on(),
         "another user is using this Mac's screen"
     );
-    // A launch is the one moment somebody waits for the picture, so this is where macOS may ask.
-    // It asks once per program; afterwards the message has to lead to the setting.
+    // Capture is required. Input may be disabled or the player may only want to watch.
     let screen = crate::permission::screen_recording();
-    if !crate::permission::post_events() {
-        crate::permission::request_post_events();
-    }
     if !screen {
         crate::permission::request_screen_recording();
     }

@@ -580,6 +580,30 @@ pub fn should_wake(idle_seconds: u32) -> bool {
     idle_seconds >= WAKE_IDLE_SECONDS
 }
 
+/// A launch may send two mouse moves before it restores a displaced game.
+/// Only discount our own wake if the desktop was untouched before and since.
+static LAUNCH_WAKE: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+
+pub(crate) fn unchanged_since(saved: u32) -> bool {
+    let Ok(now) = last_input_tick() else {
+        return false;
+    };
+    unchanged_input(saved, now, *LAUNCH_WAKE.lock().unwrap())
+}
+
+fn unchanged_input(saved: u32, now: u32, wake: Option<(u32, u32)>) -> bool {
+    saved == now || wake == Some((saved, now))
+}
+
+#[test]
+fn only_the_hosts_wake_may_intervene_before_window_restore() {
+    assert!(unchanged_input(11, 11, None));
+    assert!(unchanged_input(11, 23, Some((11, 23))));
+    assert!(!unchanged_input(11, 23, Some((17, 23))));
+    assert!(!unchanged_input(11, 28, Some((11, 23))));
+    assert!(!unchanged_input(11, 23, None));
+}
+
 /// Wake an off console display with the net-zero mouse move the clients use:
 /// a relative +1 then -1, 10 ms apart, on the input desktop. A wrong desktop
 /// or a refused SendInput is logged.
@@ -637,8 +661,12 @@ pub fn wake_console_if_idle(reason: &str) -> bool {
         idle_seconds = idle,
         "the console display may be off; waking it before the stream"
     );
+    let before = last_input_tick().ok();
     match wake_console(reason) {
-        Ok(()) => true,
+        Ok(()) => {
+            *LAUNCH_WAKE.lock().unwrap() = before.zip(last_input_tick().ok());
+            true
+        }
         Err(error) => {
             tracing::warn!(reason, error = %format!("{error:#}"), "could not wake the console display");
             false

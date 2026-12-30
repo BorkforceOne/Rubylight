@@ -15,8 +15,12 @@ use std::sync::Arc;
 
 mod apply;
 mod baseline;
+#[cfg(windows)]
+mod game_windows;
 pub mod launch_monitor;
 mod lifecycle;
+#[cfg(any(test, target_os = "macos"))]
+mod mac_release;
 mod mode_report;
 mod monitor_override;
 mod policy;
@@ -202,4 +206,39 @@ impl Prepared {
             |display| display.capture_target(),
         )
     }
+}
+
+/// Linux preparation commands may create the very connector we are about to
+/// select. Keep the ordinary order for virtual displays and private sessions.
+#[cfg(target_os = "linux")]
+pub(crate) fn command_output(
+    h: &Shared,
+    launch: &crate::state::Launch,
+    app: &butterpollo_session::state::App,
+) -> anyhow::Result<Option<String>> {
+    if !app.prep.iter().any(|cmd| !cmd.r#do.is_empty())
+        && (crate::process::app_bool(app, "exclude-global-prep-cmd", false)
+            || h.config.read().unwrap().get("global_prep_cmd", "[]").trim() == "[]")
+    {
+        return Ok(None);
+    }
+    let config = crate::stream::effective_config(h, launch)?;
+    let choice = virtual_dd::display_output_override(launch, Some(app));
+    let mode = virtual_display_mode(
+        &config,
+        &launch.client,
+        Some(app),
+        butterpollo_win_display::display::virtual_display_os(),
+    );
+    let request = virtual_dd::virtual_display_request(
+        launch,
+        Some(app),
+        &config,
+        client_display(launch),
+        butterpollo_session::background::enabled(&config),
+        mode,
+        choice,
+    );
+    let output = policy::physical_output(h, launch, &config, choice);
+    Ok((!request.requested() && !output.starts_with("window:")).then_some(output))
 }

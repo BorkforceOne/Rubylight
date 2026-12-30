@@ -514,7 +514,7 @@ pub(crate) fn portrait_failures(marker: &[u8]) -> u32 {
 /// One client for every artwork download, so a sync of many games sets TLS up once.
 static ARTWORK_CLIENT: std::sync::LazyLock<Result<reqwest::Client, String>> =
     std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
+        crate::outbound::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(10))

@@ -19,6 +19,9 @@ fn names(version: &str) -> Vec<String> {
     if let Some(format) = super::package::Format::installed() {
         return vec![format.asset(version)];
     }
+    if cfg!(target_os = "macos") {
+        return vec![format!("rubylight-{version}-macos-arm64.dmg")];
+    }
     INSTALLERS
         .iter()
         .map(|prefix| format!("{prefix}-{version}.exe"))
@@ -66,9 +69,6 @@ async fn releases(client: &reqwest::Client) -> Result<reqwest::Response> {
 }
 
 pub fn installer(release: &Value) -> Result<Installer> {
-    if cfg!(target_os = "macos") {
-        bail!(super::MACOS_UNAVAILABLE);
-    }
     named_installer(release, names)
 }
 
@@ -125,7 +125,7 @@ pub fn client(timeout: Duration) -> Result<reqwest::Client> {
 /// The release client, with a deadline for each whole request or none (`None`, for the
 /// installer download, which [`idle`] limits instead).
 pub(super) fn client_with(timeout: Option<Duration>) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::outbound::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15));
     if let Some(timeout) = timeout {
