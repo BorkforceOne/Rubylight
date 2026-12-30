@@ -1,0 +1,1 @@
+- **Playnite Fullscreen** appears beside Steam Big Picture when Rubylight finds Playnite on Windows. Browse with your controller without installing a plugin. Exit Playnite to end the stream. Hidden or deleted entries stay out of your library.

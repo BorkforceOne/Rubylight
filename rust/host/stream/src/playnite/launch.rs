@@ -1,7 +1,7 @@
 //! Playnite game and fullscreen launcher worker, pipe monitoring, and window focus.
 
 use super::launch_state::{ExitGrace, GameWatch, LaunchState, Phase, START_TIMEOUT};
-use super::plugin::{Connector, update_plugin};
+use super::plugin::{Connector, installed_plugin, plugin_present, update_plugin};
 use crate::state::Shared;
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::game_settings::Watched;
@@ -11,7 +11,7 @@ use butterpollo_win_io::playnite::Pipe;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -23,6 +23,8 @@ mod fallback;
 
 /// A Playnite game or fullscreen menu started for a stream.
 pub struct Launch {
+    /// Only switch back a desktop session we actually borrowed.
+    menu: Option<Menu>,
     state: Arc<Mutex<LaunchState>>,
     stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -52,7 +54,16 @@ impl Launch {
             .and_then(|dir| butterpollo_win_io::playnite::executable(&dir))
             .context("Playnite launch failed: no Desktop or Fullscreen executable found; open Playnite once or repair its installation")?;
         tracing::info!(id, fullscreen, executable = %program.display(), running = butterpollo_win_io::playnite::running().is_some(), "Playnite launch prepared");
-        let connector = update_plugin(h);
+        // The menu works on its own. Never install a plugin to open it.
+        let connector = if fullscreen {
+            if installed_plugin().is_some_and(|path| plugin_present(&path)) {
+                Connector::Script
+            } else {
+                Connector::Missing
+            }
+        } else {
+            update_plugin(h)
+        };
         let mut settings = Settings::from_config(&h.config.read().unwrap());
         if background {
             settings.focus_attempts = 0;
@@ -61,6 +72,12 @@ impl Launch {
             .context("checking which games were already running before launching Playnite")?;
         let baseline_set: Arc<HashSet<(u32, u64)>> =
             Arc::new(baseline.iter().map(|p| (p.pid, p.started)).collect());
+        let menu = fullscreen.then(|| Menu {
+            program: program.clone(),
+            restore_desktop: baseline
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case("Playnite.DesktopApp.exe")),
+        });
         let state = Arc::new(Mutex::new(LaunchState {
             fullscreen,
             exit_grace: ExitGrace(settings.exit_wait),
@@ -90,6 +107,7 @@ impl Launch {
                 .context("starting the Playnite launch worker")?
         };
         Ok(Self {
+            menu,
             state,
             stop,
             worker: Some(worker),
@@ -179,6 +197,7 @@ impl Launch {
                 ..Default::default()
             })),
             stop: Arc::new(AtomicBool::new(false)),
+            menu: None,
             worker: None,
             baseline: Vec::new(),
             baseline_set: Arc::default(),
@@ -225,6 +244,13 @@ impl Launch {
     /// folder or matching its executable since the launch, then end them.
     pub fn stop(mut self, timeout: Duration) {
         self.stop_worker();
+        self.stop_game(timeout);
+        if let Some(menu) = &self.menu {
+            menu.close(timeout);
+        }
+    }
+
+    fn stop_game(&self, timeout: Duration) {
         let (install_dir, exe, observed) = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.phase == Phase::Exited {
@@ -376,17 +402,8 @@ fn start_plugin(
     hello: &Value,
     command: &Value,
 ) -> Option<Pipe> {
-    let fullscreen = id.is_empty();
-    if (fullscreen || butterpollo_win_io::playnite::running().is_none())
-        && let Err(error) = butterpollo_win_io::playnite::launch(
-            program,
-            if fullscreen {
-                &["--startfullscreen"]
-            } else {
-                &[]
-            },
-            environment,
-        )
+    if butterpollo_win_io::playnite::running().is_none()
+        && let Err(error) = butterpollo_win_io::playnite::launch(program, &[], environment)
     {
         tracing::error!(id, error = %format!("{error:#}"), "Playnite startup failed");
         state.lock().unwrap_or_else(PoisonError::into_inner).phase = Phase::Exited;
@@ -442,13 +459,7 @@ fn start_plugin(
         fallback::launch(program, id, environment, state);
         return None;
     }
-    if fullscreen {
-        tracing::info!(
-            "Playnite fullscreen launch requested; stream environment sent to the plugin"
-        );
-    } else {
-        tracing::info!(id, "asked Playnite to start the game");
-    }
+    tracing::info!(id, "asked Playnite to start the game");
     Some(pipe)
 }
 
@@ -470,7 +481,18 @@ fn run(
     let fullscreen = id.is_empty();
     let hello = json!({"type":"hello","role":"launcher","pid":std::process::id(),"mode":if fullscreen { "fullscreen" } else { "standard" },"gameId":id});
     let command = launch_command(id, environment);
-    let mut pipe = if connector == Connector::Script {
+    // Observe the menu immediately, even when a plugin on disk is disabled or still loading.
+    // The reconnect path sends the environment once the fullscreen process has its own pipe.
+    let mut pipe = if fullscreen {
+        if let Err(error) =
+            butterpollo_win_io::playnite::launch(program, &["--startfullscreen"], environment)
+        {
+            tracing::error!(error = %format!("{error:#}"), "Playnite fullscreen launch failed");
+            state.lock().unwrap_or_else(PoisonError::into_inner).phase = Phase::Exited;
+            return;
+        }
+        None
+    } else if connector == Connector::Script {
         let Some(pipe) = start_plugin(program, id, environment, state, stop, &hello, &command)
         else {
             return;
@@ -479,7 +501,6 @@ fn run(
     } else {
         if !fallback::launch(program, id, environment, state)
             || connector != Connector::Library
-            || fullscreen
             || !fallback::confirm(id, state, stop)
         {
             return;
@@ -602,6 +623,7 @@ fn run(
                         guard.poll_fullscreen_at(poll.fullscreen_running, checked);
                         relaunch = guard.relaunch_menu(poll.fullscreen_running);
                         reconnect = fullscreen
+                            && connector == Connector::Script
                             && poll.fullscreen_running
                             && pipe.is_none()
                             && checked >= reconnect_at;
@@ -679,14 +701,16 @@ fn run(
         {
             let focused = bring_forward(*menu, &install_dir, &exe);
             budget.checked(Instant::now(), focused);
-            if budget.finished(Instant::now()) {
+            // After the menu first takes focus, leave it to Playnite. A repeated focus
+            // attempt can pull it over a game the player just started without the plugin.
+            if (*menu && focused) || budget.finished(Instant::now()) {
                 tracing::debug!(id, menu = *menu, focused, "Playnite window focus finished");
                 focus = None;
             }
         }
         if reconnect {
             reconnect_at = Instant::now() + Duration::from_secs(5);
-            if let Ok(connected) = Pipe::connect(&hello)
+            if let Ok(connected) = Pipe::connect_cancellable(&hello, stop)
                 && connected.send(&command).is_ok()
             {
                 // Only restore the environment; replaying a launch could start a game twice.
@@ -729,17 +753,41 @@ pub(super) fn launch_command(id: &str, environment: &BTreeMap<String, String>) -
         json!({"type":"command","command":"launch","id":id,"env":environment})
     }
 }
-/// Close Playnite's fullscreen mode after its stream.
-pub fn close_fullscreen(timeout: Duration) {
-    let Ok(processes) = butterpollo_win_io::playnite::session_processes() else {
-        return;
-    };
-    let fullscreen: BTreeMap<u32, u64> = processes
-        .iter()
-        .filter(|p| p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe"))
-        .map(|p| (p.pid, p.started))
-        .collect();
-    butterpollo_win_io::process::stop_processes(&fullscreen, timeout);
+struct Menu {
+    program: PathBuf,
+    restore_desktop: bool,
+}
+
+impl Menu {
+    fn close(&self, timeout: Duration) {
+        let Ok(processes) = butterpollo_win_io::playnite::session_processes() else {
+            return;
+        };
+        if self.restore_desktop {
+            if !processes
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case("Playnite.DesktopApp.exe"))
+                && let Err(error) = butterpollo_win_io::playnite::launch(
+                    &self.program,
+                    &["--startdesktop"],
+                    &BTreeMap::new(),
+                )
+            {
+                tracing::warn!(%error, "could not return Playnite to Desktop mode");
+            }
+            return;
+        }
+        let fullscreen = processes
+            .iter()
+            .filter(|p| p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe"))
+            .filter(|p| {
+                butterpollo_win_io::process::image_path(p.pid)
+                    .is_some_and(|path| Path::new(&path).parent() == self.program.parent())
+            })
+            .map(|p| (p.pid, p.started))
+            .collect();
+        butterpollo_win_io::process::stop_processes(&fullscreen, timeout);
+    }
 }
 
 #[cfg(test)]
@@ -807,6 +855,7 @@ mod tests {
             finished_bg.store(true, Ordering::Release);
         });
         let launch = Launch {
+            menu: None,
             state: shared,
             stop,
             worker: Some(worker),

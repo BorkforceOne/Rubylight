@@ -4,6 +4,8 @@
  * name over it in the console's own type. Pure TypeScript, so it runs the same in Node and in
  * the browser.
  */
+import { isPlayniteMenu } from './cover-art';
+
 export const COVER_STYLES = [
   'gradient',
   'monogram',
@@ -154,10 +156,13 @@ function field(W: number, H: number, random: () => number): string {
   return out;
 }
 
-/** Desktop and Big Picture are places, not games: they get their own picture. */
+/** Desktop and launcher menus are places: they get their own picture. */
 function placeIcon(name: string): string {
   const key = name.trim().toLowerCase();
   if (key === 'desktop') return '<rect x="-46" y="-36" width="92" height="60" rx="8"/><path d="M0 24v16M-22 40h44"/>';
+  if (isPlayniteMenu(key)) {
+    return '<rect x="-45" y="-45" width="36" height="36" rx="8"/><rect x="9" y="-45" width="36" height="36" rx="8"/><rect x="-45" y="9" width="36" height="36" rx="8"/><rect x="9" y="9" width="36" height="36" rx="8"/>';
+  }
   if (key.includes('big picture')) {
     return '<path d="M-26-24h52a30 30 0 0 1 29 24l5 24a17 17 0 0 1-30 12L18 20h-36l-12 16a17 17 0 0 1-30-12l5-24a30 30 0 0 1 29-24ZM-28-10v20M-38 0h20M20-6h.1M32 6h.1"/>';
   }

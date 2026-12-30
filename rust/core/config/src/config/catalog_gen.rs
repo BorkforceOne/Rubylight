@@ -311,6 +311,7 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
     ("rtss_frame_limit_type", true, &["auto", "async", "front edge sync", "back edge sync", "nvidia reflex", "reflex"]),
     ("dd_hdr_option", false, &["auto", "force_on", "force_off", "disabled"]),
     ("quick_suspend", false, &["off", "manual"]),
+    ("playnite_fullscreen_entry_enabled", false, &["auto", "true", "false", "1", "yes", "on", "enable", "enabled", "0", "no", "off", "disable", "disabled"]),
     ("guest_join", false, &["off", "ask", "allow"]),
     ("guest_permission", false, &["view", "controller", "controller-keyboard-mouse"]),
     ("touch_mode", false, &["client", "mouse", "trackpad"]),

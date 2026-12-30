@@ -92,6 +92,10 @@ pub fn install_dir() -> Option<PathBuf> {
     if let Some((_, exe)) = running() {
         return exe.parent().map(PathBuf::from);
     }
+    registered_dir()
+}
+/// The idle library check has already looked for a running portable copy.
+pub fn registered_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(sid) = crate::process::user_sid() {
         if let Some(command) = registry_string(

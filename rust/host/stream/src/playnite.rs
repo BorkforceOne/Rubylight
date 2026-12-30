@@ -23,9 +23,9 @@ mod launch;
 mod launch_state;
 mod plugin;
 
+pub use launch::Launch;
 #[cfg(test)]
 use launch::launch_command;
-pub use launch::{Launch, close_fullscreen};
 #[cfg(test)]
 use launch_state::{
     EXIT_GRACE, ExitGrace, GameWatch, LaunchState, Phase, START_TIMEOUT, WATCH_LATER, WATCH_SOON,
@@ -455,7 +455,8 @@ pub(crate) fn apply_catalog(
         let synced =
             playnite::reconcile_with_profile(apps, games, settings, now(), artwork, mode, profile);
         let linked = can_prune && crate::library::remember_steam(document, apps, games);
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved | linked
+        let wanted = cfg!(windows) && playnite::wants_fullscreen(settings, true, document);
+        playnite::fullscreen_entry(apps, wanted) | synced | resolved | linked
     })
 }
 struct Watch {
@@ -535,21 +536,21 @@ pub fn watch(h: &Shared) {
     let Some(_running) = RunningGuard::acquire(&RUNNING) else {
         return;
     };
-    let wanted = settings.enabled && settings.fullscreen_entry;
-    // Compare before cloning: the entry step is skipped when it would change nothing, so the
-    // tick does not take the app library's write lock and serialize it for the common case.
-    // `reload_apps` first, as the step itself would, so the check reads the library as it is on
-    // disk.
-    h.reload_apps();
-    if playnite::fullscreen_entry_due(&h.apps.read().unwrap(), wanted)
-        && let Err(error) =
-            crate::steam::update_apps(h, |apps| playnite::fullscreen_entry(apps, wanted))
-    {
-        tracing::warn!(%error, "the Playnite fullscreen app could not be updated");
-    }
-    if settings.enabled
-        && settings.auto_sync
-        && let Some((pid, _)) = butterpollo_win_io::playnite::running()
+    let running = settings
+        .enabled
+        .then(butterpollo_win_io::playnite::running)
+        .flatten();
+    #[cfg(windows)]
+    let found = running.is_some()
+        || (settings.enabled
+            && settings.fullscreen_entry.is_none()
+            && butterpollo_win_io::playnite::registered_dir().is_some());
+    #[cfg(not(windows))]
+    let found = false;
+    refresh_fullscreen(h, &settings, found, cfg!(windows));
+    if settings.auto_sync
+        && let Some((pid, _)) = running
+        && installed_plugin().is_some_and(|path| plugin_present(&path))
     {
         let settings_key = format!("{settings:?}");
         let at = Instant::now();
@@ -573,6 +574,21 @@ pub fn watch(h: &Shared) {
                 }
             }
         }
+    }
+}
+
+fn refresh_fullscreen(h: &Shared, settings: &Settings, found: bool, supported: bool) {
+    // Recheck the dismissal under the writer lock so a concurrent delete wins.
+    let wants =
+        |document: &Value| supported && playnite::wants_fullscreen(settings, found, document);
+    h.reload_apps();
+    let wanted = wants(&h.app_document.read().unwrap());
+    if playnite::fullscreen_entry_due(&h.apps.read().unwrap(), wanted)
+        && let Err(error) = crate::steam::update_library(h, |apps, doc| {
+            playnite::fullscreen_entry(apps, wants(doc))
+        })
+    {
+        tracing::warn!(%error, "the Playnite fullscreen app could not be updated");
     }
 }
 
