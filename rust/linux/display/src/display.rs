@@ -27,7 +27,7 @@ pub(crate) use monitor::Identity;
 pub use monitor::Monitor;
 pub use resize::{ScaleRule, SizeChange};
 pub use retained::Retained;
-pub use settle::after_display_commands;
+pub use settle::{after_display_commands, off_before_commands};
 pub use snapshot::Snapshot;
 pub use topology::{
     Topology, active_device_ids, active_displays, apply_layout, edid_refresh, monitors,
