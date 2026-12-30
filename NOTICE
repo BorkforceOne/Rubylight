@@ -799,6 +799,8 @@ in client/protocol/desktop/src/app/session.rs, session/runtime.rs, split.rs and
 client/protocol/desktop-media/src/stream/direct_motion.rs, gamepad.rs,
 gamepad/{controls,protocol}.rs and steam_controller_2026/{controller,manager,
 mapping,reports,scan}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
+On the same date, Rubylight updated split.rs, gamepad.rs and direct_motion.rs
+to route Guide and Start when the presenting side changes.
 
 Steam Controller (2026)
 
