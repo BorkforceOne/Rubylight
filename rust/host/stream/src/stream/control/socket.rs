@@ -443,7 +443,9 @@ pub(super) fn follow_roam(
             // The old path's media addresses are stale; the first pings from the new path
             // replace them.
             stale.extend(media.peers.lock().unwrap().remove(&commit.id));
-            s.roamed(commit.new.ip(), Instant::now());
+            let ip = commit.new.ip();
+            let off_lan = crate::video_send::link_watch::RouteScope::of(ip).is_wan();
+            s.roamed_with_scope(ip, Instant::now(), off_lan);
         }
         session
     };

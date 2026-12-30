@@ -382,6 +382,7 @@ pub fn route(control: &ControlHandle, signals: &mut Vec<VideoSignal>) {
 fn wakes_control(signal: &VideoSignal) -> bool {
     match signal {
         VideoSignal::RequestIdr
+        | VideoSignal::RetryIdr
         | VideoSignal::InvalidateFrames { .. }
         | VideoSignal::FrameReceived { ltr: true, .. }
         | VideoSignal::TransportFeedback(_) => true,
@@ -627,6 +628,21 @@ impl IdleTimer {
     }
 }
 
+/// The oldest video packet (or `count` if none) and the video byte count.
+/// A fresh tail can share a read with several pictures waiting for the decoder.
+fn video_datagrams(batch: &net::BatchReceiver, count: usize) -> (usize, usize) {
+    let mut first = count;
+    let mut bytes = 0;
+    for i in 0..count {
+        let datagram = batch.datagram(i);
+        if !rubylight_protocol::wifi_keepawake::is_datagram(datagram) {
+            first = first.min(i);
+            bytes += datagram.len();
+        }
+    }
+    (first, bytes)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn receive_thread(
     mut socket: UdpSocket,
@@ -746,15 +762,8 @@ fn receive_thread(
             socket = next;
             continue;
         }
-        let mut real_bytes = 0usize;
-        let mut has_real = false;
-        for i in 0..count {
-            let datagram = batch.datagram(i);
-            if !rubylight_protocol::wifi_keepawake::is_datagram(datagram) {
-                real_bytes += datagram.len();
-                has_real = true;
-            }
-        }
+        let (first, real_bytes) = video_datagrams(&batch, count);
+        let has_real = first < count;
         if !has_real {
             if reorder_deadline.is_some_and(|due| now_us() >= due) {
                 reorder_deadline = receive_batch_stamped_inner(
@@ -783,7 +792,7 @@ fn receive_thread(
             if shared.reanchor_active.load(Ordering::Acquire) {
                 let drops = shared.stats().frame_drops;
                 if shared.reanchor_poll(drops, false, None, None) && !decoder_requested {
-                    signals.push(VideoSignal::RequestIdr);
+                    signals.push(VideoSignal::RetryIdr);
                 }
             }
             if !signals.is_empty() {
@@ -801,7 +810,7 @@ fn receive_thread(
         } else {
             idle.video();
             if let Some(progress) = direct.as_mut().and_then(|d| d.progress.as_mut())
-                && let Some(behind) = progress.received(batch.queued_us(count - 1))
+                && let Some(behind) = progress.received(batch.queued_us(first))
             {
                 control.with_session_quiet(|s| s.video_backlogged = behind);
             }
@@ -1058,7 +1067,7 @@ fn receive_batch_stamped_inner(
                         receiver.last_drop_boundary(),
                     )
                 {
-                    signals.push(VideoSignal::RequestIdr);
+                    signals.push(VideoSignal::RetryIdr);
                 }
                 section_ended = frame_completed || signals[before..].iter().any(ends_section);
                 if let Some(d) = direct.as_deref_mut() {
@@ -1079,7 +1088,7 @@ fn receive_batch_stamped_inner(
                 && shared.reanchor_poll(stats.frame_drops, reanchor_disabled, None, None)
                 && recovery_anchor.is_none()
             {
-                signals.push(VideoSignal::RequestIdr);
+                signals.push(VideoSignal::RetryIdr);
             }
             shared.publish_stats(stats, last_published_stats);
         }

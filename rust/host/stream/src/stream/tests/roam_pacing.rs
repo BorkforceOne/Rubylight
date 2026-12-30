@@ -109,3 +109,76 @@ fn control_bind_failure_is_recognized_through_the_anyhow_chain() {
     assert!(!control_bind_failed(&refused));
     assert!(!control_bind_failed(&anyhow::anyhow!("worker stopped")));
 }
+
+#[test]
+fn wifi_port_rebind_preserves_pacing_but_a_new_address_drops_the_hints() {
+    let f = Fixture::new();
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    launch.peer = "192.168.1.50".parse().unwrap();
+    let s = Session::new(
+        launch,
+        butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            client_wireless: true,
+            wifi_keepawake_ms: 8,
+            bitrate_kbps: 20_000,
+            pyrowave_client_link_mbps: 100,
+            ..Default::default()
+        },
+    );
+    let config = Config::default();
+    s.configure_automatic_pacing(true);
+    s.video_pacing_bps(100_000_000, 30_000_000);
+    let pace = || s.automatic_pacing.lock().unwrap().snapshot();
+    let before = pace();
+    let original = s.client_ip();
+    s.roamed(original, Instant::now());
+    restart_on_new_path(&s, &config);
+    assert!(s.client_wireless() && s.automatic_pacing_enabled());
+    assert_eq!(pace(), before);
+    assert_eq!(s.client_link_mbps(), 100);
+    assert_eq!(s.wifi_keepawake_ms(), 8);
+
+    for ip in ["192.168.1.51".parse().unwrap(), original] {
+        s.roamed(ip, Instant::now());
+        restart_on_new_path(&s, &config);
+        assert!(!s.client_wireless());
+        assert!(!s.automatic_pacing_enabled());
+        assert_eq!(s.client_link_mbps(), 0);
+        assert_eq!(s.wifi_keepawake_ms(), 0);
+    }
+}
+
+#[test]
+fn only_a_lan_port_change_keeps_the_link_speed_and_lower_rate() {
+    let f = Fixture::new();
+    let config = Config::default();
+    for (ip, local) in [("192.168.1.50", true), ("203.0.113.10", false)] {
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.peer = ip.parse().unwrap();
+        let s = Session::new(
+            launch,
+            butterpollo_media_policy::rtsp::Negotiated {
+                codec: 1,
+                bitrate_kbps: 60_000,
+                configured_bitrate_kbps: 60_000,
+                pyrowave_client_link_mbps: 1000,
+                ..Default::default()
+            },
+        );
+        s.configure_link_rate(true, 0);
+        s.start_measured(15_000);
+        let reduced = s.encoder_bitrate(true);
+        assert!(reduced < 60_000);
+        let ip = s.client_ip();
+        let off_lan = crate::video_send::link_watch::RouteScope::of(ip).is_wan();
+        s.roamed_with_scope(ip, Instant::now(), off_lan);
+        restart_on_new_path(&s, &config);
+        assert_eq!(s.client_link_mbps(), if local { 1000 } else { 0 });
+        assert_eq!(s.automatic_pacing_enabled(), !local);
+        assert_eq!(
+            s.encoder_bitrate(true),
+            if local { reduced } else { 60_000 }
+        );
+    }
+}

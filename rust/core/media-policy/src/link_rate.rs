@@ -527,6 +527,25 @@ impl LinkRate {
         );
     }
 
+    /// Same path, new picture size or frame rate. Carry the wire budget, not the
+    /// encoder rate: the new mode must account for parity and audio only once.
+    pub fn resume_mode(&mut self, old: &Self, fec: usize, period: Duration) {
+        if matches!(old.state, State::Limited | State::Floor) {
+            self.start_measured(Instant::now(), (old.current / 1000) as u32, fec, period);
+            // A previously reported cut must still notify the client as it recovers.
+            if !old.measured_start_only()
+                && let Some(change) = &mut self.change
+            {
+                self.reason = if old.reason == "send_losses" {
+                    "send_losses"
+                } else {
+                    "mode_change"
+                };
+                change.reason = self.reason;
+            }
+        }
+    }
+
     /// A new controller for a reconfigured stream (new bitrate, FEC or
     /// codec). It keeps what the stream already decided: once the client set
     /// the bitrate, it stays in charge.

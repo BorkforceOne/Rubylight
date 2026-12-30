@@ -217,7 +217,7 @@ When Nightjar asks for `rlRateChange=1` and the ordinary automatic bitrate contr
 | 2 | 4 | Latest wire frame seen by the video receiver, little-endian. A partial picture counts. Zero means unknown. |
 | 6 | 2 | Bytes `52 01` in hex for a version 1 progress sample |
 
-Without an offer or before the first frame, Nightjar uses `04 00 00 00 00 00 00 00`. Legacy clients can keep doing that. Missing or unknown markers and frame zero still refresh the control heartbeat and supply no progress evidence. A client that hands pictures to the decoder on the receive thread reports zero while its socket reader is over 50 ms behind. It uses the kernel arrival time when available. Otherwise it estimates how much decoder work exceeded the time between pictures. The host compares the arrival times of regular pings with its own frame send times. No synchronized clock or acknowledgment of display is implied.
+Without an offer or before the first frame, Nightjar uses `04 00 00 00 00 00 00 00`. Legacy clients can keep doing that. Missing or unknown markers and frame zero still refresh the control heartbeat and supply no progress evidence. A client that hands pictures to the decoder on the receive thread reports zero while its socket reader is over 50 ms behind. When the kernel records arrival times, it checks the first video packet in each read and skips keep-awake packets. Otherwise it estimates how much decoder work exceeded the time between pictures. The host compares the arrival times of regular pings with its own frame send times. No synchronized clock or acknowledgment of display is implied.
 
 ## Long-term reference acknowledgements
 

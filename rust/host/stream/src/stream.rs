@@ -652,7 +652,10 @@ impl ControlSeqMemory {
 /// the wired-LAN default was taken from a link hint that described the path
 /// just left, so it lapses back to the configured share on the new path.
 fn restart_on_new_path(s: &Session, c: &Config) {
-    s.new_network_path();
+    if !s.new_network_path() {
+        s.request_host_keyframe();
+        return;
+    }
     let scope = crate::video_send::link_watch::RouteScope::of(s.client_ip());
     let remote_unknown = scope.is_wan() && s.client_link_mbps() == 0;
     s.set_remote_unknown_link(remote_unknown);

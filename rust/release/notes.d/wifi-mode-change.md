@@ -1,0 +1,1 @@
+- When you unfold a phone or turn a tablet, the host remembers how much video your connection could carry. It can still raise the quality when the connection improves.

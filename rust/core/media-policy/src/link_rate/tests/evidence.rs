@@ -387,6 +387,9 @@ fn three_frames_lost_on_send_cut() {
     rig.clean(300);
     assert_eq!(rig.cuts(), 1);
     assert_eq!(rig.changes[0].1.reason, "send_losses");
+    let mut next = rig.lr.rebuild(true, &stream(40_000), 0, 20);
+    next.resume_mode(&rig.lr, 20, PERIOD);
+    assert_eq!(next.take_change().unwrap().reason, "send_losses");
 }
 
 #[test]
