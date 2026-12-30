@@ -55,6 +55,10 @@ Most games send a DualSense rumble at best and often nothing. With **Settings â†
 - It needs what waveform forwarding needs from the client (connection feature 0x04, capability 0x8000, encrypted control with channel 8), with **Controller vibration** on and the client's haptics toggle on. USB/IP is not needed: the frames do not pass through the virtual controller, so any controller profile works.
 - A value outside these ranges in a hand-edited configuration turns the feature off for the stream with a warning on the stream card.
 
+### USB audio timing
+
+The virtual controller sends 48 microphone samples per channel each millisecond. Windows submits several transfers in advance. Each completion reports the frame of the first packet on the USB/IP root hubâ€™s clock, so a recorder can relate its timestamps to other audio even if the PC has been running for days. Speaker and actuator audio use the same clock.
+
 ## Installer and portable packages
 
 Quiet setup accepts `--usbip-driver` to select the component or `--no-usbip-driver` to skip it. Without either flag, setup and in-app updates keep the previously saved choice; a new installation leaves it off. Skipping the component does not remove an installed driver. If the shared USB/IP installation is incomplete, setup reports that it needs a restart or separate repair and leaves it unchanged.

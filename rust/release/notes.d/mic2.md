@@ -1,0 +1,1 @@
+- **DualSense microphone timing.** Windows recording apps now get timestamps on the same clock as the USB controller, even after the PC has been running for days.
