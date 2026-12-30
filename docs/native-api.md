@@ -1100,7 +1100,9 @@ The caller's stream is the one its device plays or watches; without one, `sessio
 | `sound_unavailable` | The host cannot capture its sound, sends silence and retries |
 | `app_sound_missing` | The audio source is one app only, and the host has not found it or cannot capture it |
 | `sound_not_connected` | The client's audio ping never reached the host |
-| `controller_driver` | The virtual gamepad driver is missing or refuses the host |
+| `controller_unavailable` (formerly `controller_driver`) | Virtual controllers unavailable without a specific cause |
+| `controller_admin` | Virtual controllers require administrator rights on the PC |
+| `controller_repair` | The virtual gamepad driver is missing, broken or repeatedly refuses the host |
 | `input_not_ready` | The host has no input path for the stream, or not for its controllers yet |
 | `input_blocked` | Windows refuses the injected input (mostly the lock screen or a permission prompt) |
 | `input_not_allowed` | The device sends input its permissions do not allow |

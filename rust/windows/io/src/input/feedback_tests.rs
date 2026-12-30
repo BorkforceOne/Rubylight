@@ -12,6 +12,7 @@ fn a_chosen_vigem_pad_without_its_driver_says_what_to_install() {
         panic!("a backend without its driver");
     };
     let message = unavailable(&error);
+    assert_eq!(open_warning(&error).0, "input_gamepad");
     assert!(message.starts_with("Xbox 360 (ViGEmBus)"), "{message}");
     assert!(message.contains("ViGEmBus is not installed"), "{message}");
     assert!(message.contains("nefarius/ViGEmBus/releases"), "{message}");
@@ -71,6 +72,7 @@ fn a_pad_first_checks_whom_windows_delivers_it_to() {
 #[test]
 fn a_driver_without_the_unfocused_pad_says_how_to_get_it() {
     let error = anyhow::Error::from(XinputPadMissing);
+    assert_eq!(open_warning(&error).0, "input_gamepad_repair");
     let message = unavailable(&error);
     for part in [
         "Xbox 360 (works without focus)",
