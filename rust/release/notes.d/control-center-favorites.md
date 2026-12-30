@@ -1,0 +1,1 @@
+- In Nightjar, pin up to seven actions in the Control Center and choose a compact panel from More → Quick → Edit Control Center.
