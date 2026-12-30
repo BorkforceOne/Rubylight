@@ -284,8 +284,8 @@ test('each page writes only its own layer, through its own save', () => {
   assert.match(device, /bind:invalid=\{cascadeInvalid\}/);
   assert.match(device, /couchInvalid \|\| cascadeInvalid/);
   assert.match(game, /draft\.setCascadeInvalid\(device, bad\)/);
-  // DeviceEditor owns play_audio_on_pc in its Sound section and skips it in the rows.
-  assert.match(device, /DEVICE_CASCADE_SKIP = \['play_audio_on_pc'\]/);
+  // DeviceEditor has its own controls for these two and skips them in the rows.
+  assert.match(device, /DEVICE_CASCADE_SKIP = \['play_audio_on_pc', 'virtual_display_mode'\]/);
   assert.match(device, /skip=\{DEVICE_CASCADE_SKIP\}/);
 });
 

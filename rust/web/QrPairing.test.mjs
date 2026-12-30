@@ -79,7 +79,7 @@ test('rapid access changes publish only the final choice and preserve the select
   await Promise.resolve();
   assert.equal(request.code, undefined);
   assert.equal(request.busy, true);
-  assert.deepEqual(calls.map(c => [c.address, c.access]), [['', 'play'], ['other', 'view'], ['other', 'all']]);
+  assert.deepEqual(calls.map(c => c.access), ['play', 'view', 'all']);
   calls[2].resolve(result('latest'));
   await replacing;
   assert.equal(request.code.uri, 'rubylight://pair?latest-other');
@@ -99,7 +99,7 @@ test('a late reply after closing pairing cannot publish over a reopened panel', 
   assert.equal(next.code.uri, 'rubylight://pair?current-primary');
 });
 
-test('failed replacement leaves no QR image or link data and retry uses the selected address', async t => {
+test('failed replacement leaves no QR image or link data and retry keeps the selected address', async t => {
   const { calls, request } = pairing(t);
   const initial = request.create('play');
   calls[0].resolve(result('initial'));
@@ -114,10 +114,30 @@ test('failed replacement leaves no QR image or link data and retry uses the sele
   assert.deepEqual(request.codes, []);
   const retry = request.create('view');
   assert.equal(request.error, '');
-  assert.equal(calls[2].address, 'other');
   calls[2].resolve(result('retry'));
   await retry;
   assert.equal(request.code.uri, 'rubylight://pair?retry-other');
+});
+
+test('a new code follows a PC whose address changed while the page was open', async t => {
+  // clients.rs `pairing_qr`: an address the PC no longer has is refused, and every code of the PC comes back.
+  let addresses = ['10.0.0.2', '100.64.0.7'];
+  t.mock.method(api.clients, 'pairingQr', async (address = '') => {
+    if (address && !addresses.includes(address)) throw new Error(address + ' is not an address of this PC');
+    return { expires_in_seconds: 180, codes: addresses.map(address => ({ address, svg: '<svg/>', uri: 'rubylight://pair?' + address })) };
+  });
+  const request = new QrRequest();
+  await request.create('play');
+  assert.equal(request.code.address, '10.0.0.2');
+  addresses = ['192.168.1.9', '100.64.0.7'];
+  await request.create('play');
+  assert.equal(request.error, '');
+  assert.equal(request.code.address, '192.168.1.9');
+  assert.equal(request.chosen, '192.168.1.9');
+  // A choice that is still there stays.
+  request.chosen = '100.64.0.7';
+  await request.create('view');
+  assert.equal(request.code.address, '100.64.0.7');
 });
 
 test('expiry waits for manual renewal and starts a full new lifetime', async t => {

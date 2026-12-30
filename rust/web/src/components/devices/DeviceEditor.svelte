@@ -240,7 +240,7 @@
     { id: 'library', title: 'Game list limits', keys: ['library_limit_total'] },
   ];
   const deviceKeys = deviceGroups.flatMap((group) => group.keys);
-  const DEVICE_CASCADE_SKIP = ['play_audio_on_pc'] as const;
+  const DEVICE_CASCADE_SKIP = ['play_audio_on_pc', 'virtual_display_mode'] as const;
   let streamOpen = $state(
     untrack(() => setCount(deviceKeys.filter((key) => !DEVICE_CASCADE_SKIP.includes(key as (typeof DEVICE_CASCADE_SKIP)[number])), draft.other_overrides) > 0),
   );

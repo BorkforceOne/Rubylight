@@ -3,6 +3,7 @@ import { showField, storeField } from '../../lib/stream-units';
 import type { Tristate } from '../TristateField.svelte';
 import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
+import { VIRTUAL_DISPLAY_KEYS, layerValues } from '../library/earlier-overrides';
 import { grantsValue, readGrants, type FolderGrants } from '../../lib/shared-folders';
 import { SETTING as STREAM_PRESET, presets } from '../../lib/stream-presets';
 import { virtualDisplayLayouts, VIRTUAL_DISPLAY_MODES } from '../../lib/virtual-display';
@@ -80,6 +81,8 @@ export interface Draft {
   remembered_scale: string;
   background_stream: boolean;
   virtual_display_mode: string;
+  /** The mode as the device keeps it among its overrides, which counts while it has none of its own. */
+  nested_display?: { mode: string; stored: Record<string, unknown> };
   virtual_display_layout: string;
   /** The layout field was picked in the editor, so the host never learns over it. */
   virtual_display_layout_set_by_user: boolean;
@@ -301,7 +304,10 @@ function shownLtrFrames(value: unknown): string {
 
 export function deviceLayer(client: Client): Record<string, unknown> {
   const stored = client.config_overrides;
-  const values: Record<string, unknown> = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
+  const values = layerValues(stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : null);
+  // The host reads the device's own field first.
+  const mode = choice(client.virtual_display_mode, VIRTUAL_DISPLAY_MODES);
+  if (mode) values.virtual_display_mode = mode;
   if ((values.phase_lock == null || values.phase_lock === '') && client.phase_lock != null && client.phase_lock !== '') {
     values.phase_lock = client.phase_lock;
   }
@@ -321,6 +327,9 @@ export function toDraft(client: Client): Draft {
     if (other[key] != null) stored[key] = other[key];
     delete other[key];
   }
+  const mode = choice(other.virtual_display_mode, VIRTUAL_DISPLAY_MODES);
+  delete other.virtual_display_mode;
+  const nested = Object.entries((client.config_overrides as Record<string, unknown> | null | undefined) ?? {}).filter(([key]) => VIRTUAL_DISPLAY_KEYS.includes(key));
   return {
     name: client.name,
     enabled: flag(client.enabled) !== false,
@@ -332,7 +341,10 @@ export function toDraft(client: Client): Draft {
     remembered_resolution: text(client.remembered_resolution),
     remembered_scale: typeof client.remembered_scale === 'number' ? String(client.remembered_scale) : '',
     background_stream: flag(client.background_stream) === true,
-    virtual_display_mode: choice(client.virtual_display_mode, VIRTUAL_DISPLAY_MODES),
+    virtual_display_mode: mode,
+    ...(nested.length && !choice(client.virtual_display_mode, VIRTUAL_DISPLAY_MODES)
+      ? { nested_display: { mode, stored: Object.fromEntries(nested) } }
+      : {}),
     virtual_display_layout: choice(client.virtual_display_layout, VIRTUAL_DISPLAY_LAYOUTS),
     virtual_display_layout_set_by_user: flag(client.virtual_display_layout_set_by_user) === true,
     virtual_display_layout_learned_over: text(client.virtual_display_layout_learned_over),
@@ -395,6 +407,8 @@ function commands(rows: CommandRow[]): Command[] {
   return rows.filter((row) => row.cmd.trim()).map((row) => ({ cmd: row.cmd.trim(), elevated: row.elevated }));
 }
 
+const keepsNestedDisplay = (draft: Draft) => draft.nested_display?.mode === draft.virtual_display_mode;
+
 /** Keep an untouched control's original value, even if its select cannot represent it. */
 function overrides(draft: Draft): Record<string, unknown> | null {
   const next = { ...draft.other_overrides };
@@ -426,6 +440,7 @@ function overrides(draft: Draft): Record<string, unknown> | null {
   put('gamepad', draft.gamepad, shownGamepad(stored.gamepad));
   put('amd_ltr_frames', draft.ltr_frames, shownLtrFrames(stored.amd_ltr_frames), Number(draft.ltr_frames));
   put(STREAM_PRESET, draft.stream_preset, savedPreset(stored[STREAM_PRESET]));
+  if (keepsNestedDisplay(draft)) Object.assign(next, draft.nested_display?.stored);
   return Object.keys(next).length > 0 ? next : null;
 }
 
@@ -442,7 +457,7 @@ function serialise(draft: Draft): Changes {
     // Turning it off forgets the kept resolution and scale.
     ...(draft.remember_display_mode ? {} : { remembered_resolution: null, remembered_scale: null }),
     background_stream: draft.background_stream,
-    virtual_display_mode: draft.virtual_display_mode || null,
+    virtual_display_mode: keepsNestedDisplay(draft) ? null : draft.virtual_display_mode || null,
     virtual_display_layout: draft.virtual_display_layout || null,
     // Only a layout the user picked is theirs; one the host learned from a stream is not.
     virtual_display_layout_set_by_user: draft.virtual_display_layout && draft.virtual_display_layout_set_by_user ? true : null,

@@ -6,6 +6,7 @@ import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
 import { toAsciiLowerCase, validateWindowsDrivePath } from '../../lib/workstations';
 import { toBoolean } from '../settings/values';
 import { coverPath } from './cover-art';
+import { dropEarlier, layerValues } from './earlier-overrides';
 import { GAME_FILES_KEY, gameFileEntries, gameFileRows, gameFilesError, type GameFileRow } from './gamefiles';
 import { PROFILE_KEY, SETTINGS_KEY, profileError, profileOf, rowsOf, settingsOf, type SettingRow } from './radeon';
 import { MENU_KEY, menuEntries, menuError, menuRows, type MenuRow } from './menucommands';
@@ -464,6 +465,7 @@ export class AppDraft {
     if (!block) return;
     if (!isObject(block[CONFIG_KEY])) block[CONFIG_KEY] = {};
     const config = block[CONFIG_KEY] as Block;
+    dropEarlier(config, key);
     if (value === undefined || value === '') delete config[key];
     else config[key] = value;
   }
@@ -509,7 +511,7 @@ export class AppDraft {
 
   private streamValue(field: string): unknown {
     const key = gameConfigKey(field);
-    const value = key && this.app[CONFIG_KEY]?.[key];
+    const value = key && layerValues(this.app[CONFIG_KEY])[key];
     return value == null || value === '' ? this.app[field] : value;
   }
 
@@ -517,7 +519,8 @@ export class AppDraft {
   private clearOverride(field: string) {
     const overrides = this.app[CONFIG_KEY];
     const key = gameConfigKey(field);
-    if (!overrides || !key || !(key in overrides)) return;
+    if (!overrides || !key) return;
+    dropEarlier(overrides, key);
     delete overrides[key];
     if (!Object.keys(overrides).length) delete this.app[CONFIG_KEY];
   }
