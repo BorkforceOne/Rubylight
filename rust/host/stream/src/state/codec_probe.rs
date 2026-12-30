@@ -874,13 +874,12 @@ impl Host {
                     && !butterpollo_win_io::process::user_signed_in()
             })
             .and_then(|gpu| self.cached_pyrowave(gpu));
-        #[cfg(not(windows))]
-        let cached: Option<u32> = None;
-        self.codecs.store(
-            flags | cached.unwrap_or(pyrowave),
-            std::sync::atomic::Ordering::Release,
-        );
+        #[cfg(windows)]
+        let pyrowave = cached.unwrap_or(pyrowave);
+        self.codecs
+            .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
+        #[cfg(windows)]
         if let Some(modes) = cached {
             tracing::info!("using the last successful PyroWave check before sign-in");
             return Ok(Some((flags | modes, first_error, None)));
