@@ -23,6 +23,7 @@ pub use modes::{
     sdr_white_nits, set_dpi_scale, set_hdr, set_mode, timing_matches, timing_matches_exact,
     virtual_scale,
 };
+pub(crate) use monitor::Identity;
 pub use monitor::Monitor;
 pub use resize::{ScaleRule, SizeChange};
 pub use retained::Retained;

@@ -79,3 +79,30 @@ impl Monitor {
         !self.is_rubylight()
     }
 }
+
+/// Unlike the public device id, preserve the unmodified EDID strings even
+/// for virtual outputs and monitors with no usable serial.
+#[derive(Clone, PartialEq, serde::Deserialize, Serialize)]
+pub(crate) struct Identity {
+    make: String,
+    model: String,
+    serial: String,
+}
+impl Identity {
+    pub(crate) fn of(head: &Head) -> Self {
+        Self {
+            make: head.make.clone(),
+            model: head.model.clone(),
+            serial: head.serial.clone(),
+        }
+    }
+
+    pub(crate) fn check(&self, name: &str, heads: &[Head]) -> anyhow::Result<()> {
+        let mut matching = heads.iter().filter(|h| h.name == name);
+        anyhow::ensure!(
+            matching.next().is_some_and(|h| *self == Self::of(h)) && matching.next().is_none(),
+            "cannot confirm the original monitor on {name}, leaving its settings untouched"
+        );
+        Ok(())
+    }
+}
