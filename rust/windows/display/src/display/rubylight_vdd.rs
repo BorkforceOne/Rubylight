@@ -524,12 +524,12 @@ impl Drop for Control {
 
 /// Whether the installed Rubylight virtual display driver advertises `CAP_HARDWARE_CURSOR`.
 pub fn hardware_cursor_supported() -> bool {
-    Control::open().is_ok_and(|control| control.supports_hardware_cursor())
+    matches!(super::driver_probe::read(false), Some(Ok(info)) if info.caps & proto::CAP_HARDWARE_CURSOR != 0)
 }
 
 /// Whether the installed driver creates displays with a second size (`CAP_ADD_PAIR`).
 pub fn second_size_supported() -> bool {
-    Control::open().is_ok_and(|control| control.supports_second_size())
+    matches!(super::driver_probe::read(false), Some(Ok(info)) if info.caps & proto::CAP_ADD_PAIR != 0)
 }
 
 /// The ADD request for the display `id` (the host's per-client 64-bit display id) at `mode`

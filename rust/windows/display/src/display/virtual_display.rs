@@ -14,8 +14,8 @@ use butterpollo_media_policy::virtual_output::{DisplayProvider, Mode};
 use driver::problem_text_for;
 pub use driver::{
     RenderAdapter, RenderResolver, VirtualOptions, configured_render_adapter_with,
-    ensure_virtual_display_available, virtual_display_available, virtual_display_installed,
-    virtual_display_os, virtual_display_status, windows_build,
+    ensure_virtual_display_available, installation_check, virtual_display_available,
+    virtual_display_installed, virtual_display_os, virtual_display_status, windows_build,
 };
 use driver::{apply_render_adapter, reresolve_render_adapter};
 pub use lease::joinable_mode;
