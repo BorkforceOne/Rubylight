@@ -376,10 +376,6 @@ fn launch_in(
         let rate = crate::nvhttp::launch_steps::parse_launch_mode_rate(rate)?;
         environment.insert("SUNSHINE_CLIENT_FPS".into(), rate.to_string());
     }
-    #[cfg(target_os = "linux")]
-    for (name, value) in butterpollo_win_io::limiter::game_environment(environment.keys()) {
-        environment.insert(name.into(), value);
-    }
     for (key, value) in args {
         let name = match key.as_str() {
             "clientName" => Some("NAME"),
@@ -547,12 +543,15 @@ fn launch_in(
     let swapped = settings_swap
         .as_ref()
         .map_or_else(Vec::new, |swap| swap.files().to_vec());
-    if let Err(error) = crate::nvhttp::launch::timed("game files", || {
+    let _targets = match crate::nvhttp::launch::timed("game files", || {
         crate::game_files::launching_beside(h, &app, args, &swapped)
     }) {
-        cancel(settings_swap);
-        return Err(error);
-    }
+        Ok(targets) => targets,
+        Err(error) => {
+            cancel(settings_swap);
+            return Err(error);
+        }
+    };
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
     let steam_big_picture = !pair && resolve_steam_big_picture(background, args, &app, &config);
     let cancellation = h.launch_cancellation();
@@ -564,7 +563,15 @@ fn launch_in(
         steam_big_picture.then(|| h.directory.clone()),
         sdl_gamepad,
         #[cfg(target_os = "linux")]
-        after_prep,
+        || {
+            after_prep()?;
+            if !_targets.is_empty()
+                && let Some(rate) = butterpollo_win_io::limiter::active_rate()
+            {
+                crate::game_files::warn_frame_limit(&_targets, rate.rounded());
+            }
+            Ok(())
+        },
         #[cfg(windows)]
         args.get(super::split_games::OUTPUT)
             .map_or("", String::as_str),

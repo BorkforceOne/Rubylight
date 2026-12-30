@@ -59,26 +59,11 @@ and lists 2560×1440 at 120 Hz. Pick **HDMI-A-1** as the physical display, set *
 action** to **Do nothing**, and add this pair to the game's preparation commands or to
 **Settings → Games → Global prep commands**.
 
-**Do** — save this as a script and run it with `sh` in the foreground. It uses `jq`
-to check that Plasma has applied the requested mode. If the check times out after the
-switch, the script restores DP-1 itself because a failed command gets no Undo.
+**Do** — run this in the foreground. With the default settings, Rubylight waits for the
+named connector and its mode before it covers the desktop or starts the game.
 
 ```sh
-command -v jq >/dev/null || exit 1
-kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.HDMI-A-1.primary output.DP-1.disable || exit 1
-for attempt in $(seq 1 50); do
-    if kscreen-doctor -j | jq -e '
-        .outputs[] | select(.name == "HDMI-A-1" and .enabled) |
-        .currentModeId as $id | .modes[] |
-        select(.id == $id and .size.width == 2560 and .size.height == 1440
-               and (.refreshRate | round) == 120)' >/dev/null
-    then
-        exit 0
-    fi
-    sleep 0.1
-done
-kscreen-doctor output.DP-1.enable output.DP-1.primary output.HDMI-A-1.disable
-exit 1
+kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.HDMI-A-1.primary output.DP-1.disable
 ```
 
 **Undo**

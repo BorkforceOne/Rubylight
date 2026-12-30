@@ -790,6 +790,17 @@ fn launch_back_half(
         .preparing
         .store(true, std::sync::atomic::Ordering::Release);
     let preparing = Preparing(launch.preparing.clone());
+    #[cfg(target_os = "linux")]
+    let command_output = if role == Role::Stream
+        && launch.nucleus.is_none()
+        && !launch.is_guest_room()
+        && !crate::gamescope::held(&launch)
+        && let Some(app) = &app
+    {
+        crate::display_session::command_output(h, &mut launch, app, resume)?
+    } else {
+        None
+    };
     let canceled = {
         let paired = required_permission.map(|_| h.paired.read().unwrap());
         let mut sessions = h.sessions.lock().unwrap();
@@ -800,16 +811,7 @@ fn launch_back_half(
     };
     drop(canceled);
     #[cfg(target_os = "linux")]
-    let after_commands = role == Role::Stream
-        && !resume
-        && launch.nucleus.is_none()
-        && !launch.is_guest_room()
-        && !crate::gamescope::held(&launch)
-        && h.current_app.lock().unwrap().is_none()
-        && app.as_ref().is_some_and(|app| {
-            crate::display_session::command_output(h, &launch, app)
-                .is_ok_and(|output| output.is_some())
-        });
+    let after_commands = command_output.is_some();
     #[cfg(not(target_os = "linux"))]
     let after_commands = false;
     // Snapshot the user's pre-stream audio defaults BEFORE display preparation can
@@ -915,6 +917,8 @@ fn launch_back_half(
                 app.as_ref(),
                 &launch,
                 resume,
+                #[cfg(target_os = "linux")]
+                command_output.as_deref(),
                 pre_display_audio.as_ref(),
                 prepared_controllers
                     .as_ref()
