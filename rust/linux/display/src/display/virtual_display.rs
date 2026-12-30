@@ -193,7 +193,12 @@ fn visible(wanted: Timing, shown: Timing, kwin: bool) -> bool {
     // exact modeline. Allow the 1000/1001 variants and pixel-clock
     // rounding on readback. Keep mode selection itself exact.
     let tolerance = if kwin {
-        (wanted.2 / 800).clamp(ROUNDED, 500)
+        // Plasma 6.7 OutputModeline::custom uses libxcvt with reduced
+        // blanking, rounding the pixel clock down in 250 kHz steps.
+        // Active pixels bound the error even without blanking totals.
+        let pixels = (u64::from(wanted.0) * u64::from(wanted.1)).max(1);
+        let step = 250_000_000_u64.div_ceil(pixels) as u32;
+        (wanted.2 / 800).max(step).clamp(ROUNDED, 500)
     } else {
         ROUNDED
     };
@@ -635,4 +640,23 @@ fn the_right_size_does_not_confirm_a_new_refresh_rate() {
     }
     assert!(visible(desired, (1920, 1080, 0), false));
     assert!(!visible(desired, (1280, 720, 0), true));
+}
+
+#[test]
+fn plasma_virtual_outputs_take_the_requested_or_cvt_rounded_deck_rate() {
+    // Plasma 6.6 keeps 90000 mHz. 6.7 uses libxcvt_gen_mode_info
+    // and OutputModeline::custom's integer mHz from the pixel clock.
+    for (height, clock_khz, vtotal, reported) in
+        [(720, 97_250_u64, 752, 89_807), (800, 108_000, 835, 89_820)]
+    {
+        assert_eq!(
+            (clock_khz * 1_000_000 / 1440 + vtotal / 2) / vtotal,
+            u64::from(reported)
+        );
+        let wanted = (1280, height, 90_000);
+        assert!(visible(wanted, wanted, true));
+        assert!(visible(wanted, (1280, height, reported), true));
+        assert!(!visible(wanted, (1280, height, 89_000), true));
+        assert!(!visible(wanted, (1280, height, reported), false));
+    }
 }
