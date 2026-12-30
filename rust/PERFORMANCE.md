@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Windows GPU encoding after a keyframe | [December 30, NVENC keyframes and overlap](#december-30-nvenc-keyframes-and-overlap) |
 | Host readback, native XInput, AMF H.264 header repair, packet recording and x264 wrapper | [December 29, host CPU work](#december-29-host-cpu-work) |
 | Linux host | [December 24, UDP, audio and capture measurements](#december-24-linux-host-integration) |
 | Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
@@ -45,6 +46,40 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 30, NVENC keyframes and overlap
+
+NVIDIA L4 (data center card), Windows Server 2022, driver 621.40. A hardware test
+cycled four synthetic D3D12 textures through HEVC. A separate loopback UDP sender
+paced 1280-byte chunks at 50 or 100 Mbps. Presentation times came from a simulated
+latest-picture source. The test omitted physical capture, packet headers, FEC and
+client display. The recovery, HDR, chroma, CUDA and fence checks passed.
+
+The candidate admitted only one picture while NVENC held a requested keyframe,
+unless the driver requested another input. Each arm ran twice in reverse order,
+180 pictures per run. Every 14 pictures a keyframe request arrived 400 µs before
+the next source tick, with an additional burst of consecutive requests. The age is
+the median time from presentation to the first send of the following inter picture
+(26 samples per arm, excluding startup). Rates include the bursts and exclude the
+first 20 pictures of each run.
+
+| Source | Mbps | Age, two slots → guard (ms) | Pictures/s, two slots → guard |
+| --- | ---: | ---: | ---: |
+| 1440p120 | 50 | 14.74 → 13.76 | 118.70 → 110.01 |
+| 1440p120 | 100 | 15.72 → 13.76 | 117.83 → 109.74 |
+| 4K60 | 50 | 26.85 → 21.06 | 59.94 → 55.29 |
+| 4K60 | 100 | 29.15 → 21.98 | 60.02 → 55.16 |
+| 4K120 | 50 | 15.94 → 12.20 | 118.95 → 110.57 |
+| 4K120 | 100 | 16.06 → 13.68 | 119.07 → 109.56 |
+
+Waiting through the keyframe often skipped a source picture. The default keeps two
+slots. A second trial compared two slots, one slot and timed overlap on steady
+120 and 240 Hz sources. At 1440p240, the two runs with two slots ranged from
+187.88 to 239.99 pictures/s. That variation precludes a reliable timing rule.
+Replaying the published December 2 median and p99 conversion and encode times
+with a 2.25× pixel-count extrapolation to 4K also produced a counterexample.
+At 240 Hz, timed overlap with a 500 µs margin fell from 187.0 to 186.2 pictures/s
+even with a punctual timer. These extrapolated rates are model results.
 
 ## December 29, host CPU work
 
