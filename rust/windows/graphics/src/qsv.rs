@@ -884,7 +884,12 @@ impl Encoder {
                 self.session.first_picture(slot)?;
             }
             match self.repairs.take(ask, &mut raw, headroom) {
-                Ok(role) => return Ok((raw, role)),
+                Ok(role) => {
+                    if first && self.coded.codec == 1 {
+                        usage::hevc_start(&raw.bytes);
+                    }
+                    return Ok((raw, role));
+                }
                 // Once at most: a keyframe is taken as it is.
                 Err(NeedsKeyframe) => {
                     ensure!(!idr, "Intel Quick Sync made a keyframe that is none");

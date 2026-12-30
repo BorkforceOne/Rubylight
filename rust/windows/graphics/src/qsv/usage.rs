@@ -1,10 +1,37 @@
-//! How much of its bitrate the encoder really uses, for one line in the log.
+//! First HEVC picture headers and how much of its bitrate the encoder really uses.
 //!
 //! At a constant bitrate Intel's encoder fills up what a picture leaves over with zero bytes, and
 //! those are sent too. So a stream can show 60 Mbps while its pictures have two and look blurred. A
 //! driver may also run at another rate than the one it was opened with. Neither shows elsewhere.
 
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{dvr::nal, rtsp::Negotiated};
+
+/// Inspect the first picture after reference repair, without logging any picture data.
+pub(super) fn hevc_start(bytes: &[u8]) {
+    let mut vps = false;
+    let mut pps = false;
+    let mut sps = None;
+    let mut slice = None;
+    for unit in nal::units(bytes) {
+        match nal::hevc_type(unit) {
+            Some(nal::HEVC_VPS) => vps = true,
+            Some(nal::HEVC_PPS) => pps = true,
+            Some(nal::HEVC_SPS) => sps = nal::hevc_sps(unit),
+            Some(kind @ 0..=31) => {
+                slice = Some(kind);
+                break;
+            }
+            _ => {}
+        }
+    }
+    tracing::info!(
+        vps,
+        pps,
+        ?slice,
+        ?sps,
+        "Intel Quick Sync first HEVC picture"
+    );
+}
 
 const SECONDS: u32 = 10;
 
@@ -15,6 +42,11 @@ pub(super) struct Usage {
     written: u64,
     real: u64,
     told: bool,
+    sampled_windows: u8,
+    new_pictures: u32,
+    samples: u32,
+    peak_qp: u16,
+    panic_reports: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,8 +60,40 @@ impl Usage {
     pub(super) fn begin(&mut self) {
         *self = Self {
             told: self.told,
+            sampled_windows: self.sampled_windows,
             ..Self::default()
         };
+    }
+
+    /// Bound driver reports even when the stream stays close to its rate.
+    fn sampling(&self) -> bool {
+        !self.told && self.sampled_windows < 3
+    }
+
+    /// Skip the opening keyframe and sample one in 32 new pictures.
+    pub(super) fn sample_due(&self) -> bool {
+        self.sampling() && self.new_pictures % 32 == 1
+    }
+
+    #[cfg(test)]
+    pub(super) fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    pub(super) fn av1(
+        &mut self,
+        repeat: bool,
+        report: Option<&butterpollo_win_abi::qsv::mfxExtAVCEncodedFrameInfo>,
+    ) {
+        if !self.sampling() || repeat {
+            return;
+        }
+        self.new_pictures += 1;
+        if let Some(report) = report {
+            self.samples += 1;
+            self.peak_qp = self.peak_qp.max(report.QP);
+            self.panic_reports += u32::from(report.BRCPanicMode != 0);
+        }
     }
 
     /// The unpadded size for stall and blur checks and an optional bitrate warning.
@@ -58,11 +122,25 @@ impl Usage {
         let (written_kbps, picture_kbps) = (kbps(self.written), kbps(self.real));
         let shows_something =
             self.real * 1000 >= u64::from(pictures) * u64::from(coded.width * coded.height);
-        self.begin();
         let (applied, written) = (u64::from(applied_kbps), u64::from(written_kbps));
         let another_rate = written * 4 > applied * 5;
         let unused = shows_something && u64::from(picture_kbps) * 2 < applied;
+        if coded.codec == 2 && self.sampling() {
+            self.sampled_windows += 1;
+            tracing::info!(
+                bitrate_kbps = applied_kbps,
+                written_kbps,
+                without_padding_kbps = picture_kbps,
+                pictures,
+                new_pictures = self.new_pictures,
+                reports = self.samples,
+                peak_qp = self.peak_qp,
+                panic_reports = self.panic_reports,
+                "Intel Quick Sync AV1 bitrate sample"
+            );
+        }
         self.told = another_rate || unused;
+        self.begin();
         let far = self.told.then_some(Far {
             written_kbps,
             picture_kbps,
@@ -155,6 +233,31 @@ mod tests {
         }
         usage.begin();
         assert_eq!(told(&mut usage, &bytes, 20_000).unwrap().0, 600);
+    }
+
+    #[test]
+    fn av1_repeats_do_not_advance_the_sample_and_reports_stop_after_three_windows() {
+        let coded = Negotiated {
+            codec: 2,
+            ..stream()
+        };
+        let mut usage = Usage::default();
+        let bytes = written(1000, 1000);
+        for _ in 0..3 {
+            usage.av1(false, None);
+            usage.picture(&bytes, &coded, 480);
+            assert!(usage.sample_due());
+            for _ in 1..600 {
+                usage.av1(true, None);
+                assert!(usage.sample_due());
+                usage.picture(&bytes, &coded, 480);
+            }
+        }
+        usage.av1(false, None);
+        assert!(!usage.sample_due());
+        usage.begin();
+        usage.av1(false, None);
+        assert!(!usage.sample_due());
     }
 
     #[test]
