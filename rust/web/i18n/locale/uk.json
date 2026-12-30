@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "Поки тут нічого не вибрано, після втрати з’єднання дисплей зберігається до хвилини, щоб пристрій міг повернутися. У режимі «Ексклюзивний» фізичні монітори тим часом залишаються вимкненими; миша чи клавіатура цього ПК одразу їх повертає, контролер — ні. Власні значення — у мілісекундах і діють в обох випадках. Щонайбільше 30 днів.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "Поки застосунок працює, Lossless Scaling масштабує гру. Щоб кадри ще й генерувалися, виберіть Lossless Scaling у «Генерація кадрів».",
 "While this app runs, devices see only its own commands.": "Поки працює цей застосунок, пристрої бачать лише його власні команди.",
+"While you play as a guest, use the controls in your game stream.": "Поки ви граєте як гість, використовуйте елементи керування в трансляції гри.",
 "Why": "Чому",
 "Why this tip?": "Чому така порада?",
 "Why?": "Чому?",

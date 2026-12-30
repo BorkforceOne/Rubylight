@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "如果這裡沒有選擇任何值，連線中斷後會將顯示器保留最多一分鐘，讓裝置可以重新連線。使用「獨佔」配置時，實體顯示器在此期間保持關閉；使用這台電腦的滑鼠或鍵盤會立即恢復它們，控制器則不會。自訂值以毫秒為單位，兩種情況都適用。最長為 30 天。",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "應用程式執行時，由 Lossless Scaling 縮放遊戲。若要生成影格，請在「影格生成」下選擇 Lossless Scaling。",
 "While this app runs, devices see only its own commands.": "此應用程式執行時，裝置只會看到它自己的指令。",
+"While you play as a guest, use the controls in your game stream.": "以訪客身分玩遊戲時，請在遊戲串流畫面中操作。",
 "Why": "原因",
 "Why this tip?": "為什麼有此提示？",
 "Why?": "為什麼？",

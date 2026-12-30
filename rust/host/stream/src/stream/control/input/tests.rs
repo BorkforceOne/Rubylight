@@ -470,3 +470,65 @@ fn steam_stick_touch_follows_saves_on_the_active_worker() {
     follow_stick_touch(&f.host, &mut peer, &session, version);
     assert_eq!(threshold(), 7, "the running game's override wins");
 }
+
+#[test]
+fn guest_rights_release_the_earlier_remote_input_once_even_without_a_packet() {
+    use crate::{multiclient::tests::guest_session, stream::reconnect_harness::Fixture as Seen};
+    let f = crate::state::test_support::Fixture::new();
+    let seen = Arc::new(Seen {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    });
+    f.host.set_reconnect_fixture(seen.clone());
+    let mut device = f.client(u32::MAX);
+    device.uuid = "friend".into();
+    let remote = f.session(device.second_screen(), Role::InputOnly);
+    let mut peer = peer_for(&f.host, &remote);
+    let presses = [press(3, 0x57, 14), press(8, 1, 9), held_button()];
+    let send = |peer: &mut ControlPeer| {
+        for packet in &presses {
+            handle_input_packet(&f.host, 0x30, peer, &remote, packet, true, &mut Vec::new());
+        }
+    };
+    send(&mut peer);
+    assert_eq!(peer.inputs.len(), 3);
+    let mut peers = HashMap::from([(PeerID(0), peer)]);
+    let (_wake, control_wake) = loopback_wake_pair();
+    let (switches, _) = sync_channel(1);
+    let inject = |peers: &mut HashMap<_, _>| {
+        inject_pending_inputs(
+            &f.host,
+            &control_wake,
+            peers,
+            &mut Default::default(),
+            &switches,
+            None,
+            &mut Vec::new(),
+        );
+    };
+    inject(&mut peers);
+    assert_eq!(seen.forwarded_inputs.lock().unwrap().len(), 3);
+    let peer = peers.get_mut(&PeerID(0)).unwrap();
+    send(peer);
+    peer.pads_wait
+        .held
+        .push(peer.inputs.last().unwrap().clone());
+
+    let (id, _guest) = guest_session(&f, "friend", Permission::Controller);
+    inject(&mut peers);
+    let peer = peers.get_mut(&PeerID(0)).unwrap();
+    assert!(peer.inputs.is_empty() && peer.pads_wait.held.is_empty());
+    assert!(peer.guest_blocked);
+    send(peer);
+    assert!(peer.inputs.is_empty());
+    inject(&mut peers);
+    assert_eq!(seen.input_releases.load(Ordering::Acquire), 1);
+    assert_eq!(seen.forwarded_inputs.lock().unwrap().len(), 3);
+
+    f.host.device_guests.kick(&f.host, id).unwrap();
+    inject(&mut peers);
+    let peer = peers.get_mut(&PeerID(0)).unwrap();
+    assert!(!peer.guest_blocked);
+    send(peer);
+    assert_eq!(peer.inputs.len(), 3);
+}

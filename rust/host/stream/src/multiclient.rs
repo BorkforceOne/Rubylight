@@ -817,14 +817,14 @@ impl DeviceGuests {
 
     /// A client may send Quit after it has already disconnected. Its guest
     /// place belongs only to that particular run of the game.
-    pub(crate) fn knows_in(&self, generation: &str, device: &str) -> bool {
-        locked(&self.state).knows_in(generation, device_uuid(device))
+    pub(crate) fn quit_restricted_in(&self, generation: &str, device: &str) -> bool {
+        locked(&self.state).quit_restricted_in(generation, device_uuid(device))
     }
 
     /// A Remote Monitor or Remote Input opened before joining has no guest
     /// mark. While this pairing plays as a guest, only its guest streams can
     /// send input or use the clipboard. No lookup on an ordinary game stream.
-    fn other_role_of_guest(&self, s: &Session) -> bool {
+    pub(crate) fn other_role_of_guest(&self, s: &Session) -> bool {
         s.launch.role != butterpollo_session::session::Role::Stream
             && self.streaming.load(Ordering::Acquire)
             && locked(&self.state)

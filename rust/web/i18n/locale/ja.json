@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "ここで何も選んでいない間は、接続が切れてもデバイスが戻れるように、ディスプレイを最長 1 分間保持します。配置が「専用」の場合、その間は物理モニターがオフのままになります。この PC のマウスやキーボードを使うとすぐに戻りますが、コントローラーでは戻りません。カスタムの値はミリ秒単位で、両方に適用されます。最長は 30 日です。",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "アプリの実行中、Lossless Scaling がゲームを拡大します。フレームも生成するには、「フレーム生成」で「Lossless Scaling」を選んでください。",
 "While this app runs, devices see only its own commands.": "このアプリの実行中、デバイスにはこのアプリのコマンドだけが表示されます。",
+"While you play as a guest, use the controls in your game stream.": "ゲストとしてプレイ中は、ゲームのストリーム画面で操作してください。",
 "Why": "理由",
 "Why this tip?": "このヒントの理由",
 "Why?": "理由",

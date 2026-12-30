@@ -35,6 +35,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) legacy: butterpollo_media_policy::packet::LegacyInput,
     pub(super) seen: Instant,
     pub(super) input_released: bool,
+    /// This earlier peripheral session yielded its input to the guest stream.
+    pub(super) guest_blocked: bool,
     pub(super) session: Option<Arc<Session>>,
     pub(super) inputs: Vec<input::Input>,
     /// Only guests can lose their pads to a change of permission. Continue Here
@@ -138,6 +140,7 @@ impl ControlPeer {
             legacy: butterpollo_media_policy::packet::LegacyInput::new(launch.key_id),
             seen: Instant::now(),
             input_released: false,
+            guest_blocked: false,
             session,
             inputs: vec![],
             announcements: launch

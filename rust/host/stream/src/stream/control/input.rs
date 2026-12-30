@@ -512,6 +512,50 @@ pub(super) fn apply_input(
     p.inputs.clear();
 }
 
+/// Release already injected input, including controllers and delayed button taps.
+pub(super) fn release_input(_h: &Shared, p: &mut ControlPeer) {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(fixture) = _h.reconnect_fixture() {
+        fixture.input_releases.fetch_add(1, Ordering::Release);
+    }
+    if let Some(injector) = &mut p.injector {
+        injector.release_all();
+    }
+    if let Some(player) = &p.coop {
+        player.release_all();
+    }
+    p.let_go();
+    p.monitor_switch.reset();
+    p.input_released = true;
+}
+
+/// Run even without a new packet. The old session's next release may never
+/// arrive, and input queued before the role changed must not land afterwards.
+fn follow_guest_access(h: &Shared, p: &mut ControlPeer) {
+    let Some(s) = &p.session else { return };
+    let blocked = h.device_guests.other_role_of_guest(s);
+    if p.guest_blocked == blocked {
+        return;
+    }
+    p.guest_blocked = blocked;
+    if !blocked {
+        s.launch.warnings.clear("guest_input");
+        return;
+    }
+    s.launch.warnings.set(
+        "guest_input",
+        "While you play as a guest, use the controls in your game stream.",
+    );
+    p.inputs.clear();
+    p.pads_wait.held.clear();
+    p.couch = Default::default();
+    crate::dsu::forget(&s.launch.id);
+    if let Some(cache) = &mut p.announcements {
+        cache.require_replay();
+    }
+    release_input(h, p);
+}
+
 /// Lets go of the input kinds in `kind`: mouse handoffs release only mouse/pointer state so held
 /// keyboard keys stay down during shared-keyboard co-op, while permission revocation releases both
 /// keyboard and mouse and resets monitor-switch modifiers. What still waits of them goes too: a
@@ -563,6 +607,7 @@ pub(super) fn inject_pending_inputs(
     // Any peer that lost pointer ownership or keyboard-and-mouse permission lets go before the
     // new holder's input lands.
     for p in peers.values_mut() {
+        follow_guest_access(h, p);
         if let Some(kind) = p
             .session
             .as_deref()

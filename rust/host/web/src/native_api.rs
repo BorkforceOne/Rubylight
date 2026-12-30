@@ -47,8 +47,8 @@ use butterpollo_session::{
     state::Client,
 };
 pub use butterpollo_stream::session_actions::{
-    Action, Failure, permission_required, require, require_host_control, require_view_or_launch,
-    session_action,
+    Action, Failure, permission_required, permission_required_for, require, require_host_control,
+    require_view_or_launch, session_action,
 };
 use butterpollo_stream::{
     extensions, network, nvhttp, state::Shared, stream, tls::Connection, updater,
@@ -722,6 +722,9 @@ mod tests {
             assert!(!caller.has_folders());
             for error in [
                 require(&caller, LAUNCH, "Launch apps").unwrap_err(),
+                permission_required_for(&caller, "Approve new devices"),
+                permission_required_for(&caller, "Can join co-op games"),
+                permission_required_for(&caller, "Sleep PC"),
                 require_host_control(&caller).unwrap_err(),
             ] {
                 assert!(error.message.contains("as a guest"));

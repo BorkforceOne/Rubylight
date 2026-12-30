@@ -45,7 +45,8 @@ pub fn validate_launch_request(
                 ));
             };
             if !same_device(&game.owner, &client.uuid)
-                && h.device_guests.knows_in(&game.generation, &client.uuid)
+                && h.device_guests
+                    .quit_restricted_in(&game.generation, &client.uuid)
             {
                 return ControlFlow::Break(xml(
                     403,

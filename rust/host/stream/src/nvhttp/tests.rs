@@ -1515,6 +1515,14 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         "owner"
     );
 
+    h.device_guests.kick(h, id).unwrap();
+    assert_cancel(
+        super::quit::cancel_app(h.clone(), f.connection(true), super::QuitTarget::capture(h)),
+        403,
+    )
+    .await;
+    assert!(!playing.stopping());
+
     // A replacement has another generation, even before the guest sweeper runs.
     running_app(&f, "someone else");
     assert!(!super::terminate_refused(h, &client.uuid));
