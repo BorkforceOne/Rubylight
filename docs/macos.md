@@ -59,6 +59,8 @@ If it is missing, drag it in from Finder or use **+**. You can turn access off t
 Rubylight checks for changes for five minutes and restarts after setup. If you grant access later,
 choose **Restart Rubylight**. Home reports missing screen access separately from missing input.
 
+Using the same signing certificate for each update lets macOS remember your permissions.
+
 Before leaving the Mac unattended, try a short stream. macOS may ask you to confirm screen access
 again. Respond on the Mac. The host cannot answer for you.
 
@@ -68,11 +70,11 @@ Choose **Check for updates** from the menu, or open **Settings → This Mac → 
 ends streams. Install when idle waits until streams and apps have stopped. The host checks the
 GitHub download and signing certificate, then restarts. Settings and pairings stay in your profile.
 To go back, quit Rubylight and replace it with the copy in the **Rubylight Previous** folder beside
-the app. Delete old backup folders when you no longer need them.
+the app. Rubylight keeps the previous version only.
 
-If the folder is read-only, download the new image and replace the old app in Finder. Same-signer
-updates are designed to retain permissions. An ad hoc test build has a separate identity and needs
-a manual install. Moving to a future Apple Developer ID release changes the identity too. Expect
+If the folder is read-only, download the new image and replace the old app in Finder.
+An ad hoc test build has a separate identity and needs a manual install.
+Moving to a future Apple Developer ID release changes the identity too. Expect
 to grant Screen Recording and Accessibility again on the Mac.
 
 ## Remove
