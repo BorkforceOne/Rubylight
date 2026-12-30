@@ -544,6 +544,7 @@ fn handle_connect(
         // metadata) goes out with the client's first datagram rather than
         // up to an outage later (client/protocol/vendor/rusty_enet).
         peer.set_resend_after_silence(true);
+        peer.set_bulk_channel(rubylight_protocol::control::BULK_CHANNEL);
         // 8 Hz ENet pings (125 ms instead of ENet's 500 ms default) cut the
         // alpha=1/8 smoothed-RTT reaction lag from ~4 s to ~1 s so stock
         // Moonlight clients without Nightjar's periodic timing probes still
