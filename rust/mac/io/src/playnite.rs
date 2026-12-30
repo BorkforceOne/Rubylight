@@ -52,6 +52,12 @@ impl Pipe {
 pub fn can_restore_desktop() -> bool {
     false
 }
+pub fn shutting_down() -> bool {
+    false
+}
+pub fn menu_visible(_pid: u32) -> bool {
+    false
+}
 pub fn focus_menu(_pid: u32) -> bool {
     false
 }

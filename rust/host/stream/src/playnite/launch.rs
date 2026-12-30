@@ -11,7 +11,7 @@ use butterpollo_win_io::playnite::Pipe;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -20,6 +20,8 @@ use std::{
 };
 
 mod fallback;
+mod menu;
+use menu::Menu;
 
 /// A Playnite game or fullscreen menu started for a stream.
 pub struct Launch {
@@ -541,7 +543,7 @@ fn run(
                 );
             }
         }
-        let (should_check, check_game, install_dir, exe, reset) = {
+        let (should_check, check_game, install_dir, exe, reset, waiting_for_menu) = {
             let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.start_timeout(requested.elapsed()) {
                 tracing::warn!(
@@ -562,8 +564,10 @@ fn run(
                 guard.process_folder().to_owned(),
                 guard.exe.clone(),
                 needs_initial_audio,
+                guard.focus_menu || !guard.fullscreen_seen,
             )
         };
+        let mut menu_ready = false;
         let scanned = if should_check {
             // The state invalidates its audio snapshot whenever the game or its
             // launch hints change, including a restart during the exit grace.
@@ -593,6 +597,14 @@ fn run(
                 direct.update(&poll.processes, |_| None);
                 poll.matched.clone_from(&direct.tracked);
                 poll.alive = Some(!poll.matched.is_empty());
+            }
+            if fullscreen && waiting_for_menu && settings.focus_attempts > 0 {
+                menu_ready = result.as_ref().is_ok_and(|scan| {
+                    scan.processes.iter().any(|p| {
+                        p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
+                            && butterpollo_win_io::playnite::menu_visible(p.pid)
+                    })
+                });
             }
             Some(result)
         } else {
@@ -642,9 +654,8 @@ fn run(
                 return;
             }
             // A game that started wins over the menu it started from.
-            let game = std::mem::take(&mut guard.focus_game);
-            if std::mem::take(&mut guard.focus_menu) || game {
-                focus = playnite::Focus::arm(settings, Instant::now()).map(|f| (!game, f));
+            if let Some(menu) = guard.take_focus(menu_ready) {
+                focus = playnite::Focus::arm(settings, Instant::now()).map(|f| (menu, f));
             }
             (
                 guard.process_folder().to_owned(),
@@ -750,44 +761,6 @@ pub(super) fn launch_command(id: &str, environment: &BTreeMap<String, String>) -
         json!({"type":"command","command":"launch","id":id,"env":environment})
     }
 }
-struct Menu {
-    program: PathBuf,
-    restore_desktop: bool,
-}
-
-impl Menu {
-    fn close(&self, timeout: Duration) {
-        let Ok(processes) = butterpollo_win_io::playnite::session_processes() else {
-            return;
-        };
-        if self.restore_desktop {
-            if butterpollo_win_io::playnite::can_restore_desktop()
-                && !processes
-                    .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case("Playnite.DesktopApp.exe"))
-                && let Err(error) = butterpollo_win_io::playnite::launch(
-                    &self.program,
-                    &["--startdesktop"],
-                    &BTreeMap::new(),
-                )
-            {
-                tracing::warn!(%error, "could not return Playnite to Desktop mode");
-            }
-            return;
-        }
-        let fullscreen = processes
-            .iter()
-            .filter(|p| p.name.eq_ignore_ascii_case("Playnite.FullscreenApp.exe"))
-            .filter(|p| {
-                butterpollo_win_io::process::image_path(p.pid)
-                    .is_some_and(|path| Path::new(&path).parent() == self.program.parent())
-            })
-            .map(|p| (p.pid, p.started))
-            .collect();
-        butterpollo_win_io::process::stop_processes(&fullscreen, timeout);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

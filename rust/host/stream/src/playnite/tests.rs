@@ -304,7 +304,11 @@ fn fullscreen_without_a_plugin_focuses_once_and_ends_after_exit_grace() {
     };
     let at = Instant::now();
     state.poll_fullscreen_at(true, at);
-    assert!(std::mem::take(&mut state.focus_menu));
+    assert_eq!(state.take_focus(false), None);
+    state.poll_fullscreen_at(true, at + Duration::from_secs(30));
+    assert_eq!(state.take_focus(true), Some(true));
+    assert_eq!(state.take_focus(true), None);
+    let at = at + Duration::from_secs(30);
     state.poll_fullscreen_at(false, at);
     state.poll_fullscreen_at(true, at + EXIT_GRACE);
     assert_eq!(state.phase, Phase::Starting);

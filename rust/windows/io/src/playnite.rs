@@ -252,23 +252,38 @@ fn extensions_at(dir: &Path, roaming: Option<&Path>) -> Option<PathBuf> {
 }
 /// The fullscreen window has this title. Its untitled loading window can take
 /// focus first, before the controller can actually operate the menu.
+fn menu_window(pid: u32) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+    crate::lossless::windows_of(pid)
+        .into_iter()
+        .find(|&window| {
+            let mut title = [0; 32];
+            // SAFETY: the title buffer outlives the read. A closed window yields zero.
+            let len = unsafe { GetWindowTextW(window, &mut title) } as usize;
+            title[..len].iter().copied().eq("Playnite".encode_utf16())
+        })
+}
+
+pub fn menu_visible(pid: u32) -> bool {
+    menu_window(pid).is_some()
+}
+
 pub fn focus_menu(pid: u32) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
-    crate::lossless::windows_of(pid).into_iter().any(|window| {
-        let mut title = [0; 32];
-        // SAFETY: the title buffer outlives the read. A closed window yields zero.
-        let len = unsafe { GetWindowTextW(window, &mut title) } as usize;
-        title[..len].iter().copied().eq("Playnite".encode_utf16())
-            // SAFETY: no arguments, only comparing the borrowed window handle.
-            && (unsafe { GetForegroundWindow() } == window || crate::lossless::to_front(window))
+    menu_window(pid).is_some_and(|window| {
+        // SAFETY: no arguments, only comparing the borrowed window handle.
+        (unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == window)
+            || crate::lossless::to_front(window)
     })
 }
 
-/// Do not start Desktop mode while Windows is leaving the user's session.
 pub fn can_restore_desktop() -> bool {
+    crate::process::active_user_desktop()
+}
+
+pub fn shutting_down() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
     // SAFETY: GetSystemMetrics reads only the given system metric.
-    (unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0) && crate::process::active_user_desktop()
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
 /// Start the resolved executable in the signed-in user's session, without
