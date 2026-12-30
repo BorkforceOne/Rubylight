@@ -188,8 +188,17 @@ fn same(wanted: Timing, shown: Timing) -> bool {
 }
 /// Output events may trail a successful mode set. A compositor that
 /// omits the rate can only confirm the size.
-fn visible(wanted: Timing, shown: Timing) -> bool {
-    same(wanted, shown) || (shown.2 == 0 && (shown.0, shown.1) == (wanted.0, wanted.1))
+fn visible(wanted: Timing, shown: Timing, kwin: bool) -> bool {
+    // Older KWin output management takes a requested rate, not an
+    // exact modeline. Allow the 1000/1001 variants and pixel-clock
+    // rounding on readback. Keep mode selection itself exact.
+    let tolerance = if kwin {
+        (wanted.2 / 800).clamp(ROUNDED, 500)
+    } else {
+        ROUNDED
+    };
+    (shown.0, shown.1) == (wanted.0, wanted.1)
+        && (shown.2 == 0 || shown.2.abs_diff(wanted.2) <= tolerance)
 }
 
 pub struct VirtualDisplay {
@@ -352,13 +361,24 @@ impl VirtualDisplay {
     fn wait_rate(&self, mode: Timing, timeout: Duration) -> Result<bool> {
         let shown = desktop::wait_outputs(timeout, |all| {
             let mut own = all.iter().filter(|output| output.name == self.name);
-            own.any(|output| visible(mode, (output.mode.0, output.mode.1, output.refresh_mhz)))
+            own.any(|output| {
+                visible(
+                    mode,
+                    (output.mode.0, output.mode.1, output.refresh_mhz),
+                    matches!(self.source, Source::Kwin(_)),
+                )
+            })
         })?;
         Ok(shown.is_some())
     }
     fn shows(&self, mode: Timing) -> bool {
-        modes::mode(&self.name)
-            .is_ok_and(|now| same(mode, (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz)))
+        modes::mode(&self.name).is_ok_and(|now| {
+            visible(
+                mode,
+                (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz),
+                matches!(self.source, Source::Kwin(_)),
+            )
+        })
     }
     /// Checks that the display is still there and makes it again when it is not. True when it
     /// is a new one.
@@ -599,9 +619,20 @@ fn the_right_size_does_not_confirm_a_new_refresh_rate() {
     let desired = (1920, 1080, 480_000);
     let updates = [(1920, 1080, 60_000), (1920, 1080, 479_995)];
     assert_eq!(
-        updates.into_iter().find(|&shown| visible(desired, shown)),
+        updates
+            .into_iter()
+            .find(|&shown| visible(desired, shown, false)),
         Some(updates[1])
     );
-    assert!(visible(desired, (1920, 1080, 0)));
-    assert!(!visible(desired, (1280, 720, 0)));
+    for (asked, shown) in [(120_000, 119_880), (144_000, 143_860), (60_000, 59_930)] {
+        assert!(visible((1920, 1080, asked), (1920, 1080, shown), true));
+        assert!(!visible((1920, 1080, asked), (1920, 1080, shown), false));
+        assert!(!visible(
+            (1920, 1080, asked),
+            (1920, 1080, asked - 1000),
+            true
+        ));
+    }
+    assert!(visible(desired, (1920, 1080, 0), false));
+    assert!(!visible(desired, (1280, 720, 0), true));
 }
