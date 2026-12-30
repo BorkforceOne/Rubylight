@@ -252,7 +252,14 @@ fn failed_block_abandons_the_frame_and_the_next_frame_keeps_its_counters() {
         let mut sent = 0;
         {
             let (_, _, mut blocks) = packetizer
-                .pyrowave_blocks(&payload, 9000, 543, fec())
+                .pyrowave_blocks_slab_pooled_with_options(
+                    &payload,
+                    9000,
+                    543,
+                    fec(),
+                    None,
+                    Default::default(),
+                )
                 .unwrap();
             let mut prepared = 0;
             let failing = std::iter::from_fn(|| {
@@ -404,8 +411,12 @@ fn budget_sized_1080p_frame() -> (Vec<Vec<Vec<u8>>>, u64, Duration) {
         wire_budget: 0,
         ipv6: false,
     };
-    let (packets, _, blocks) = packetizer.pyrowave_blocks(&framed, 0, 0, fec).unwrap();
-    let blocks = blocks.collect::<Result<Vec<_>>>().unwrap();
+    let (packets, _, blocks) = packetizer
+        .pyrowave_blocks_slab_pooled_with_options(&framed, 0, 0, fec, None, Default::default())
+        .unwrap();
+    let blocks = blocks
+        .map(|block| block.unwrap().to_vec_packets())
+        .collect();
     let wire = frame_wire_bytes(
         packets,
         packet_size,

@@ -44,6 +44,7 @@ fn assert_closes_without_new_work(mut session: Session) {
             assert!(
                 [
                     "unmap input",
+                    "unmap output",
                     "unregister input",
                     "destroy output",
                     "destroy session"

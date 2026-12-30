@@ -398,64 +398,7 @@ impl Session {
                     },
                 ));
             }
-            if self.reencodes(&pending, &encoded) {
-                match self.reencode(&pending) {
-                    // The loop collects the keyframe when it is done.
-                    Ok(()) => continue,
-                    Err(error) if self.has_unmap_failure() => {
-                        tracing::error!(
-                            error = %format!("{error:#}"),
-                            frame = pending.frame,
-                            "NVENC failed to unmap a surface during scene-cut re-encode; session must be recreated"
-                        );
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        let error = format!("{error:#}");
-                        tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");
-                        self.reencode_failure = Some(error);
-                    }
-                }
-            }
-            if idr && crate::amf::over_cap_target(size as u64, pending.frame_cap_target) {
-                self.keyframes_over_cap += 1;
-            }
-            if idr
-                && pending.scales_keyframe_cap
-                && !self.cap_refused
-                && let (Some(target), Some(written)) = (pending.frame_cap_target, pending.vbv_bytes)
-                && let Some((lowered, now)) =
-                    self.keyframe_cap.observe(size as u64, target, written)
-            {
-                tracing::warn!(
-                    codec = self.stream.codec,
-                    lowered_overshoot = (lowered * 100.).round() / 100.,
-                    overshoot = (now * 100.).round() / 100.,
-                    keyframe_bytes = size,
-                    vbv_bytes = written,
-                    target_bytes = target,
-                    "NVENC keyframes did not shrink under a lower VBV; the driver ignores it for keyframes, so the VBV cap returns to its target for this encoder"
-                );
-            }
-            if let Some(cap) = pending.frame_cap_bytes
-                && size as u64 > cap.saturating_mul(2)
-                && self
-                    .oversize_warned
-                    .is_none_or(|at| at.elapsed() >= OVERSIZE_WARNING_INTERVAL)
-            {
-                self.oversize_warned = Some(Instant::now());
-                tracing::warn!(
-                    bytes = size,
-                    cap,
-                    picture = if idr { "keyframe" } else { "inter" },
-                    "NVENC wrote a frame over twice its frame cap; the one-frame VBV targets the cap but the driver does not guarantee it"
-                );
-            }
-            if idr {
-                self.last_idr = pending.frame;
-            }
-            self.references.completed(pending.frame, idr);
-            self.ready.push_back(encoded);
+            self.complete_output(&pending, encoded, idr, size)?;
         }
         Ok(())
     }
@@ -510,66 +453,76 @@ impl Session {
                 );
             }
             self.check(input_unmap, "release completed input")?;
-            let idr = extracted.idr;
-            let size = extracted.size;
-            if self.reencodes(&pending, &encoded) {
-                match self.reencode(&pending) {
-                    Ok(()) => continue,
-                    Err(error) if self.has_unmap_failure() => {
-                        tracing::error!(
-                            error = %format!("{error:#}"),
-                            frame = pending.frame,
-                            "NVENC failed to unmap a surface during scene-cut re-encode; session must be recreated"
-                        );
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        let error = format!("{error:#}");
-                        tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");
-                        self.reencode_failure = Some(error);
-                    }
+            self.complete_output(&pending, encoded, extracted.idr, extracted.size)?;
+        }
+        Ok(())
+    }
+    /// Use the driver's picture type and full size for accounting. `encoded`
+    /// may contain only the last slice or include extra HDR metadata.
+    fn complete_output(
+        &mut self,
+        pending: &Pending,
+        encoded: Encoded,
+        idr: bool,
+        size: usize,
+    ) -> Result<()> {
+        if self.reencodes(pending, &encoded) {
+            match self.reencode(pending) {
+                // The loop collects the keyframe when it is done.
+                Ok(()) => return Ok(()),
+                Err(error) if self.has_unmap_failure() => {
+                    tracing::error!(
+                        error = %format!("{error:#}"),
+                        frame = pending.frame,
+                        "NVENC failed to unmap a surface during scene-cut re-encode; session must be recreated"
+                    );
+                    return Err(error);
+                }
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");
+                    self.reencode_failure = Some(error);
                 }
             }
-            if idr && crate::amf::over_cap_target(size as u64, pending.frame_cap_target) {
-                self.keyframes_over_cap += 1;
-            }
-            if idr
-                && pending.scales_keyframe_cap
-                && !self.cap_refused
-                && let (Some(target), Some(written)) = (pending.frame_cap_target, pending.vbv_bytes)
-                && let Some((lowered, now)) =
-                    self.keyframe_cap.observe(size as u64, target, written)
-            {
-                tracing::warn!(
-                    codec = self.stream.codec,
-                    lowered_overshoot = (lowered * 100.).round() / 100.,
-                    overshoot = (now * 100.).round() / 100.,
-                    keyframe_bytes = size,
-                    vbv_bytes = written,
-                    target_bytes = target,
-                    "NVENC keyframes did not shrink under a lower VBV; the driver ignores it for keyframes, so the VBV cap returns to its target for this encoder"
-                );
-            }
-            if let Some(cap) = pending.frame_cap_bytes
-                && size as u64 > cap.saturating_mul(2)
-                && self
-                    .oversize_warned
-                    .is_none_or(|at| at.elapsed() >= OVERSIZE_WARNING_INTERVAL)
-            {
-                self.oversize_warned = Some(Instant::now());
-                tracing::warn!(
-                    bytes = size,
-                    cap,
-                    picture = if idr { "keyframe" } else { "inter" },
-                    "NVENC wrote a frame over twice its frame cap; the one-frame VBV targets the cap but the driver does not guarantee it"
-                );
-            }
-            if idr {
-                self.last_idr = pending.frame;
-            }
-            self.references.completed(pending.frame, idr);
-            self.ready.push_back(encoded);
         }
+        if idr && crate::amf::over_cap_target(size as u64, pending.frame_cap_target) {
+            self.keyframes_over_cap += 1;
+        }
+        if idr
+            && pending.scales_keyframe_cap
+            && !self.cap_refused
+            && let (Some(target), Some(written)) = (pending.frame_cap_target, pending.vbv_bytes)
+            && let Some((lowered, now)) = self.keyframe_cap.observe(size as u64, target, written)
+        {
+            tracing::warn!(
+                codec = self.stream.codec,
+                lowered_overshoot = (lowered * 100.).round() / 100.,
+                overshoot = (now * 100.).round() / 100.,
+                keyframe_bytes = size,
+                vbv_bytes = written,
+                target_bytes = target,
+                "NVENC keyframes did not shrink under a lower VBV; the driver ignores it for keyframes, so the VBV cap returns to its target for this encoder"
+            );
+        }
+        if let Some(cap) = pending.frame_cap_bytes
+            && size as u64 > cap.saturating_mul(2)
+            && self
+                .oversize_warned
+                .is_none_or(|at| at.elapsed() >= OVERSIZE_WARNING_INTERVAL)
+        {
+            self.oversize_warned = Some(Instant::now());
+            tracing::warn!(
+                bytes = size,
+                cap,
+                picture = if idr { "keyframe" } else { "inter" },
+                "NVENC wrote a frame over twice its frame cap; the one-frame VBV targets the cap but the driver does not guarantee it"
+            );
+        }
+        if idr {
+            self.last_idr = pending.frame;
+        }
+        self.references.completed(pending.frame, idr);
+        self.ready.push_back(encoded);
         Ok(())
     }
     pub(super) fn drain(&mut self) -> Result<()> {

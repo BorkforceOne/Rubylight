@@ -20,13 +20,6 @@ static ROTATED_CSRF: LazyLock<Mutex<RotatedCsrfBuckets>> =
 static CREDENTIALS_RELOAD_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Last time each app library file path was taken up from disk. Hot paths that
-/// poll [`Host::reload_apps`] may gate the poll itself with
-/// [`Host::apps_reload_due`], as the credentials reload is gated;
-/// [`Host::reload_apps`] records each attempt here but is not gated by it.
-static APPS_RELOAD_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 /// Stamp of the most recent failed `reload_apps` attempt per library path, and why it failed, so
 /// callers such as `retry_legacy_cleanup` never mistake a negative-cached
 /// failed reload for a freshly synchronized library.
@@ -95,36 +88,6 @@ impl Host {
         Ok(())
     }
 
-    /// Whether a hot-path poll of the app library should run now for this host,
-    /// mirroring [`Host::credentials_reload_due`]: at most once per
-    /// [`CREDENTIALS_RELOAD_INTERVAL`]. This gates the poll itself (even the
-    /// `stat` [`Host::reload_apps`] starts with); it does not gate
-    /// [`Host::reload_apps`], whose stamp check already dedupes an unchanged
-    /// file — including a damaged one whose failed read was stamped — and
-    /// which always takes up a changed stamp, a repair included, instead of
-    /// holding it behind the last attempt's throttle window.
-    pub fn apps_reload_due(&self) -> bool {
-        let now = Instant::now();
-        let mut cache = APPS_RELOAD_AT.lock().unwrap();
-        if let Some(last) = cache.get(&self.apps_path)
-            && now.saturating_duration_since(*last) < CREDENTIALS_RELOAD_INTERVAL
-        {
-            return false;
-        }
-        Self::record_apps_reload(&mut cache, &self.apps_path, now);
-        true
-    }
-
-    fn record_apps_reload(cache: &mut HashMap<PathBuf, Instant>, path: &PathBuf, now: Instant) {
-        if cache.len() >= CREDENTIALS_RELOAD_CACHE_MAX && !cache.contains_key(path) {
-            cache.retain(|_, at| now.saturating_duration_since(*at) < CREDENTIALS_RELOAD_INTERVAL);
-            if cache.len() >= CREDENTIALS_RELOAD_CACHE_MAX {
-                cache.clear();
-            }
-        }
-        cache.insert(path.clone(), now);
-    }
-
     fn record_failed_apps_reload(path: &PathBuf, stamp: Option<FileStamp>, reason: String) {
         let mut failed = APPS_RELOAD_FAILED.lock().unwrap();
         if failed.len() >= CREDENTIALS_RELOAD_CACHE_MAX && !failed.contains_key(path) {
@@ -148,12 +111,11 @@ impl Host {
     }
 
     /// Record the file stamp after `apps.json` was written (e.g. through an
-    /// exclusive verified rewrite handle) and clear reload throttle/failure
-    /// caches so [`Host::reload_apps`] does not re-read our own write.
+    /// exclusive verified rewrite handle) and clear the last failure
+    /// so [`Host::reload_apps`] does not re-read our own write.
     /// Call with [`Host::apps`] write-locked.
     pub(super) fn note_apps_persisted(&self, stamp: Option<FileStamp>) {
         *self.apps_stamp.lock().unwrap() = stamp;
-        APPS_RELOAD_AT.lock().unwrap().remove(&self.apps_path);
         APPS_RELOAD_FAILED.lock().unwrap().remove(&self.apps_path);
     }
 
@@ -195,15 +157,6 @@ impl Host {
                 );
             }
             return Ok(());
-        }
-        // A changed stamp always reloads: the check above is the dedupe for
-        // unchanged polls (a failed read stamps the file too), so the 2s
-        // throttle must not hold a genuine change — notably the repair of a
-        // damaged library — behind the last attempt. Record the attempt so
-        // apps_reload_due callers still see when the library was last taken up.
-        {
-            let mut cache = APPS_RELOAD_AT.lock().unwrap();
-            Self::record_apps_reload(&mut cache, &self.apps_path, Instant::now());
         }
         // The saves' lock order: apps, then the stamp.
         let mut apps = self.apps.write().unwrap();
@@ -342,8 +295,6 @@ impl Host {
                     {
                         failed.remove(&self.apps_path);
                     }
-                    drop(failed);
-                    APPS_RELOAD_AT.lock().unwrap().remove(&self.apps_path);
                 } else {
                     let mut seen = self.apps_stamp.lock().unwrap();
                     if *seen == before {

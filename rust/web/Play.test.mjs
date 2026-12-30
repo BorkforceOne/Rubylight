@@ -199,12 +199,6 @@ test('a key or button held a second counts once, and letting go starts over', ()
   assert.equal(hold.update(false, 5016), false);
   assert.equal(hold.update(true, 5032), false);
   assert.equal(hold.update(true, 6032), true);
-  // The menu sends the host this browser's pads let go.
-  const held = pad([0, 12], [0.5, -1, 0, 0]);
-  const released = play.released(held);
-  assert.ok(released.buttons.every((b) => !b.pressed && b.value === 0));
-  assert.deepEqual(released.axes, [0, 0, 0, 0]);
-  assert.equal(released.id, held.id);
 });
 
 test('a key repeat of Back never closes the menu it just opened', () => {
@@ -518,26 +512,14 @@ test('a locked mouse keeps a cursor for game menus, and Play exits pointer lock 
   assert.match(page, /pointerLockPref && !pointerLocked && source === 'mouse'[\s\S]*?Mouse lock is on/);
 });
 
-test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on idle/menu/blur', () => {
-  const actuator = { playEffect() {}, reset() {} };
+test('PlayStream.pollPads preserves prototype-getter WebIDL Gamepad attributes on idle/menu/blur', () => {
   const live = new WebIdlGamepad({
     index: 2,
     id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
-    pressed: [0, 8, 12],
+    pressed: [0, 6, 7, 8, 12],
     axes: [0.75, -0.5, 0.25, 1],
-    vibrationActuator: actuator,
   });
   assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
-
-  // released() copies prototype getters explicitly instead of dropping them via `{ ...pad }`.
-  const idle = play.released(live);
-  assert.equal(idle.index, 2);
-  assert.equal(idle.id, live.id);
-  assert.equal(idle.mapping, 'standard');
-  assert.equal(idle.vibrationActuator, actuator);
-  assert.equal(idle.buttons.length, 17);
-  assert.ok(idle.buttons.every((b) => !b.pressed && b.value === 0));
-  assert.deepEqual(idle.axes, [0, 0, 0, 0]);
 
   // Active poll followed by idle poll (menu open / tab hidden / blur) keeps controller identity and neutralizes state.
   const makeChannel = () => ({ readyState: 'open', sent: [], send(data) { this.sent.push(JSON.parse(data)); } });
@@ -550,6 +532,9 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
   assert.equal(control.sent[0].type, 'gamepad-connected');
   assert.equal(control.sent[0].controllerId, 2);
   assert.equal(control.sent[0].id, live.id);
+  assert.equal(control.sent[0].mapping, 'standard');
+  assert.equal(control.sent[0].buttons, 17);
+  assert.equal(control.sent[0].axes, 4);
   assert.equal(control.sent[0].dualRumble, true);
   assert.equal(gamepads.sent.length, 1);
   assert.notEqual(gamepads.sent[0].buttons, 0);
@@ -559,6 +544,8 @@ test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepa
   assert.equal(gamepads.sent.length, 2);
   assert.equal(gamepads.sent[1].controllerId, 2);
   assert.equal(gamepads.sent[1].buttons, 0);
+  assert.equal(gamepads.sent[1].leftTrigger, 0);
+  assert.equal(gamepads.sent[1].rightTrigger, 0);
   assert.equal(gamepads.sent[1].leftStickX, 0);
   assert.equal(gamepads.sent[1].leftStickY, 0);
   assert.equal(gamepads.sent[1].rightStickX, 0);

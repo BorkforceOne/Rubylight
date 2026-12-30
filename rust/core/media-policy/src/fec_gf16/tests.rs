@@ -3,6 +3,7 @@
 //! PyroWave bits-per-pixel ceiling.
 
 use super::*;
+use crate::packet::BlockPool;
 use butterpollo_crypto::crypto;
 use std::collections::HashMap;
 

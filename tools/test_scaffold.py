@@ -148,7 +148,10 @@ class ScaffoldTests(unittest.TestCase):
         self.assertIn('send(&s.f, true, &s.connection, "POST", &format!("{PREFIX}/audio-boost")', parity)
         self.assertIn('.assert_error(403, "host_control_required");', parity)
         self.assertNotIn('post_json', parity)
-        self.assertIn('.route(&path("/audio-boost"), post(audio_boost::write).fallback(unknown))', out)
+        self.assertIn(
+            '`.route(&path("/audio-boost"), post(audio_boost::write))` before `.method_not_allowed_fallback(unknown)`',
+            out,
+        )
 
     def test_setting_types_validation_and_note(self):
         # Bool + note dry-run

@@ -352,9 +352,9 @@ test('the player and guest pages read pads between frames only while a game has 
 });
 
 /** A surface that has the focus, and what a page on it sends. */
-function focusedSurface(t, pointerLocked) {
+function focusedSurface(t, pointerLocked, preferLock = pointerLocked) {
   const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const surface = { focus() {}, setPointerCapture() {} };
+  const surface = { focus() {}, setPointerCapture: t.mock.fn(), requestPointerLock: t.mock.fn() };
   Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: { activeElement: surface } });
   t.after(() => (real ? Object.defineProperty(globalThis, 'document', real) : delete globalThis.document));
   const sent = [];
@@ -365,18 +365,66 @@ function focusedSurface(t, pointerLocked) {
     getVideoRect: () => ({ read: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
     getTargetSize: () => null,
     getPointerLocked: () => pointerLocked,
-    getPointerLockPref: () => pointerLocked,
+    getPointerLockPref: () => preferLock,
     getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
     appleKeyboard: false,
   });
-  return { controls, sent };
+  return { controls, sent, surface };
 }
 
+function assertAbsoluteDrag({ controls, sent, surface }, pointerType, capture) {
+  surface.setPointerCapture.mock.resetCalls();
+  const event = { pointerType, pointerId: 1, isPrimary: true, clientY: 500, movementX: 8, movementY: -2, preventDefault() {} };
+  controls.pointer({ ...event, type: 'pointerdown', buttons: 1, clientX: 250 });
+  assert.equal(surface.setPointerCapture.mock.callCount(), capture ? 1 : 0, pointerType);
+  controls.pointer({ ...event, type: 'pointermove', buttons: 1, clientX: 750 });
+  controls.pointer({ ...event, type: 'pointerup', buttons: 0, clientX: 750 });
+  assert.equal(surface.setPointerCapture.mock.callCount(), capture ? 1 : 0, pointerType);
+  assert.deepEqual(sent.splice(0), [
+    { v: 1, type: 'mouse-position', x: 0.25, y: 0.5 },
+    { v: 1, type: 'mouse-button', button: 0, down: true },
+    { v: 1, type: 'mouse-position', x: 0.75, y: 0.5 },
+    { v: 1, type: 'mouse-position', x: 0.75, y: 0.5 },
+    { v: 1, type: 'mouse-button', button: 0, down: false },
+  ], pointerType);
+}
+
+test('an unlocked mouse drag captures the pointer and sends absolute positions', (t) => {
+  const page = focusedSurface(t, false);
+  assertAbsoluteDrag(page, 'mouse', true);
+  assert.equal(page.surface.requestPointerLock.mock.callCount(), 0);
+});
+
+test('with pointer lock preferred only a mouse click requests lock and skips capture', (t) => {
+  const page = focusedSurface(t, false, true);
+  page.controls.pointer({ type: 'pointerdown', pointerType: 'mouse', buttons: 1, preventDefault() {} });
+  assert.equal(page.surface.requestPointerLock.mock.callCount(), 1);
+  assert.equal(page.surface.setPointerCapture.mock.callCount(), 0);
+  assert.deepEqual(page.sent, []);
+  for (const type of ['touch', 'pen']) assertAbsoluteDrag(page, type, true);
+  assert.equal(page.surface.requestPointerLock.mock.callCount(), 1);
+});
+
+test('while locked, touch and pen still send absolute positions without capture', (t) => {
+  const page = focusedSurface(t, true);
+  for (const type of ['touch', 'pen']) assertAbsoluteDrag(page, type, false);
+  assert.equal(page.surface.requestPointerLock.mock.callCount(), 0);
+});
+
 test('the mouse is heard between frames, and none of its motion counts twice', (t) => {
-  const { controls, sent } = focusedSurface(t, true);
+  const { controls, sent, surface } = focusedSurface(t, true);
   const mouse = (type, movementX, buttons = 0) =>
     controls.pointer({ type, pointerType: 'mouse', pointerId: 1, isPrimary: true, movementX, movementY: 0, buttons, preventDefault() {} });
   const moved = () => sent.splice(0).filter((message) => message.type === 'mouse-move').map((message) => message.dx);
+
+  // Only moves contribute motion, even when the browser reports deltas on button events.
+  mouse('pointerdown', 5, 1);
+  mouse('pointerup', 5);
+  assert.equal(surface.setPointerCapture.mock.callCount(), 0);
+  assert.deepEqual(sent.splice(0), [
+    { v: 1, type: 'mouse-button', button: 0, down: true },
+    { v: 1, type: 'mouse-button', button: 0, down: false },
+  ]);
 
   // Firefox before 148: the raw event says nothing of the way, the frame's event does.
   mouse('pointerrawupdate', 0);

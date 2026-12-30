@@ -417,47 +417,6 @@ export function buttonChanges(previous: number, current: number): InputMessage[]
   return out;
 }
 
-export interface PointerState {
-  pointerLockPref: boolean;
-  pointerLocked: boolean;
-}
-
-export type PointerRoute =
-  | { kind: 'request-lock' }
-  | { kind: 'relative'; move: InputMessage | null; buttons: InputMessage[]; mask: number }
-  | { kind: 'absolute'; capture: boolean };
-
-/**
- * Routes a pointer event for a stream surface:
- * - Mouse `pointerdown` when pointer lock is preferred but unlocked requests lock (skipping
- *   `setPointerCapture` to avoid browser engine conflicts).
- * - Mouse events while pointer-locked emit relative `mouse-move` deltas on `pointermove` (even
- *   without buttons held) plus button changes, never `mouse-position`.
- * - Unlocked mouse events and all touch/pen events preserve the absolute coordinate path.
- */
-export function routePointer(
-  event: Pick<PointerEvent, 'type' | 'pointerType' | 'movementX' | 'movementY' | 'buttons'>,
-  previousButtons: number,
-  state: PointerState,
-): PointerRoute {
-  const isMouse = event.pointerType === 'mouse';
-  if (event.type === 'pointerdown' && state.pointerLockPref && !state.pointerLocked && isMouse) {
-    return { kind: 'request-lock' };
-  }
-  if (state.pointerLocked && isMouse) {
-    return {
-      kind: 'relative',
-      move: event.type === 'pointermove' ? moveMessage(event.movementX, event.movementY) : null,
-      buttons: buttonChanges(previousButtons, event.buttons),
-      mask: event.buttons,
-    };
-  }
-  return {
-    kind: 'absolute',
-    capture: event.type === 'pointerdown' && !state.pointerLocked,
-  };
-}
-
 /** WheelEvent.deltaMode: pixels, lines, pages. */
 const PIXEL = 0;
 const LINE = 1;

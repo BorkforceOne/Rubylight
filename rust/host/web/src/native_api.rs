@@ -148,284 +148,161 @@ fn json_unless_known<T: Serialize>(headers: &HeaderMap, body: &T) -> Response {
 pub fn router() -> Router<Shared> {
     let path = |rest: &str| format!("{}{rest}", native_api::PREFIX);
     Router::new()
-        .route(&path("/capabilities"), get(capabilities).fallback(unknown))
-        .route(
-            &path("/library"),
-            get(core_routes::library).fallback(unknown),
-        )
-        .route(
-            &path("/library/update"),
-            post(game_updates::update).fallback(unknown),
-        )
-        .route(
-            &path("/session"),
-            get(core_routes::session).fallback(unknown),
-        )
-        .route(
-            &path("/session/disconnect"),
-            post(core_routes::disconnect).fallback(unknown),
-        )
-        .route(
-            &path("/session/end"),
-            post(core_routes::end).fallback(unknown),
-        )
+        .route(&path("/capabilities"), get(capabilities))
+        .route(&path("/library"), get(core_routes::library))
+        .route(&path("/library/update"), post(game_updates::update))
+        .route(&path("/session"), get(core_routes::session))
+        .route(&path("/session/disconnect"), post(core_routes::disconnect))
+        .route(&path("/session/end"), post(core_routes::end))
         .route(
             &path("/session/continue-here"),
-            post(core_routes::continue_here).fallback(unknown),
+            post(core_routes::continue_here),
         )
-        .route(
-            &path("/session/close-game"),
-            post(core_routes::close_game).fallback(unknown),
-        )
-        .route(
-            &path("/session/restore-pc"),
-            post(core_routes::restore_pc).fallback(unknown),
-        )
-        .route(
-            &path("/session/quit-game"),
-            post(core_routes::quit_game).fallback(unknown),
-        )
-        .route(
-            &path("/session/couch-menu"),
-            post(core_routes::couch_menu).fallback(unknown),
-        )
+        .route(&path("/session/close-game"), post(core_routes::close_game))
+        .route(&path("/session/restore-pc"), post(core_routes::restore_pc))
+        .route(&path("/session/quit-game"), post(core_routes::quit_game))
+        .route(&path("/session/couch-menu"), post(core_routes::couch_menu))
         .route(
             &path("/session/suspend"),
-            get(quick_suspend::read)
-                .post(quick_suspend::suspend)
-                .fallback(unknown),
+            get(quick_suspend::read).post(quick_suspend::suspend),
         )
-        .route(
-            &path("/session/resume"),
-            post(quick_suspend::resume).fallback(unknown),
-        )
-        .route(
-            &path("/session/curtain"),
-            get(curtain::read).fallback(unknown),
-        )
-        .route(
-            &path("/session/curtain/dismiss"),
-            post(curtain::dismiss).fallback(unknown),
-        )
+        .route(&path("/session/resume"), post(quick_suspend::resume))
+        .route(&path("/session/curtain"), get(curtain::read))
+        .route(&path("/session/curtain/dismiss"), post(curtain::dismiss))
         .route(
             &path("/session/privacy-curtain"),
-            get(privacy_curtain::read)
-                .post(privacy_curtain::toggle)
-                .fallback(unknown),
+            get(privacy_curtain::read).post(privacy_curtain::toggle),
         )
         .route(
             &path("/session/frame-generation"),
-            get(frame_generation::read)
-                .post(frame_generation::change)
-                .fallback(unknown),
+            get(frame_generation::read).post(frame_generation::change),
         )
         .route(
             &path("/session/launch-monitors"),
-            get(launch_monitors::list).fallback(unknown),
+            get(launch_monitors::list),
         )
-        .route(
-            &path("/session/displays"),
-            get(displays::list).fallback(unknown),
-        )
-        .route(
-            &path("/session/displays/switch"),
-            post(displays::switch).fallback(unknown),
-        )
-        .route(&path("/radeon"), get(radeon::read).fallback(unknown))
-        .route(
-            &path("/radeon/settings"),
-            post(radeon::write).fallback(unknown),
-        )
-        .route(
-            &path("/radeon/restore"),
-            post(radeon::restore).fallback(unknown),
-        )
+        .route(&path("/session/displays"), get(displays::list))
+        .route(&path("/session/displays/switch"), post(displays::switch))
+        .route(&path("/radeon"), get(radeon::read))
+        .route(&path("/radeon/settings"), post(radeon::write))
+        .route(&path("/radeon/restore"), post(radeon::restore))
         // An upload streams to disk: the inner limit replaces the 1 MiB one
         // `nvhttp::router` sets, and the route checks Content-Length itself.
         .route(
             &path("/files"),
-            get(files::list)
-                .merge(post(files::upload).layer(DefaultBodyLimit::disable()))
-                .fallback(unknown),
+            get(files::list).merge(post(files::upload).layer(DefaultBodyLimit::disable())),
         )
-        .route(
-            &path("/files/content"),
-            get(files::content).fallback(unknown),
-        )
-        .route(&path("/folders"), get(folders::list).fallback(unknown))
-        .route(
-            &path("/folders/{id}/entries"),
-            get(folders::entries).fallback(unknown),
-        )
+        .route(&path("/files/content"), get(files::content))
+        .route(&path("/folders"), get(folders::list))
+        .route(&path("/folders/{id}/entries"), get(folders::entries))
         .route(
             &path("/folders/{id}/content"),
-            get(folders::content)
-                .merge(put(folders::upload).layer(DefaultBodyLimit::disable()))
-                .fallback(unknown),
+            get(folders::content).merge(put(folders::upload).layer(DefaultBodyLimit::disable())),
         )
-        .route(&path("/wake"), get(wake::read).fallback(unknown))
-        .route(&path("/stream/doctor"), get(doctor::read).fallback(unknown))
-        .route(
-            &path("/stream/doctor/apply"),
-            post(doctor::apply).fallback(unknown),
-        )
-        .route(&path("/dvr"), get(dvr::status).fallback(unknown))
-        .route(&path("/dvr/clip"), post(dvr::clip).fallback(unknown))
-        .route(&path("/dvr/record"), post(dvr::record).fallback(unknown))
-        .route(&path("/dvr/clips"), get(dvr::clips).fallback(unknown))
-        .route(
-            &path("/dvr/clips/{id}"),
-            axum::routing::delete(dvr::delete).fallback(unknown),
-        )
-        .route(
-            &path("/dvr/clips/{id}/content"),
-            get(dvr::content).fallback(unknown),
-        )
-        .route(
-            &path("/wake/relay"),
-            get(wake_relay::read).fallback(unknown),
-        )
-        .route(
-            &path("/wake/relay/enroll"),
-            post(wake_relay::enroll).fallback(unknown),
-        )
-        .route(&path("/audio"), get(audio::read).fallback(unknown))
-        .route(
-            &path("/audio/settings"),
-            post(audio::write).fallback(unknown),
-        )
+        .route(&path("/wake"), get(wake::read))
+        .route(&path("/stream/doctor"), get(doctor::read))
+        .route(&path("/stream/doctor/apply"), post(doctor::apply))
+        .route(&path("/dvr"), get(dvr::status))
+        .route(&path("/dvr/clip"), post(dvr::clip))
+        .route(&path("/dvr/record"), post(dvr::record))
+        .route(&path("/dvr/clips"), get(dvr::clips))
+        .route(&path("/dvr/clips/{id}"), axum::routing::delete(dvr::delete))
+        .route(&path("/dvr/clips/{id}/content"), get(dvr::content))
+        .route(&path("/wake/relay"), get(wake_relay::read))
+        .route(&path("/wake/relay/enroll"), post(wake_relay::enroll))
+        .route(&path("/audio"), get(audio::read))
+        .route(&path("/audio/settings"), post(audio::write))
         .route(
             &path("/audio/party"),
-            get(party_audio::read)
-                .post(party_audio::write)
-                .fallback(unknown),
+            get(party_audio::read).post(party_audio::write),
         )
-        .route(&path("/power"), get(power::read).fallback(unknown))
-        .route(
-            &path("/power/restart"),
-            post(power::restart).fallback(unknown),
-        )
-        .route(
-            &path("/power/shutdown"),
-            post(power::shutdown).fallback(unknown),
-        )
-        .route(
-            &path("/power/hibernate"),
-            post(power::hibernate).fallback(unknown),
-        )
-        .route(&path("/update"), get(power::update).fallback(unknown))
-        .route(
-            &path("/update/install"),
-            post(power::install).fallback(unknown),
-        )
-        .route(
-            &path("/pairing/requests"),
-            get(pairing::requests).fallback(unknown),
-        )
-        .route(
-            &path("/pairing/approve"),
-            post(pairing::approve).fallback(unknown),
-        )
-        .route(
-            &path("/pairing/deny"),
-            post(pairing::deny).fallback(unknown),
-        )
-        .route(
-            &path("/session/guests"),
-            get(guests::list).fallback(unknown),
-        )
-        .route(
-            &path("/session/guests/approve"),
-            post(guests::approve).fallback(unknown),
-        )
-        .route(
-            &path("/session/guests/deny"),
-            post(guests::deny).fallback(unknown),
-        )
-        .route(
-            &path("/session/guests/kick"),
-            post(guests::kick).fallback(unknown),
-        )
-        .route(
-            &path("/session/guests/revoke"),
-            post(guests::revoke).fallback(unknown),
-        )
+        .route(&path("/power"), get(power::read))
+        .route(&path("/power/restart"), post(power::restart))
+        .route(&path("/power/shutdown"), post(power::shutdown))
+        .route(&path("/power/hibernate"), post(power::hibernate))
+        .route(&path("/update"), get(power::update))
+        .route(&path("/update/install"), post(power::install))
+        .route(&path("/pairing/requests"), get(pairing::requests))
+        .route(&path("/pairing/approve"), post(pairing::approve))
+        .route(&path("/pairing/deny"), post(pairing::deny))
+        .route(&path("/session/guests"), get(guests::list))
+        .route(&path("/session/guests/approve"), post(guests::approve))
+        .route(&path("/session/guests/deny"), post(guests::deny))
+        .route(&path("/session/guests/kick"), post(guests::kick))
+        .route(&path("/session/guests/revoke"), post(guests::revoke))
         .route(
             &path("/session/guests/permission"),
-            post(guests::set_permission).fallback(unknown),
+            post(guests::set_permission),
         )
         .route(
             &path("/session/guests/keyboard-mouse"),
-            post(guests::keyboard_mouse).fallback(unknown),
+            post(guests::keyboard_mouse),
         )
         .route(
             &path("/session/guests/invites"),
-            get(guests::invites).post(guests::invite).fallback(unknown),
+            get(guests::invites).post(guests::invite),
         )
         .route(
             &path("/session/guests/invites/revoke"),
-            post(guests::revoke_invite).fallback(unknown),
+            post(guests::revoke_invite),
         )
-        .route(&path("/coop"), get(coop::list).fallback(unknown))
-        .route(&path("/coop/join"), post(coop::join).fallback(unknown))
+        .route(&path("/coop"), get(coop::list))
+        .route(&path("/coop/join"), post(coop::join))
         .route(
             &path(native_api::workstation_workspaces::PATH),
-            post(workstation_workspaces::write).fallback(unknown),
+            post(workstation_workspaces::write),
         )
         .route(
             &path(native_api::workstation::STATUS_PATH),
-            get(workstation::status).fallback(unknown),
+            get(workstation::status),
         )
         .route(
             &path(native_api::workstation::SESSION_PATH),
-            post(workstation::session).fallback(unknown),
+            post(workstation::session),
         )
         .route(
             &path(native_api::workstation::VIEWERS_PATH),
-            post(workstation::viewers).fallback(unknown),
+            post(workstation::viewers),
         )
         .route(
             &path(native_api::workstation::DISPLAYS_PATH),
-            post(workstation::displays).fallback(unknown),
+            post(workstation::displays),
         )
         .route(
             &path(native_api::workstation::APPS_PATH),
-            post(workstation::apps).fallback(unknown),
+            post(workstation::apps),
         )
         .route(
             &path(native_api::workstation::FILES_PATH),
-            post(workstation::files).fallback(unknown),
+            post(workstation::files),
         )
         .route(
             &path(native_api::workstation::MANAGE_PATH),
-            post(workstation::manage).fallback(unknown),
+            post(workstation::manage),
         )
         .route(
             &path(native_api::workstation::BROWSER_PATH),
-            post(workstation::browser).fallback(unknown),
+            post(workstation::browser),
         )
         .route(
             &path(native_api::workstation_agent::PATH),
-            get(workstation_agent::read)
-                .post(workstation_agent::act)
-                .fallback(unknown),
+            get(workstation_agent::read).post(workstation_agent::act),
         )
-        .route(&path("/hub/snapshot"), get(hub::snapshot).fallback(unknown))
+        .route(&path("/hub/snapshot"), get(hub::snapshot))
         .route(
             &path("/hub/profiles/{id}"),
             put(hub::put_profile)
                 .layer(DefaultBodyLimit::disable())
-                .merge(axum::routing::delete(hub::delete_profile))
-                .fallback(unknown),
+                .merge(axum::routing::delete(hub::delete_profile)),
         )
-        .route(
-            &path("/hub/covers/{app_id}"),
-            get(hub::cover).fallback(unknown),
-        )
+        .route(&path("/hub/covers/{app_id}"), get(hub::cover))
         .route(
             &path(native_api::usb::TUNNEL_PATH),
-            get(core_routes::usb_tunnel).fallback(unknown),
+            get(core_routes::usb_tunnel),
         )
+        // Wrong methods share the JSON 404 for unknown paths. Axum applies
+        // this only to endpoints already registered above.
+        .method_not_allowed_fallback(unknown)
         .route(native_api::PREFIX, any(unknown))
         .route(&path("/"), any(unknown))
         .route(&path("/{*rest}"), any(unknown))

@@ -311,9 +311,6 @@ impl Encoder {
                         return Err(error);
                     }
                     let pts = ((*(*data).pVtbl).GetPts.unwrap())(data);
-                    if self.unit_log.is_some() && self.log_unit(buffer, pts) {
-                        return Ok(more);
-                    }
                     let kind = if self.slice_blocks > 0 {
                         output_thread::read_buffer_kind(self.codec, buffer)
                     } else {
@@ -718,15 +715,6 @@ impl Encoder {
             self.graphics_stats = None;
         }
     }
-    /// The `OutputBufferType` of a buffer QueryOutput returned: 0 frame, 1 slice
-    /// or tile, 2 last slice or tile. None when the driver does not say.
-    ///
-    /// # Safety
-    /// `buffer` is a live AMF buffer.
-    unsafe fn buffer_kind(codec: u8, buffer: *mut AMFBuffer) -> Option<i64> {
-        // SAFETY: Caller guarantees `buffer` is a live AMFBuffer.
-        unsafe { output_thread::read_buffer_kind(codec, buffer) }
-    }
     /// The backlog learns from every frame AMF finishes.
     fn frame_completed(&mut self, timing: Option<(Instant, Duration)>, produced: bool) {
         if let Some((accepted, preparation)) = timing.filter(|_| produced) {
@@ -853,38 +841,6 @@ impl Encoder {
     /// left is finished as it began.
     pub fn join_slices(&mut self) {
         self.slices_joined = true;
-    }
-    /// Record one output unit for the probe. True for a slice or tile that is
-    /// not the last of its frame: the frame stays in flight.
-    ///
-    /// # Safety
-    /// `buffer` is the AMF buffer QueryOutput just returned; this releases it
-    /// when it returns true.
-    unsafe fn log_unit(&mut self, buffer: *mut AMFBuffer, pts: i64) -> bool {
-        let at = Instant::now();
-        // SAFETY: The caller passes the live buffer; the property storage is
-        // initialized and only an INT64 tag is read.
-        unsafe {
-            let v = &*(*buffer).pVtbl;
-            let kind = Self::buffer_kind(self.codec, buffer);
-            let submission = self.in_flight.iter().find(|s| s.pts == pts);
-            let unit = OutputUnit {
-                pts,
-                kind,
-                bytes: (v.GetSize.unwrap())(buffer),
-                at,
-                started: submission.map(|s| s.started),
-                accepted: submission.map(|s| s.accepted),
-            };
-            if let Some(log) = self.unit_log.as_mut() {
-                log.push(unit);
-            }
-            let partial = kind == Some(1);
-            if partial {
-                (v.Release.unwrap())(buffer);
-            }
-            partial
-        }
     }
 }
 /// How a frame AMF did not return within two seconds is reported.

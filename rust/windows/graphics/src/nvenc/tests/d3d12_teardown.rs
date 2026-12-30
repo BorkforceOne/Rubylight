@@ -61,13 +61,18 @@ fn a_d3d12_scene_cut_is_encoded_again_after_the_same_conversion() -> Result<()> 
     encoder.submit(slot, converted(1), true, Instant::now())?;
     encoder.poll()?;
     encoder.cut_limit = Some(4);
-    state(|d| d.picture = 24);
+    state(|d| {
+        d.calls.clear();
+        d.picture = 24;
+    });
     encoder.submit(slot, converted(2), false, Instant::now())?;
     let output = encoder.poll()?;
     assert_eq!(output.len(), 1);
     assert!(output[0].reencoded && output[0].idr);
     // The keyframe waits for the same conversion and signals a new value.
     state(|d| {
+        assert!(d.calls.windows(4).any(|calls| calls
+            == ["unlock output", "unmap input", "unmap output", "map input"]));
         assert_eq!(
             d.fence_points[1..],
             [(CONVERSION_FENCE, 2, 2), (CONVERSION_FENCE, 2, 3)]

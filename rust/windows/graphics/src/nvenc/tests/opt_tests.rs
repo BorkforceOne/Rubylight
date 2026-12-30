@@ -851,13 +851,20 @@ fn dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly() -> Re
 
     // Scene-cut reencode through the output thread completes cleanly on the same slot.
     encoder.cut_limit = Some(100);
+    encoder.frame_cap_target = Some(400);
     state(|d| d.picture = 500);
     encoder.submit(slot0, None, false, Instant::now())?;
     encoder.drain()?;
     let out = encoder.poll()?;
     assert_eq!(out.len(), 1);
-    assert!(out[0].reencoded);
+    assert!(out[0].reencoded && out[0].idr);
     assert_eq!(encoder.reencoded_cuts, 1);
+    assert_eq!(encoder.keyframes_over_cap, 1);
+    assert_eq!(encoder.last_idr, 3);
+    assert_eq!(
+        encoder.references.plan(1, 1, 1, true),
+        Recovery::AlreadyApplied
+    );
 
     assert!(encoder.close_with_wait(Duration::from_secs(2)));
     drop(encoder);

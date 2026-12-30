@@ -40,10 +40,6 @@ export interface CursorPositionMessage {
   seq: number;
 }
 
-export type CursorMessage =
-  | { kind: 'shape'; shape: CursorShapeMessage }
-  | { kind: 'position'; position: CursorPositionMessage };
-
 export interface EncodedCursor {
   /** Full-resolution PNG data URL for crisp HiDPI overlay rendering. */
   overlayUrl: string;
@@ -71,30 +67,6 @@ export interface OverlayCursor {
 }
 
 export type CursorEncoder = (image: CursorImageData) => EncodedCursor | null;
-
-/** Decodes a binary `control` DataChannel frame (`[u16 LE msgType, ...payload]`). */
-export function decodeCursorFrame(data: ArrayBuffer | Uint8Array): CursorMessage | null {
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (bytes.byteLength < 2) return null;
-  const msgType = bytes[0]! | (bytes[1]! << 8);
-  if (msgType === CURSOR_POSITION_MESSAGE_TYPE) {
-    if (bytes.byteLength < 14 || bytes[2] === 0) return null;
-    return {
-      kind: 'position',
-      position: {
-        visible: (bytes[3]! & 1) !== 0,
-        xNorm: bytes[4]! | (bytes[5]! << 8),
-        yNorm: bytes[6]! | (bytes[7]! << 8),
-        seq: (bytes[10]! | (bytes[11]! << 8) | (bytes[12]! << 16) | (bytes[13]! << 24)) >>> 0,
-      },
-    };
-  }
-  if (msgType === CURSOR_SHAPE_MESSAGE_TYPE) {
-    const shape = decodeCursorShape(bytes.subarray(2));
-    return shape ? { kind: 'shape', shape } : null;
-  }
-  return null;
-}
 
 /** Decodes a `rubylight_protocol::cursor_shape::CursorShape` (`0x5541`) payload. */
 export function decodeCursorShape(payload: Uint8Array): CursorShapeMessage | null {
@@ -135,17 +107,6 @@ export function decodeCursorShape(payload: Uint8Array): CursorShapeMessage | nul
       scale,
       rgba: payload.subarray(20),
     },
-  };
-}
-
-/** Decodes a `rubylight_protocol::cursor_shape::CursorPosition` (`0x5542`) payload. */
-export function decodeCursorPosition(payload: Uint8Array): CursorPositionMessage | null {
-  if (payload.byteLength < 12 || payload[0] === 0) return null;
-  return {
-    visible: (payload[1]! & 1) !== 0,
-    xNorm: payload[2]! | (payload[3]! << 8),
-    yNorm: payload[4]! | (payload[5]! << 8),
-    seq: (payload[8]! | (payload[9]! << 8) | (payload[10]! << 16) | (payload[11]! << 24)) >>> 0,
   };
 }
 
