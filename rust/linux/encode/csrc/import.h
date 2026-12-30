@@ -1,4 +1,4 @@
-/* Reads a compositor's buffer in Vulkan on AMD and NVIDIA, in dedicated memory.
+/* Imports compositor buffers into Vulkan once per allocation.
  * On AMD the explicit plane layout keeps compressed surfaces and their DCC metadata together.
  * FFmpeg does that only when the driver prefers it. For buffers of up to 2560x1600 NVIDIA's (seen with
  * 620.85.02) does not, and then it sometimes fails to map one ("can't update VA space for mapping" in the

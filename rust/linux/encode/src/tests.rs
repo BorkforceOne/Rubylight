@@ -1285,3 +1285,17 @@ fn a_busy_surface_is_never_repeated() {
     // SAFETY: local fixture holding extra references to a dummy allocation.
     assert_eq!(unsafe { rl_test_repeat() }, 1);
 }
+
+#[test]
+fn intel_can_cache_imports_without_requiring_dedicated_memory() {
+    unsafe extern "C" {
+        fn rl_import_mapping(vendor: u32) -> u32;
+    }
+    // SAFETY: pure mapping of the Vulkan vendor number.
+    unsafe {
+        assert_eq!(rl_import_mapping(0x8086), 2); // cache, with FFmpeg on ENOSYS
+        assert_eq!(rl_import_mapping(0x1002), 1); // dedicated memory required
+        assert_eq!(rl_import_mapping(0x10de), 1);
+        assert_eq!(rl_import_mapping(0), 0); // keep FFmpeg's own import
+    }
+}
