@@ -1,7 +1,8 @@
 //! Thread priority: `SCHED_RR` where the process may, else through rtkit, else a lower nice value.
+mod recovery;
 use std::sync::{
     LazyLock, Mutex, Once,
-    atomic::{AtomicI32, AtomicU32, Ordering},
+    atomic::{AtomicI32, Ordering},
 };
 
 const RESET_ON_FORK: i32 = 0x4000_0000;
@@ -26,8 +27,6 @@ fn set_policy(thread: i32, policy: i32, priority: i32) -> std::io::Result<()> {
 
 /// Realtime threads of this process, for [`overrun`]; 0 is a free slot.
 static REALTIME: [AtomicI32; 64] = [const { AtomicI32::new(0) }; 64];
-/// How often a realtime thread ran too long without blocking.
-static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// Uninterrupted realtime CPU after which a thread is put back to normal scheduling, and after
 /// which the kernel kills the process. rtkit asks for a hard limit of at most 200 ms.
 const RT_SOFT_US: u64 = 100_000;
@@ -72,7 +71,7 @@ extern "C" fn overrun(_signal: i32) {
                 unused,
             );
         }
-        OVERRUNS.fetch_add(1, Ordering::Release);
+        recovery::notify();
         *libc::__errno_location() = errno;
     }
 }
@@ -124,15 +123,27 @@ fn rtkit(priority: i32, thread: i32) -> Result<(), String> {
         LazyLock::new(|| Mutex::new(zbus::blocking::Connection::system().ok()));
     let bus = BUS.lock().unwrap_or_else(|e| e.into_inner());
     let bus = bus.as_ref().ok_or("no system bus")?;
-    limit_realtime(true).map_err(|e| e.to_string())?;
+    const SERVICE: &str = "org.freedesktop.RealtimeKit1";
+    const PATH: &str = "/org/freedesktop/RealtimeKit1";
     let pid = u64::from(std::process::id());
-    bus.call_method(
-        Some("org.freedesktop.RealtimeKit1"),
-        "/org/freedesktop/RealtimeKit1",
-        Some("org.freedesktop.RealtimeKit1"),
-        "MakeThreadRealtimeWithPID",
-        &(pid, thread as u64, priority as u32),
-    )
+    if priority < 0 {
+        bus.call_method(
+            Some(SERVICE),
+            PATH,
+            Some(SERVICE),
+            "MakeThreadHighPriorityWithPID",
+            &(pid, thread as u64, priority),
+        )
+    } else {
+        limit_realtime(true).map_err(|e| e.to_string())?;
+        bus.call_method(
+            Some(SERVICE),
+            PATH,
+            Some(SERVICE),
+            "MakeThreadRealtimeWithPID",
+            &(pid, thread as u64, priority as u32),
+        )
+    }
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -140,12 +151,15 @@ fn rtkit(priority: i32, thread: i32) -> Result<(), String> {
 /// Makes a thread of this process realtime. It is in the table first, so that an overrun always
 /// finds it; a thread the table has no room for stays an ordinary one.
 fn raise(thread: i32, priority: i32) -> Option<usize> {
+    recovery::start();
     let slot = REALTIME.iter().position(|slot| {
         slot.compare_exchange(0, thread, Ordering::AcqRel, Ordering::Relaxed)
             .is_ok()
     })?;
     let realtime = make_realtime(thread, priority);
-    if !realtime {
+    if realtime {
+        recovery::arm(slot, priority);
+    } else {
         REALTIME[slot].store(0, Ordering::Release);
     }
     realtime.then_some(slot)
@@ -182,11 +196,7 @@ impl Helpers {
             .filter(|thread| {
                 if let Some(helper) = helpers.iter_mut().find(|helper| helper.0 == *thread) {
                     helper.2 += 1;
-                    // An overrun since then may have made it an ordinary one.
-                    return make_realtime(*thread, priority) || {
-                        helper.2 -= 1;
-                        false
-                    };
+                    return true;
                 }
                 let slot = raise(*thread, priority);
                 helpers.extend(slot.map(|slot| (*thread, slot, 1)));
@@ -211,6 +221,7 @@ impl Drop for Helpers {
                 continue;
             }
             let (_, slot, _) = helpers.swap_remove(at);
+            recovery::arm(slot, 0);
             // It may have ended with what it worked for, and its number may be another's now.
             if is_called(*thread, self.name) {
                 let _ = set_policy(*thread, libc::SCHED_OTHER | RESET_ON_FORK, 0);
@@ -244,22 +255,20 @@ impl Raised {
         };
         raised.slot = raise(thread, priority);
         raised.realtime = raised.slot.is_some();
-        let overruns = OVERRUNS.swap(0, Ordering::AcqRel);
-        if overruns > 0 {
-            tracing::warn!(
-                overruns,
-                "stream threads ran over 100 ms without a pause and went back to normal priority: this PC is too slow for the stream's settings"
-            );
-        }
         if !raised.realtime {
             // SAFETY: both calls only take this thread's id.
             unsafe {
                 let before = libc::getpriority(libc::PRIO_PROCESS, thread as u32);
-                let raised_to = [-15, -11, -5].into_iter().find(|nice| {
-                    *nice < before
-                        && libc::setpriority(libc::PRIO_PROCESS, thread as u32, *nice) == 0
-                });
-                raised.nice = raised_to.map(|_| before);
+                let nicer = |nice| {
+                    nice < before && libc::setpriority(libc::PRIO_PROCESS, thread as u32, nice) == 0
+                };
+                if nicer(-15)
+                    || (before > -15 && rtkit(-15, thread).is_ok())
+                    || nicer(-11)
+                    || nicer(-5)
+                {
+                    raised.nice = Some(before);
+                }
             }
             static SAID: std::sync::Once = std::sync::Once::new();
             if raised.nice.is_none() {
@@ -283,7 +292,8 @@ impl Drop for Raised {
         if self.thread != thread_id() {
             return;
         }
-        if self.realtime {
+        if let Some(slot) = self.slot {
+            recovery::arm(slot, 0);
             // rtkit sets the reset-on-fork flag, which only a privileged process may clear.
             if let Err(error) = set_policy(0, libc::SCHED_OTHER | RESET_ON_FORK, 0) {
                 tracing::warn!(%error, "a thread could not return to normal priority");
@@ -363,6 +373,39 @@ mod tests {
                 Some(after) => assert_eq!(after, libc::SCHED_OTHER),
             }
         }
+    }
+    #[test]
+    fn a_sleeping_peer_recovers_only_once_after_an_overrun() {
+        let (ready, raised) = std::sync::mpsc::channel();
+        let (end, wait) = std::sync::mpsc::channel::<()>();
+        let peer = std::thread::spawn(move || {
+            let priority = Raised::realtime(5);
+            ready.send(priority.is_realtime().then(thread_id)).unwrap();
+            let _ = wait.recv();
+        });
+        if let Some(tid) = raised.recv().unwrap() {
+            // SAFETY: the thread stays alive until the sender is dropped.
+            let policy = || unsafe { libc::sched_getscheduler(tid) & !RESET_ON_FORK };
+            overrun(libc::SIGXCPU);
+            assert_eq!(policy(), libc::SCHED_OTHER);
+            let start = Instant::now();
+            while policy() == libc::SCHED_OTHER && start.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            eprintln!(
+                "sleeping peer after {:?}: policy {}",
+                start.elapsed(),
+                policy()
+            );
+            assert_eq!(policy(), libc::SCHED_RR);
+            overrun(libc::SIGXCPU);
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(policy(), libc::SCHED_OTHER);
+        } else {
+            eprintln!("not run: no realtime priority here");
+        }
+        drop(end);
+        peer.join().unwrap();
     }
     #[test]
     fn a_thread_returns_to_normal_priority() {

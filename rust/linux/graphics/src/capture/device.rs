@@ -37,6 +37,8 @@ pub struct Device {
     /// `/dev/dri/renderD*` of the GPU.
     pub(crate) node: Option<std::path::PathBuf>,
     pub(super) shown: Arc<Mutex<Shown>>,
+    /// A passing refusal affects just this capture, shared by its pictures.
+    retry_memory: Arc<std::sync::atomic::AtomicBool>,
 }
 /// The live captures, by display.
 static LIVE: Mutex<Vec<(String, Weak<Mutex<Shown>>)>> = Mutex::new(Vec::new());
@@ -84,6 +86,7 @@ impl Device {
             pci_device: gpu.as_ref().map_or(0, |gpu| gpu.device),
             luid: gpu.as_ref().map_or((0, 0), |gpu| gpu.luid),
             node: gpu.and_then(|gpu| gpu.node),
+            retry_memory: Arc::default(),
             shown: Arc::new(Mutex::new(shown)),
             display: Arc::new(display),
         };
@@ -108,6 +111,7 @@ impl Device {
             pci_device: gpu.as_ref().map_or(0, |gpu| gpu.device),
             luid: gpu.as_ref().map_or((0, 0), |gpu| gpu.luid),
             node: gpu.and_then(|gpu| gpu.node),
+            retry_memory: Arc::default(),
             shown: Arc::default(),
         })
     }
@@ -119,6 +123,7 @@ impl Device {
             pci_device: 0,
             luid: (0, 0),
             node: None,
+            retry_memory: Arc::default(),
             shown: Arc::default(),
         }
     }
@@ -143,6 +148,15 @@ impl Device {
             .as_ref()
             .map(|_| self.luid)
             .ok_or_else(|| anyhow::anyhow!("no render node for this capture"))
+    }
+    pub(crate) fn retry_memory(&self) {
+        self.retry_memory
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn through_memory(&self) -> bool {
+        use super::route::{self, Import, Maker};
+        self.retry_memory.load(std::sync::atomic::Ordering::Acquire)
+            || route::import(self.key(), Maker::Capture) == Import::Refused
     }
     /// The same for every capture on one GPU.
     pub fn key(&self) -> usize {

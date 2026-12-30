@@ -166,24 +166,6 @@ fn apply(
 ) -> Result<usize> {
     apply_virtual_format_with(policy, id, channels, bits, directory, journal, |_| Ok(()))
 }
-/// [`apply`] for 7.1 on `{steam}` by the host `version`, which refreshes the format once.
-fn apply_on_host(
-    policy: &dyn FormatPolicy,
-    directory: &Path,
-    journal: &mut Journal,
-    version: &str,
-) -> Result<usize> {
-    apply_virtual_format_with_version(
-        policy,
-        "{steam}",
-        8,
-        24,
-        directory,
-        journal,
-        |_| Ok(()),
-        Some(version),
-    )
-}
 /// A layout with both of Windows' speaker masks set.
 const fn speaker_masks(physical: u32, full_range: u32) -> SpeakerLayout {
     SpeakerLayout {
@@ -1087,10 +1069,10 @@ fn surround_fast_path_repairs_missing_or_mismatched_full_range_speakers() -> Res
 }
 
 #[test]
-fn virtual_format_version_stamp_forces_one_shot_refresh_after_host_update() -> Result<()> {
+fn virtual_format_refresh_is_once_per_process_and_idle_speaker() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let surround_71 = virtual_format(8, Sample::Float32, false);
-    let policy = FakeFormatPolicy::new(surround_71.clone(), 8);
+    let surround = virtual_format(6, Sample::Float32, false);
+    let policy = FakeFormatPolicy::new(surround.clone(), 6);
 
     // Host-owned virtual sink classification excludes physical speakers and third-party sinks.
     let available = [
@@ -1103,174 +1085,86 @@ fn virtual_format_version_stamp_forces_one_shot_refresh_after_host_update() -> R
     assert!(!is_host_owned_virtual_sink_in(&available, "{hdmi-tv}"));
     assert!(!is_host_owned_virtual_sink_in(&available, "{vb-cable}"));
 
-    // 1. First fresh acquire on host version 8.0.0 with retained 7.1 format and matching
-    // speakers: forces a single one-shot set_format refresh and writes the version stamp (#226).
-    let mut journal = journal_on("{steam}");
+    let acquire = |host: &FirstUse, id: &str, idle: bool| -> Result<_> {
+        let mut journal = journal_on(id);
+        let refresh = host.refresh(id, dir.path(), &journal, || idle);
+        assert_eq!(
+            apply_virtual_format_with_refresh(
+                &policy,
+                id,
+                6,
+                24,
+                dir.path(),
+                &mut journal,
+                |_| Ok(()),
+                refresh,
+            )?,
+            6
+        );
+        Ok(policy.events.take())
+    };
+    let process = FirstUse::default();
+    assert_eq!(acquire(&process, "{steam}", true)?, ["set_format:6"]);
+    assert!(acquire(&process, "{STEAM}", true)?.is_empty());
+    assert_eq!(acquire(&process, "{second}", true)?, ["set_format:6"]);
     assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut journal, "8.0.0")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(virtual_format_version_matches(dir.path(), "8.0.0"));
-    assert_eq!(
-        std::fs::read_to_string(virtual_format_version_path(dir.path()))?,
-        "8.0.0"
+        acquire(&FirstUse::default(), "{steam}", true)?,
+        ["set_format:6"]
     );
 
-    // 2. Second fresh acquire on the same host version 8.0.0: 0 ms fast path (zero set_format).
-    policy.events.borrow_mut().clear();
-    let mut second_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut second_journal, "8.0.0")?,
-        8
-    );
-    assert!(policy.events.borrow().is_empty());
-
-    // 3. Host updates to 8.0.1: forces one-shot set_format again and updates the stamp.
-    let mut upgraded_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut upgraded_journal, "8.0.1")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(virtual_format_version_matches(dir.path(), "8.0.1"));
-
-    // Subsequent session on 8.0.1 skips set_format.
-    policy.events.borrow_mut().clear();
-    let mut post_upgrade_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut post_upgrade_journal, "8.0.1")?,
-        8
-    );
-    assert!(policy.events.borrow().is_empty());
-
-    // 4. Failed set_format on 8.0.2 does NOT write the stamp and retries cleanly on the next run.
+    // A clean restart can leave an active game with no journal on disk.
+    let busy = FirstUse::default();
+    assert!(acquire(&busy, "{steam}", false)?.is_empty());
+    assert!(acquire(&busy, "{steam}", true)?.is_empty());
     policy.fail_set_format.set(true);
-    let mut fail_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut fail_journal, "8.0.2")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(
-        !virtual_format_version_matches(dir.path(), "8.0.2"),
-        "failed set_format must not advance the version stamp"
-    );
-    assert!(virtual_format_version_matches(dir.path(), "8.0.1"));
-
+    let failed = FirstUse::default();
+    assert_eq!(acquire(&failed, "{steam}", true)?, ["set_format:6"]);
     policy.fail_set_format.set(false);
-    policy.events.borrow_mut().clear();
-    let mut retry_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut retry_journal, "8.0.2")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(virtual_format_version_matches(dir.path(), "8.0.2"));
+    assert!(acquire(&failed, "{steam}", true)?.is_empty());
 
-    // 5. Reconnect with a pending recovery journal on `{steam}` or an already-claimed
-    // `journal.format` must NOT force set_format over a potentially running game.
-    let pending_journal = Journal {
-        format: None,
-        capture_before: Default::default(),
-        reenabled_endpoint: None,
-        had_no_playback_endpoints: false,
-        ..journal_for("{hdmi-tv}", "{steam}")
-    };
-    save(dir.path(), &pending_journal)?;
-    policy.events.borrow_mut().clear();
-    let mut reconnect_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut reconnect_journal, "8.0.3")?,
-        8
-    );
-    assert!(
-        policy.events.borrow().is_empty(),
-        "pending playback route on the same sink must not force set_format"
-    );
-    assert!(!virtual_format_version_matches(dir.path(), "8.0.3"));
+    save(dir.path(), &journal_for("{hdmi-tv}", "{steam}"))?;
+    let recovery = FirstUse::default();
+    assert!(acquire(&recovery, "{steam}", true)?.is_empty());
     save(dir.path(), &Journal::default())?;
+    assert!(acquire(&recovery, "{steam}", true)?.is_empty());
+    let mut claimed = journal_on("{steam}");
+    claimed.format = Some(format_change(
+        "{steam}",
+        virtual_format(2, Sample::Pcm16, false),
+        surround,
+    ));
+    assert!(!FirstUse::default().refresh("{steam}", dir.path(), &claimed, || true));
+    claimed.retired_formats.extend(claimed.format.take());
+    assert!(!FirstUse::default().refresh("{steam}", dir.path(), &claimed, || true));
+    Ok(())
+}
 
-    let mut claimed_journal = Journal {
-        applied: "{steam}".into(),
-        format: Some(format_change(
-            "{steam}",
-            virtual_format(2, Sample::Pcm16, false),
-            surround_71.clone(),
-        )),
-        ..Journal::default()
-    };
-    assert_eq!(
-        apply_on_host(&policy, dir.path(), &mut claimed_journal, "8.0.3")?,
-        8
-    );
-    assert!(
-        policy.events.borrow().is_empty(),
-        "already-claimed journal.format must not force set_format"
-    );
-    assert!(!virtual_format_version_matches(dir.path(), "8.0.3"));
-
-    // 5b. Combined 7.9.7 -> 8.0.0 upgrade: missing FullRangeSpeakers (#299) AND missing stamp
-    // (#226) runs set_speakers once and a SINGLE set_format reload (never twice), then stamps.
-    let upgrade_dir = tempfile::tempdir()?;
-    let upgrade_policy = FakeFormatPolicy::new(surround_71, 8);
-    upgrade_policy.full_range_speakers.replace(None);
-    let mut upgrade_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(
-            &upgrade_policy,
-            upgrade_dir.path(),
-            &mut upgrade_journal,
-            "8.0.0"
-        )?,
-        8
-    );
-    assert_eq!(
-        *upgrade_policy.events.borrow(),
-        ["set_speakers:0x63f", "set_format:8"]
-    );
-    assert_eq!(*upgrade_policy.full_range_speakers.borrow(), Some(0x637));
-    assert!(virtual_format_version_matches(upgrade_dir.path(), "8.0.0"));
-
-    // 6. When a format switch (2ch -> 8ch) succeeds on a new version, it also writes the stamp
-    // so the very next session hits the 0 ms fast path.
-    let switch_policy = FakeFormatPolicy::new(virtual_format(2, Sample::Pcm16, false), 8);
-    let mut switch_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&switch_policy, dir.path(), &mut switch_journal, "8.0.4")?,
-        8
-    );
-    assert!(virtual_format_version_matches(dir.path(), "8.0.4"));
-    switch_policy.events.borrow_mut().clear();
-    let mut follow_up_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&switch_policy, dir.path(), &mut follow_up_journal, "8.0.4")?,
-        8
-    );
-    assert!(switch_policy.events.borrow().is_empty());
-
-    // 7. Missing directory or unwritable stamp target logs and falls back gracefully without
-    // breaking audio acquisition.
-    let missing_dir = dir.path().join("does-not-exist");
-    policy.events.borrow_mut().clear();
-    let mut missing_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, &missing_dir, &mut missing_journal, "8.0.5")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(!missing_dir.exists());
-
-    let blocked_dir = tempfile::tempdir()?;
-    std::fs::create_dir(virtual_format_version_path(blocked_dir.path()))?;
-    policy.events.borrow_mut().clear();
-    let mut blocked_journal = journal_on("{steam}");
-    assert_eq!(
-        apply_on_host(&policy, blocked_dir.path(), &mut blocked_journal, "8.0.5")?,
-        8
-    );
-    assert_eq!(*policy.events.borrow(), ["set_format:8"]);
-    assert!(!virtual_format_version_matches(blocked_dir.path(), "8.0.5"));
+#[test]
+fn first_use_with_speaker_drift_or_a_format_change_reloads_just_once() -> Result<()> {
+    for channels in [2, 8] {
+        let dir = tempfile::tempdir()?;
+        let policy = FakeFormatPolicy::new(virtual_format(channels, Sample::Float32, false), 8);
+        policy.full_range_speakers.replace(None);
+        let mut journal = journal_on("{steam}");
+        assert_eq!(
+            apply_virtual_format_with_refresh(
+                &policy,
+                "{steam}",
+                8,
+                24,
+                dir.path(),
+                &mut journal,
+                |_| Ok(()),
+                true,
+            )?,
+            8
+        );
+        assert_eq!(
+            *policy.events.borrow(),
+            ["set_speakers:0x63f", "set_format:8"]
+        );
+        assert_eq!(*policy.full_range_speakers.borrow(), Some(0x637));
+    }
     Ok(())
 }
 

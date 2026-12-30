@@ -139,7 +139,8 @@ struct Window {
 /// gap between packets over the last two seconds, from gaps that came back
 /// at least twice, and holds up to twice that, at most 150 ms (and at least
 /// 60 ms or three packets, as before), so a client that sends 60 ms at a
-/// time is not cut. A steady client, or one stall or loss burst, keeps the
+/// time is not cut. A large device period also needs room for one complete
+/// wake-up, rounded up to whole packets. Otherwise a steady client keeps the
 /// 60 ms bound: the oldest samples go, down to one packet (at least 20 ms),
 /// or to the gap for a bursty client. Standing delay goes in 2.5 ms slices,
 /// crossfaded. When the queue runs dry, [`Self::pull_concealing`] fills the
@@ -168,6 +169,7 @@ pub struct Playout {
     clock: usize,
     last_push: Option<usize>,
     packet: usize,
+    period: usize,
     /// The learnt gap: it follows a higher one at once and a lower one by
     /// `SLICE` a window.
     held: usize,
@@ -240,7 +242,13 @@ impl Playout {
         }));
         ahead.clear();
         self.scratch = ahead;
-        let limit = (2 * self.gap()).min(CAP).max(3 * packet_frames).max(ms(60));
+        // An enforced graph period can outlast the jitter cap. Keep enough
+        // whole packets to fill it without waiting for a gap to recur.
+        let limit = (2 * self.gap())
+            .min(CAP)
+            .max(3 * packet_frames)
+            .max(ms(60))
+            .max(self.period.saturating_add(packet_frames.saturating_sub(1)));
         if self.queue.len() > limit {
             self.cut(self.queue.len().saturating_sub(self.depth()));
         }
@@ -266,7 +274,11 @@ impl Playout {
     /// packet, and at least one packet (20 ms or more). Never more than the
     /// limit `push_batch` cuts at.
     fn depth(&self) -> usize {
-        self.gap().min(CAP).max(self.packet).max(ms(20))
+        self.gap()
+            .min(CAP)
+            .max(self.packet)
+            .max(ms(20))
+            .max(self.period)
     }
     /// Drops the oldest `drop` samples. While playing, the samples kept
     /// first fade in from the ones dropped, so the seam with what the
@@ -317,6 +329,7 @@ impl Playout {
         out: &mut Vec<f32>,
         conceal: &mut Conceal,
     ) -> usize {
+        self.period = period;
         let real = self.queue.len() - self.provisional;
         // Refilled: enough that this wake-up needs no silence, so a queue of
         // small packets does not play a sliver every period.

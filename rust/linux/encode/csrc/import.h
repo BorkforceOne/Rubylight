@@ -1,4 +1,4 @@
-/* Reads a compositor's buffer in Vulkan on AMD and NVIDIA, in dedicated memory.
+/* Imports compositor buffers into Vulkan once per allocation.
  * On AMD the explicit plane layout keeps compressed surfaces and their DCC metadata together.
  * FFmpeg does that only when the driver prefers it. For buffers of up to 2560x1600 NVIDIA's (seen with
  * 620.85.02) does not, and then it sometimes fails to map one ("can't update VA space for mapping" in the
@@ -11,7 +11,7 @@ struct rl_import;
 /* `frames` are the Vulkan pictures to make. NULL without an error in `*ret` where FFmpeg's own way is right. */
 struct rl_import *rl_import_open(AVBufferRef *frames, int *ret);
 void rl_import_close(struct rl_import *m);
-/* `from` is a DRM picture of one allocation; waits until it is written. `to` gets the Vulkan picture, which is
+/* `from` is a DRM picture of one allocation whose producer fence was acquired. `to` gets the Vulkan picture, which is
  * the same one whenever the compositor sends that buffer again. */
 int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to);
 #endif

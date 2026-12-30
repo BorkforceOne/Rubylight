@@ -251,20 +251,41 @@ impl Timer {
     /// waiting out Windows' 500–1000 µs timer overshoot. A signal arriving in
     /// the tail still ends the claim.
     pub fn until_or_signal_precise(&self, deadline: Instant, signal: &Signal) -> Result<bool> {
+        Ok(self.until_claim(deadline, &[signal], || true)? != WaitEnd::Deadline)
+    }
+    /// Wake on capture or encoder output even during the last 400 µs. A grid
+    /// tick without a fresh picture sleeps through the tail as well.
+    pub fn until_claim(
+        &self,
+        deadline: Instant,
+        signals: &[&Signal],
+        fresh: impl FnOnce() -> bool,
+    ) -> Result<WaitEnd> {
         const SPIN_LEAD: Duration = Duration::from_micros(400);
         if let Some(wake) = deadline.checked_sub(SPIN_LEAD)
             && Instant::now() < wake
-            && self.until_or_signal(wake, signal)?
         {
-            return Ok(true);
+            let end = self.wait_until(wake, signals, arm_timer)?;
+            if end != WaitEnd::Deadline {
+                return Ok(end);
+            }
         }
-        while Instant::now() < deadline {
-            if signal.is_set() {
-                return Ok(true);
+        if !fresh() {
+            return self.wait_until(deadline, signals, arm_timer);
+        }
+        loop {
+            if let Some(index) = signals.iter().position(|event| event.is_set()) {
+                return Ok(if index == 0 {
+                    WaitEnd::Signal
+                } else {
+                    WaitEnd::Extra
+                });
+            }
+            if Instant::now() >= deadline {
+                return Ok(WaitEnd::Deadline);
             }
             std::hint::spin_loop();
         }
-        Ok(signal.is_set())
     }
     /// Wait for capture or the precise encoder/static-frame deadline, without
     /// a coarse condition-variable timeout or a polling/spinning thread.

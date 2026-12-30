@@ -383,7 +383,7 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
 /// its "Try again" would be gone.
 pub fn dismiss(directory: &Path, warnings: &Warnings, code: &str) -> Result<()> {
     ensure!(
-        ![FOCUS_LEFT_OUT, CODEC_LEFT_OUT].contains(&code),
+        !code.starts_with("encoder_crash_"),
         "this warning goes away with Try again or a new graphics driver"
     );
     let current = warnings
@@ -521,6 +521,13 @@ mod tests {
         }
         assert_eq!(visible(directory.path(), &warnings).len(), 2);
         assert_eq!(problem(directory.path(), &warnings), None);
+        #[cfg(target_os = "linux")]
+        {
+            let code = butterpollo_win_graphics::encoder::interrupted::WARNING;
+            warnings.set(code, "hardware stopped");
+            assert!(dismiss(directory.path(), &warnings, code).is_err());
+            assert!(problem(directory.path(), &warnings).is_some());
+        }
         Ok(())
     }
 

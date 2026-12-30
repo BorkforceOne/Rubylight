@@ -85,6 +85,7 @@ pub struct Injector {
     stream: Option<(u32, u32)>,
     resizing: bool,
     rect_read: Instant,
+    display_queue: dispatch2::DispatchRetained<dispatch2::DispatchQueue>,
     lookup: Option<Lookup>,
     display_warned: Option<Instant>,
     absolute_at: Option<[i32; 2]>,
@@ -164,12 +165,16 @@ impl Injector {
             stream: None,
             resizing: false,
             rect_read: Instant::now(),
+            display_queue: dispatch2::DispatchQueue::new(
+                "org.rubylight.input.display",
+                dispatch2::DispatchQueueAttr::SERIAL,
+            ),
             lookup: None,
             display_warned: None,
             absolute_at: None,
             enumerate,
         };
-        injector.resolve_rect();
+        injector.resolve_rect(true);
         Ok(injector)
     }
 
@@ -236,12 +241,12 @@ impl Injector {
     }
 
     pub fn apply(&mut self, e: &Event) -> Result<()> {
-        self.settle_lookup(false);
+        self.settle_lookup();
         Dispatch(self).apply(e)
     }
 
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
-        self.settle_lookup(false);
+        self.settle_lookup();
         Dispatch(self).apply_all(events)
     }
 

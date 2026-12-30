@@ -143,6 +143,10 @@ impl Injector {
     /// wakes it if suppressed or vanished so `Local cursor` starts visible without waiting
     /// for relative motion.
     pub fn note_client_cursor_enabled(&self) {
+        if let Some(worker) = &self.desktop {
+            worker.update(|i| i.note_client_cursor_enabled());
+            return;
+        }
         self.vanish_wake_pending.set(virtual_hid::VanishWake::Armed);
         if self.cursor_wake {
             virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);

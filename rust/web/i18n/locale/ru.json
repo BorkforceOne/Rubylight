@@ -1,4 +1,9 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Эта видеокарта AMD не может кодировать запрошенное видео. Выберите другой кодек или уменьшите разрешение.",
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD не удалось закодировать первый кадр напрямую. Теперь тот же кодировщик читает кадры из оперативной памяти.",
+"AMD video is paused": "Обработка видео на AMD приостановлена",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "Видеокарта AMD перестала отвечать. На вкладке «Главная» выберите «Повторить». Если обработка не возобновится, перезагрузите ПК.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Видео на AMD обрабатывает другая копия Rubylight. Закройте её и выберите «Повторить» на вкладке «Главная».",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Во время трансляции закрывает физические мониторы чёрным экраном или постером. Доступное сочетание клавиш показано в обзоре.",
 "Dismiss curtain <dismissShortcut/>": "Убрать шторку <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Завершите трансляцию, чтобы убрать шторку.",
