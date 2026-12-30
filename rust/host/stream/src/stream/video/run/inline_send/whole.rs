@@ -98,7 +98,7 @@ impl InlineSender {
                 header_bytes,
             )
         });
-        let (mut picture, link_time) = self.select_route_and_pace(
+        let (picture, link_time) = self.select_route_and_pace(
             ctx,
             peer,
             wire_frame,
@@ -303,14 +303,6 @@ impl InlineSender {
                     (picture.bps, picture.capped_bps),
                     send_started,
                     finished,
-                );
-                picture.after_batch(
-                    &mut self.recv_burst,
-                    &self.network_pacer,
-                    stride,
-                    wire_overhead,
-                    count,
-                    sent_count,
                 );
                 first_sent.get_or_insert(finished);
                 send_time += finished.duration_since(send_started);

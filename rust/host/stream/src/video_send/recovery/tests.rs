@@ -584,12 +584,15 @@ fn bigger_pictures_follow_the_pace_the_sender_uses() {
     small
         .bitrate
         .store(40_000, std::sync::atomic::Ordering::Release);
-    let config = Config::parse(plain).unwrap();
+    let config = Config::default();
     small.configure_keyframe_loss(configure(&small, &config));
     let capped = raised(&small, &config);
     assert!(capped < on_wifi);
-    // A picture enlarged beyond the burst allowance gets the same 98.304
-    // Mbps as Automatic, even with a 200 Mbps fixed limit.
+    // Off has no limit for it.
+    let off = Config::parse("packet_pacing=off").unwrap();
+    small.configure_keyframe_loss(configure(&small, &off));
+    assert!(raised(&small, &off) >= 80_000);
+    // With a fixed rate the raise still counts with the 98.304 Mbps of Automatic.
     let fixed = Config::parse("packet_pacing=200000").unwrap();
     small.configure_keyframe_loss(configure(&small, &fixed));
     assert_eq!(raised(&small, &fixed), capped);

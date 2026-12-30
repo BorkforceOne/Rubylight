@@ -379,7 +379,7 @@ impl Transport<'_> {
                 route,
                 picture.capped_bps.unwrap_or(picture.bps),
                 pace,
-                configured_kbps,
+                self.pacing_config,
                 &mut self.reported_pacing,
             );
         }
@@ -571,8 +571,7 @@ impl Transport<'_> {
         let ipv6 = super::peer_is_ipv6(peer.ip());
         let wire_overhead = super::peer_wire_overhead(ipv6, peer);
         let tunnelled = crate::network::tunnelled_ip(peer.ip());
-        let bps = cur.picture.opening_bps();
-        // Keep the opening rate's batch cap even when the tail can leave faster.
+        let bps = cur.picture.bps;
         let max_batch =
             network_pacing::recv_buf_batch_cap(s.config.client_recv_buf_kib, self.batch_kb * 1024);
         let budget = network_pacing::startup_batch_payload_limit_for_period_with_overhead(
@@ -733,14 +732,6 @@ impl Transport<'_> {
                     ipv6,
                     cur.picture.capped_bps,
                 );
-                cur.picture.after_batch(
-                    &mut self.recv_burst,
-                    &self.pacer,
-                    stride,
-                    wire_overhead,
-                    count,
-                    sent_packets,
-                );
                 if frame.idr {
                     cur.remaining_wire_bytes = cur
                         .remaining_wire_bytes
@@ -820,7 +811,7 @@ impl Transport<'_> {
             sent_bytes,
             ..
         } = cur;
-        let bps = picture.opening_bps();
+        let bps = picture.bps;
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) =
             super::reached_socket(sent_packets, frame_drops.dropped, sent_bytes, frame.peer);

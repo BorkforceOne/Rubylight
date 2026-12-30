@@ -647,7 +647,7 @@ fn pace_with(
     let base = network_pacing::apply_recv_buf_pace_cap(
         uncapped,
         pacing.manual_pacing_kbps,
-        current.config.client_recv_buf_kib,
+        pacing.recv_buf_kib(current.config.client_recv_buf_kib),
         kbps,
         needed,
     );
@@ -977,6 +977,7 @@ mod tests {
         ] {
             assert_eq!(excluded.burst_bps, None);
         }
+        assert_eq!(select(&session, wired, lan, off).bps, 600_000_000);
         session.configure_automatic_pacing(true);
         assert_eq!(select(&session, wired, lan, auto).burst_bps, None);
         session.configure_automatic_pacing(false);

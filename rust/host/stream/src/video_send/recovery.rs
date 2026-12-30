@@ -165,42 +165,6 @@ pub(crate) struct PicturePace {
     pub bps: u64,
     pub capped_bps: Option<u64>,
     pub receiver_limited: bool,
-    tail: Option<network_pacing::FixedTail>,
-}
-
-impl PicturePace {
-    /// Only a receiver-limited picture that sped up partway has both rates.
-    pub(crate) fn opening_bps(&self) -> u64 {
-        self.capped_bps
-            .filter(|_| self.receiver_limited)
-            .unwrap_or(self.bps)
-    }
-
-    /// Keep the smaller batch size. Only the spacing of the remaining batches changes.
-    pub(crate) fn after_batch(
-        &mut self,
-        receiver: &mut network_pacing::RecvBurst,
-        pacer: &network_pacing::Pacer,
-        stride: usize,
-        overhead: usize,
-        packets: usize,
-        sent: usize,
-    ) {
-        if self.tail.is_none() {
-            return;
-        }
-        // Even a refusal that parity covers is a reason to keep the cap.
-        // Smaller datagrams can still cost a whole page each on Android.
-        if sent != packets || stride < 1408 {
-            self.tail = None;
-            return;
-        }
-        let wire_bytes = packets * (stride + overhead);
-        if let Some(rate) = receiver.admit_tail(&mut self.tail, pacer, wire_bytes) {
-            self.capped_bps = Some(self.bps);
-            self.bps = rate;
-        }
-    }
 }
 
 /// Static per-stream pacing configuration read once at sender startup instead
@@ -227,6 +191,16 @@ impl PacingConfig {
                 config.packet_pacing(),
                 PacketPacing::Auto | PacketPacing::Always
             ),
+        }
+    }
+
+    /// The receive buffer the sending rate keeps to. `packet_pacing = off` means off (#476): only
+    /// a loss still slows such a stream.
+    pub(crate) fn recv_buf_kib(self, reported: u32) -> u32 {
+        if self.manual_pacing_kbps > 0 || self.wan_pacing {
+            reported
+        } else {
+            0
         }
     }
 }
@@ -390,7 +364,8 @@ pub(crate) fn raised_kbps(
     let pace = preview_pace_with(session, pacing, &ordinary, period, peer, route);
     // `needed` is for the session's bitrate, which a client's own FEC share
     // keeps above the encoder's: the longer time of the two.
-    // A larger picture may no longer fit the receiver's fast burst.
+    // A fixed rate counts with the receive budget too, which only recovery pictures keep to: that
+    // raises a calm game's bitrate a little less than it could.
     let bps = pace.fixed_cap_bps.unwrap_or(pace.bps);
     network_pacing::raised_kbps(bitrate, pace.needed, bps, period)
 }
@@ -500,7 +475,7 @@ fn select_with_outer(
     let base = network_pacing::apply_recv_buf_pace_cap(
         uncapped,
         pacing.manual_pacing_kbps,
-        session.config.client_recv_buf_kib,
+        pacing.recv_buf_kib(session.config.client_recv_buf_kib),
         bitrate,
         needed,
     );
@@ -553,7 +528,6 @@ pub(crate) fn picture_pace(
             bps: session.keyframe_loss_bps(pace.bps, pace.safe, wire_frame, idr),
             capped_bps: None,
             receiver_limited: false,
-            tail: None,
         };
     }
     let (base, burst_bps) = match pace.fixed_cap_bps {
@@ -582,16 +556,10 @@ pub(crate) fn picture_pace(
         chosen => chosen,
     };
     let receiver_limited = pace.fixed_cap_bps.is_some() && burst_bps.is_none();
-    let tail = if receiver_limited && !recovery_frame && bps == base {
-        wire_bytes.and_then(|wire| recv_burst.fixed_tail(wire, pace.bps))
-    } else {
-        None
-    };
     PicturePace {
         bps,
         capped_bps: burst_bps.map(|_| base),
         receiver_limited,
-        tail,
     }
 }
 
@@ -601,7 +569,7 @@ pub(crate) fn report_selected_pacing(
     route: Link,
     bps: u64,
     pace: Pace,
-    configured_kbps: i64,
+    pacing: PacingConfig,
     reported_pacing: &mut Option<u64>,
 ) {
     // The rolling receive budget does not change the configured ceiling.
@@ -611,13 +579,14 @@ pub(crate) fn report_selected_pacing(
         bps
     };
     let needed = pace.needed;
+    let configured_kbps = pacing.manual_pacing_kbps;
     network_pacing::report_rate(&session.launch.warnings, bps, needed, configured_kbps);
     if *reported_pacing != Some(bps) {
         let recv_buf_cap_bps = if configured_kbps > 0 {
             pace.fixed_cap_bps
         } else {
             network_pacing::recv_buf_pace_cap_bps(
-                session.config.client_recv_buf_kib,
+                pacing.recv_buf_kib(session.config.client_recv_buf_kib),
                 session.paced_bitrate(),
                 needed,
             )

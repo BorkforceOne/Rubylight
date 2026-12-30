@@ -94,7 +94,6 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
                 &mut pacer,
             );
             assert_eq!(picture.bps, expected, "{kib} KiB at {limit}, frame {frame}");
-            assert!(picture.tail.is_none(), "frame {frame} keeps one rate");
         }
     }
 }
@@ -157,7 +156,7 @@ fn recovery_pictures_count_the_ordinary_ones_before_them() {
             pace_with(&session, pacing, &packetizer, period, peer, route)
         };
         let ready = start + Duration::from_millis(ready_ms);
-        let mut picture = picture_pace(
+        let picture = picture_pace(
             &session,
             pace,
             idr,
@@ -193,14 +192,11 @@ fn recovery_pictures_count_the_ordinary_ones_before_them() {
             let sent = n - usize::from(frame == 12 && left == packets);
             pacer.sent(at, sent * PACKET, sent, false, picture.bps);
             receiver.sent(at, sent * PACKET, sent, false, picture.capped_bps);
-            picture.after_batch(&mut receiver, &pacer, PACKET, 66, n, sent);
             if at < ready + network_pacing::RECV_BUF_DRAIN_WINDOW {
                 window_bytes += sent as u64 * WIRE;
             }
             left -= n;
         }
-        assert_eq!(picture.opening_bps(), expected);
-        assert_eq!(picture.bps, expected);
         if packets == 235 {
             // A receiver stalled for one window previously had to absorb
             // this entire frame. Spreading it costs extra wire time.
@@ -245,7 +241,7 @@ fn ordinary_pictures_never_wait_for_the_receive_window() {
         .zip(20u32..)
     {
         let ready = start + period * frame;
-        let mut picture = picture_pace(
+        let picture = picture_pace(
             &session,
             pace_with(&session, pacing, &packetizer, period, peer, route),
             false,
@@ -257,7 +253,7 @@ fn ordinary_pictures_never_wait_for_the_receive_window() {
         );
         let limit = network_pacing::startup_batch_payload_limit_for_period(
             frame,
-            picture.opening_bps(),
+            picture.bps,
             PACKET,
             false,
             network_pacing::recv_buf_batch_cap(256, 64 * 1024),
@@ -269,10 +265,49 @@ fn ordinary_pictures_never_wait_for_the_receive_window() {
             let n = left.min(limit);
             pacer.sent(last, n * PACKET, n, false, picture.bps);
             receiver.sent(last, n * PACKET, n, false, picture.capped_bps);
-            picture.after_batch(&mut receiver, &pacer, PACKET, 66, n, n);
             left -= n;
         }
         let at_the_fixed_rate = Duration::from_micros(packets as u64 * 1474 * 8 / 200);
         assert!(last - ready <= at_the_fixed_rate, "{packets} packets");
     }
+}
+
+/// #476: with Off, no picture keeps to the receive buffer. After a loss the stream slows as it does
+/// for every other device.
+#[test]
+fn off_has_no_receive_buffer_limit() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let period = Duration::from_nanos(16_666_666);
+    let peer = "127.0.0.1:47998".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        ..Default::default()
+    };
+    let packetizer = reported_packetizer();
+    let paces = |kib, value: &str, lost| {
+        let session = Session::new(
+            fixture.launch(fixture.client(0), Role::Stream),
+            butterpollo_media_policy::rtsp::Negotiated {
+                codec: 1,
+                bitrate_kbps: 29_388,
+                client_recv_buf_kib: kib,
+                ..Default::default()
+            },
+        );
+        session.configure_fec(5);
+        let config = Config::parse(&format!("packet_pacing={value}")).unwrap();
+        session.configure_keyframe_loss(configure(&session, &config));
+        if lost {
+            *session.keyframe_loss.lock().unwrap() =
+                butterpollo_media_policy::keyframe_loss::KeyframeLoss::remembered("test");
+        }
+        let pacing = PacingConfig::from_config(&config, false);
+        let ordinary = pace_with(&session, pacing, &packetizer, period, peer, route);
+        let recovery = recovery_pace_with(&session, pacing, &packetizer, period, peer, route);
+        assert_eq!(ordinary.burst_bps.or(ordinary.fixed_cap_bps), None);
+        (ordinary.bps, recovery.bps)
+    };
+    assert_eq!(paces(256, "off", false), (800_000_000, 800_000_000));
+    assert_eq!(paces(256, "auto", false), (98_304_000, 98_304_000));
+    assert_eq!(paces(256, "off", true), paces(4096, "off", true));
 }

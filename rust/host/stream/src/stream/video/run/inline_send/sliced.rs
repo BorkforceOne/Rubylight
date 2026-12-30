@@ -81,7 +81,7 @@ impl InlineSender {
                 .tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
             self.abandoned_in_block = 0;
             // Slices are a 4K stream's, whose pictures do not fit a small receive buffer, and
-            // the size is unknown when the first block leaves: these keep the cap.
+            // the size is unknown when the first block leaves: with automatic pacing these keep the cap.
             let (picture, _) = self.select_route_and_pace(
                 ctx,
                 peer,

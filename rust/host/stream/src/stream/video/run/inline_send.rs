@@ -286,7 +286,6 @@ impl InlineSender {
         if first_link {
             crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
         }
-        let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let picture = crate::video_send::recovery::picture_pace(
             ctx.s,
             pace,
@@ -306,7 +305,7 @@ impl InlineSender {
                 route,
                 stream_bps,
                 pace,
-                configured_kbps,
+                self.pacing_config,
                 &mut self.reported_pacing,
             );
         }
