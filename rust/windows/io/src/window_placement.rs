@@ -392,7 +392,7 @@ impl Displaced {
 
     pub fn restore(self, pids: &BTreeSet<u32>, target: Rect) {
         for ((handle, pid), (rect, monitor)) in self.windows {
-            if !pids.contains(&pid) || crate::wake::last_input_tick().ok() != Some(self.input) {
+            if !pids.contains(&pid) || !crate::wake::unchanged_since(self.input) {
                 continue;
             }
             let window = HWND(handle as _);
