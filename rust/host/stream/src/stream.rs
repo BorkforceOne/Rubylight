@@ -828,7 +828,7 @@ fn rebuild_congestion(
 /// (`rtsp::max_bitrate_kbps_for`: 2 Gbps for hardware codecs, 8 Gbps for PyroWave);
 /// AMF and NVENC clamp further to the GPU driver's own ceiling.
 fn max_bitrate_kbps(s: &Session, c: &Config) -> u32 {
-    config::max_bitrate_kbps(s.config.codec, c)
+    config::max_bitrate_kbps(&s.config, c)
 }
 /// The local address a client's datagrams arrived on, for logs.
 fn describe_local(local: Option<IpAddr>) -> String {

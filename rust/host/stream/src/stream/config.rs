@@ -403,8 +403,8 @@ pub(super) fn reload_video_config(
     current: &mut Config,
 ) -> Result<Config> {
     let next = video_config(s, effective_config(h, &s.launch)?);
-    let maximum = max_bitrate_kbps(stream.codec, &next);
-    if maximum != max_bitrate_kbps(stream.codec, current) {
+    let maximum = max_bitrate_kbps(&s.config, &next);
+    if maximum != max_bitrate_kbps(&s.config, current) {
         s.rebuild_link_rate(stream, next.link_rate_adaptation(), maximum);
         rebuild_congestion(s, stream, &next);
     }
@@ -887,12 +887,23 @@ pub(super) fn encoder_focus_verify(config: &Config) -> bool {
     config.boolean("encoder_focus_verify", false)
 }
 
-/// The user's `max_bitrate` clamped to the codec's protocol ceiling.
-pub(super) fn max_bitrate_kbps(codec: u8, config: &Config) -> u32 {
-    config.integer("max_bitrate", 0).clamp(
+/// The most the encoder may get under the user's `max_bitrate`, clamped to the codec's
+/// protocol ceiling; 0 for no limit. In the unit of a launch with that limit: where the
+/// device sent the bitrate its user set, parity, audio and overhead come off it too.
+pub(super) fn max_bitrate_kbps(
+    launched: &butterpollo_media_policy::rtsp::Negotiated,
+    config: &Config,
+) -> u32 {
+    let maximum = config.integer("max_bitrate", 0).clamp(
         0,
-        i64::from(butterpollo_media_policy::rtsp::max_bitrate_kbps_for(codec)),
-    ) as u32
+        i64::from(butterpollo_media_policy::rtsp::max_bitrate_kbps_for(
+            launched.codec,
+        )),
+    ) as u32;
+    if maximum == 0 {
+        return 0;
+    }
+    butterpollo_media_policy::stream_policy::runtime_encoder_kbps(launched, maximum, config)
 }
 
 pub(super) fn adapter_name(config: &Config) -> &str {

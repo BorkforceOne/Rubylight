@@ -261,3 +261,44 @@ fn a_removed_host_cap_gives_the_bitrate_back_after_a_dip_under_it() {
     config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
     assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);
 }
+
+#[test]
+fn a_live_host_cap_gives_the_encoder_what_a_launch_under_it_would() {
+    use butterpollo_media_policy::{extensions::FecChoice, rtsp::Negotiated, stream_policy};
+    let f = Fixture::new();
+    for configured in [50_000, 0] {
+        let start = || {
+            let mut stream = Negotiated {
+                configured_bitrate_kbps: configured,
+                bitrate_kbps: 50_000,
+                audio_quality: true,
+                ..Default::default()
+            };
+            let config = f.host.config.read().unwrap().clone();
+            if configured != 0 {
+                stream.bitrate_kbps = 0;
+                stream_policy::apply(&mut stream, 60_000, &config);
+            }
+            let s = Session::new(f.launch(f.client(u32::MAX), Role::Stream), stream);
+            s.configure_fec_choice(FecChoice::Fixed(20), 20, 80);
+            s.configure_link_rate(true, config::max_bitrate_kbps(&s.config, &config));
+            (s, config)
+        };
+        let (live, mut current) = start();
+        let before = live.encoder_bitrate(true);
+        let mut config = f.host.config.write().unwrap();
+        config.values.insert("max_bitrate".into(), "20000".into());
+        drop(config);
+        config::reload_video_config(&f.host, &live, &live.config, &mut current).unwrap();
+        let (launched, _) = start();
+        assert!(live.encoder_bitrate(false) < before);
+        assert_eq!(live.encoder_bitrate(false), launched.encoder_bitrate(true));
+        assert_eq!(
+            live.link_rate_snapshot()["ceiling_kbps"],
+            launched.link_rate_snapshot()["ceiling_kbps"]
+        );
+        f.host.config.write().unwrap().values.remove("max_bitrate");
+        config::reload_video_config(&f.host, &live, &live.config, &mut current).unwrap();
+        assert_eq!(live.encoder_bitrate(false), before);
+    }
+}
