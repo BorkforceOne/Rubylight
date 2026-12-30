@@ -101,6 +101,7 @@ func replace(_ app: URL, image: URL, version: String, verify: (URL) throws -> Vo
         throw Failure("Could not replace Rubylight in this folder.")
     }
     swapped = true
+    keepLatest(backup, for: app, identifier: Bundle.main.bundleIdentifier!)
 }
 
 func minimumSystem(_ value: String) throws -> OperatingSystemVersion {
