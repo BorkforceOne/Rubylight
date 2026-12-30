@@ -35,13 +35,29 @@ impl Drop for DeliveryErrors {
     }
 }
 
+#[derive(Default)]
+struct Peaks(std::sync::Mutex<(Duration, Duration)>);
+
+impl Peaks {
+    fn record(&self, queued: Instant, started: Instant, injected: Instant) {
+        let mut peaks = self.0.lock().unwrap();
+        peaks.0 = peaks.0.max(started.saturating_duration_since(queued));
+        peaks.1 = peaks.1.max(injected.saturating_duration_since(started));
+    }
+
+    fn take(&self) -> (Duration, Duration) {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
 enum Work {
-    Input(Vec<Event>, Option<Instant>),
+    Input(Vec<Event>, Option<Instant>, Instant),
     Update(Box<dyn FnOnce(&mut Injector) + Send>),
 }
 
 pub(super) struct Desktop {
     send: mpsc::SyncSender<Work>,
+    peaks: Arc<Peaks>,
     pub(super) received: Option<Instant>,
     pub(super) queued: bool,
     pub(super) allowed: bool,
@@ -55,6 +71,8 @@ impl Desktop {
         // Bound memory even for a wedged driver. A full queue applies backpressure
         // instead of dropping a key-up or letting a click overtake a move.
         let (send, receive) = mpsc::sync_channel(256);
+        let peaks = Arc::new(Peaks::default());
+        let measured = peaks.clone();
         std::thread::Builder::new()
             .name("desktop-input".into())
             .spawn(move || {
@@ -83,10 +101,13 @@ impl Desktop {
                     };
                     match next {
                         Work::Update(update) => update(&mut device),
-                        Work::Input(events, received) => {
+                        Work::Input(events, received, queued) => {
+                            let started = Instant::now();
                             device.follow_keyboard_layout();
                             let errors = device.apply_all(&events);
-                            delivered(&events, received, Instant::now());
+                            let injected = Instant::now();
+                            measured.record(queued, started, injected);
+                            delivered(&events, received, injected);
                             for error in errors {
                                 device.warn_delivery(error);
                             }
@@ -101,6 +122,7 @@ impl Desktop {
             })?;
         Ok(Self {
             send,
+            peaks,
             received: None,
             queued: false,
             allowed: true,
@@ -137,6 +159,14 @@ impl Injector {
             delivered,
         )?);
         Ok(front)
+    }
+
+    /// Longest enqueue-to-worker wait and longest injection in this window.
+    pub fn take_desktop_peaks(&self) -> (Duration, Duration) {
+        self.desktop
+            .as_ref()
+            .map(|worker| worker.peaks.take())
+            .unwrap_or_default()
     }
 
     pub fn begin_input_pass(&mut self, received: Option<Instant>) {
@@ -180,7 +210,7 @@ impl Injector {
             .partition(input_dispatch::is_gamepad_event);
         let result = worker
             .send
-            .send(Work::Input(desktop, worker.received.take()));
+            .send(Work::Input(desktop, worker.received.take(), Instant::now()));
         worker.queued = result.is_ok();
         let mut errors = if pads.is_empty() {
             Vec::new()
@@ -236,6 +266,17 @@ mod tests {
         button: 1,
         down: true,
     };
+
+    #[test]
+    fn queue_delay_and_actual_injection_have_separate_maxima() {
+        let peaks = Peaks::default();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        peaks.record(start, start + ms(9), start + ms(10));
+        peaks.record(start, start + ms(1), start + ms(6));
+        assert_eq!(peaks.take(), (ms(9), ms(5)));
+        assert_eq!(peaks.take(), Default::default());
+    }
 
     #[test]
     fn refused_moves_log_once_then_count_repetitions() {

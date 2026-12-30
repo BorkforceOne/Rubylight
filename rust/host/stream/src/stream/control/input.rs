@@ -173,6 +173,14 @@ pub(super) fn handle_input_packet(
                     | input::Input::Pen { .. }
             ) && let Some(window) = p.pointer_gaps.note(Instant::now())
             {
+                #[cfg(windows)]
+                let (queue, injected) = p
+                    .injector
+                    .as_ref()
+                    .map(Injector::take_desktop_peaks)
+                    .unwrap_or_default();
+                #[cfg(not(windows))]
+                let (queue, injected) = (Duration::ZERO, Duration::ZERO);
                 tracing::info!(
                     client = %s.launch.client.name,
                     moves = window.arrivals,
@@ -180,7 +188,8 @@ pub(super) fn handle_input_packet(
                     gaps_50_plus = window.gaps_50_plus,
                     pauses = window.pauses,
                     max_gap_ms = window.max_gap_ms,
-                    inject_max_ms = std::mem::take(&mut p.inject_max).as_secs_f32() * 1000.,
+                    queue_max_ms = queue.as_secs_f32() * 1000.,
+                    inject_max_ms = std::mem::take(&mut p.inject_max).max(injected).as_secs_f32() * 1000.,
                     "pointer arrivals"
                 );
             }
@@ -467,7 +476,6 @@ pub(super) fn apply_input(
     let batch =
         crate::couch_menu::apply_batch(&mut p.couch, p.injector.as_mut(), &mut p.inputs, injecting);
     let injected = Instant::now();
-    p.inject_max = p.inject_max.max(injected - injecting);
     #[cfg(windows)]
     let queued = p
         .injector
@@ -476,6 +484,7 @@ pub(super) fn apply_input(
     #[cfg(not(windows))]
     let queued = false;
     if !queued && measured {
+        p.inject_max = p.inject_max.max(injected - injecting);
         note_delivery(s, &p.inputs, received, injected);
     }
     if let Some(reason) = batch.refused {

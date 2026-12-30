@@ -124,7 +124,7 @@ fn ioctl(
 }
 
 /// Sends one input report, its time kept for the `stream timings` line: the call is
-/// synchronous, and the keyboard's and the mouse's run on the shared control thread.
+/// synchronous, so ENet desktop input runs it on the peer’s input worker.
 fn submit(device: Device, handle: HANDLE, code: u32, input: &[u8]) -> windows::core::Result<()> {
     DRIVER_CALLS
         .timed(device, || ioctl(handle, code, input, 0))
