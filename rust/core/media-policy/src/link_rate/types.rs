@@ -352,6 +352,7 @@ pub(super) struct Sent {
     /// upstream `moonlight-common-c` (`RtpVideoQueue.c:644`) emits as a stale report
     /// when Block 0 of a multi-block frame is completely lost.
     pub(super) clean_status: bool,
+    pub(super) startup_lost: bool,
     /// `Events::window_gen` when `packets` were added to `Events::sent`, so reconciling
     /// a pre-recorded frame after a 500 ms window roll/clear never double-counts packets.
     pub(super) window_gen: u64,

@@ -1,0 +1,1 @@
+- **Fewer freezes at the start.** When most of the first pictures arrive broken, Auto lowers the bitrate sooner. One brief gap still gets time to clear.

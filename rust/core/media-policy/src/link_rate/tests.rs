@@ -303,3 +303,46 @@ mod probing;
 mod sim_probing;
 mod sim_pyrowave;
 mod standing_queue;
+
+#[test]
+fn startup_failures_outlast_the_pacing_change_but_a_gap_does_not() {
+    // At 60 fps a 60 ms interruption loses at most four full frames.
+    // Repeated reports from several blocks of one picture still count once.
+    for (first, last, expected) in [(0, 0, 0), (5, 8, 0), (2, 10, 0), (4, 17, 1)] {
+        let mut rig = Rig::new(40_000);
+        rig.run(450, |lr, frame, now| {
+            if frame == 1 {
+                lost_keyframe(lr, frame, now);
+                lr.on_latch(now, true, true);
+            } else if (first..=last).contains(&frame) {
+                for _ in 0..4 {
+                    lr.on_status(&status(frame, 20, 12), now);
+                    lr.on_startup_loss(frame, now);
+                }
+            }
+        });
+        assert_eq!(rig.cuts(), expected, "frames {first}..={last}");
+        if expected > 0 {
+            assert!(rig.changes[0].0 < 350);
+            assert_eq!(rig.changes[0].1.reason, "unrecoverable_frames");
+            assert!(rig.kbps <= 24_000);
+        } else {
+            assert_eq!(rig.kbps, 40_000);
+            assert!(rig.lr.fence_at().unwrap() > rig.now());
+        }
+    }
+}
+
+#[test]
+fn startup_requires_a_majority_of_distinct_pictures_and_obeys_the_cut_fence() {
+    for step in [1, 3] {
+        let mut rig = Rig::new(40_000);
+        rig.run(490, |lr, frame, now| {
+            if frame.is_multiple_of(step) {
+                lr.on_status(&status(frame, 10, 14), now);
+                lr.on_startup_loss(frame, now);
+            }
+        });
+        assert_eq!(rig.cuts(), usize::from(step == 1));
+    }
+}

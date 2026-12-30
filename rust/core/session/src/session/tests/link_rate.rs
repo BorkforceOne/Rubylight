@@ -1289,3 +1289,41 @@ fn roaming_invalidates_old_sends_and_keeps_transport_sequence_order() {
     assert!(s.record_transport_feedback_at(&report(9, 200), now));
     assert_eq!(s.congestion_snapshot()["feedback_seen"], true);
 }
+
+#[test]
+fn only_unrepaired_ordinary_pictures_after_the_opening_keyframe_can_cut_early() {
+    for (enabled, changed, repaired, expected) in [
+        (true, false, false, true),
+        (false, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+    ] {
+        let (s, start) = link_session(0, enabled);
+        let end = start + Duration::from_millis(255);
+        s.stats.video_frame.store(17, Ordering::Release);
+        s.configure_keyframe_loss(true);
+        ask_for_notices(&s);
+        {
+            let mut guard = s.keyframe_loss.lock().unwrap();
+            for frame in 1..=16 {
+                if changed && frame == 2 {
+                    guard.host_keyframe();
+                }
+                let at = start + Duration::from_millis(17 * u64::from(frame - 1));
+                guard.sending_at(frame, frame == 1 || (changed && frame == 2), at);
+                s.record_link_sent_at(frame, 100, 112_600, at);
+            }
+        }
+        // These reports are delivered together. Only the original send
+        // timestamps establish how long the client has been losing pictures.
+        for frame in 3..=16 {
+            s.record_fec_status(&fec_report(frame, if repaired { 9 } else { 3 }, 1));
+        }
+        let now = end + Duration::from_millis(80);
+        let change = s.tick_link_rate(now, Duration::from_millis(5));
+        assert_eq!(change.is_some(), expected, "{enabled} {changed} {repaired}");
+        assert_eq!(notice_at(&s, now).is_some(), expected);
+        // No new route memory or pacing change from these reports.
+        assert!(!s.keyframe_loss_ever_latched());
+    }
+}

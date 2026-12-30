@@ -39,6 +39,7 @@ impl LinkRate {
             bytes: wire_bytes,
             missing: 0,
             clean_status: false,
+            startup_lost: false,
             window_gen: self.events.window_gen,
             at: Some(now),
         };
@@ -150,6 +151,61 @@ impl LinkRate {
             self.events.lost(status.frame);
             let slot = &mut self.ring[status.frame as usize % RING];
             slot.missing = slot.missing.saturating_add(missing);
+        }
+    }
+
+    /// A failed ordinary picture suppressed only by the first keyframe's
+    /// start-up window. A lost keyframe or a single short gap gets the usual
+    /// patience. Repeated failures *after* pacing slowed can prove that
+    /// waiting for the rest of the latch fence won't help.
+    pub fn on_startup_loss(&mut self, frame: u32, now: Instant) {
+        if self.state != State::Full
+            || self.steps_down != 0
+            || self.budget().pyrowave_records.is_some()
+            || self.fence.is_some() && self.latch_at.is_none()
+        {
+            return;
+        }
+        let Some(sent) = self.sent(frame).and_then(|s| s.at) else {
+            return;
+        };
+        let slot = &mut self.ring[frame as usize % RING];
+        if slot.startup_lost {
+            return;
+        }
+        slot.startup_lost = true;
+        // Count distinct failed frames, not blocks or the time between
+        // reports. Require failures at both ends, at least six in all and
+        // a majority of the intervening pictures over 120 ms of video.
+        let mut lost = 0;
+        for back in 0..RING as u32 {
+            let Some(s) = self.sent(frame.wrapping_sub(back)) else {
+                return;
+            };
+            let Some(at) = s.at else { return };
+            let age = sent.saturating_duration_since(at);
+            if age > Duration::from_millis(180)
+                || self.latch_at.is_some_and(|t| at < t)
+                || self.fence.is_some_and(|f| !f.admits(Some(s.frame), f.at))
+            {
+                return;
+            }
+            if !s.startup_lost {
+                continue;
+            }
+            lost += 1;
+            if age >= Duration::from_millis(120) && lost >= 6 && lost * 2 > back + 1 {
+                if let Some(f) = &mut self.fence {
+                    f.at = f.at.min(at);
+                }
+                for i in (0..=back).rev() {
+                    let n = frame.wrapping_sub(i);
+                    if self.ring[n as usize % RING].startup_lost {
+                        self.on_unrecoverable(n, false, now);
+                    }
+                }
+                return;
+            }
         }
     }
 
