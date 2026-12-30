@@ -1,0 +1,1 @@
+- On Windows, small pictures can reach a Wi-Fi client sooner. Larger pictures and recovery data still travel in smaller groups.
