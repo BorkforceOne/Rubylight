@@ -199,3 +199,27 @@ test('game controls read and replace imported overrides without changing a devic
   assert.equal(saved['config-overrides'], undefined);
   assert.deepEqual(saved['device-overrides'], device);
 });
+
+test('Custom for this game stores its own display mode even after using Display', async () => {
+  const { gameLayer, setGameOverride } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
+  const draft = new AppDraft(app({ 'virtual-display-mode': 'shared' }));
+  assert.equal(gameLayer(draft.app, 'per_client').virtual_display_mode, undefined);
+  assert.equal(gameLayer(draft.app, 'global').virtual_display_mode, 'shared');
+  setGameOverride(draft.app, 'virtual_display_mode', 'disabled');
+  assert.equal(gameLayer(draft.app, 'per_client').virtual_display_mode, 'disabled');
+  assert.equal(draft.record()['config-overrides']?.virtual_display_mode, 'disabled');
+  assert.equal(gameLayer(draft.app).virtual_display_mode, 'disabled');
+});
+
+test('older game settings count, reset and give way to a new HDR choice', async () => {
+  const { gameOverrides, resetGameOverrides, setGameOverride } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
+  const draft = new AppDraft(app({ 'config-overrides': {
+    nvenc_high_refresh: true, link_rate_adaptation: false, host_adaptive_pacing: true,
+    motion_as_ds4: false, dd_hdr_request_override: 'force_on', future_key: 42,
+  } }));
+  assert.equal(gameOverrides(draft.app).count, 5);
+  setGameOverride(draft.app, 'dd_hdr_option', 'auto');
+  assert.equal(draft.app['config-overrides'].dd_hdr_request_override, undefined);
+  resetGameOverrides(draft.app);
+  assert.deepEqual(draft.record()['config-overrides'], { future_key: 42 });
+});
