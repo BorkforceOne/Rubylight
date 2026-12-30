@@ -180,6 +180,8 @@ pub struct Host {
     /// stopped left, or one that needed a signed-in user's session left,
     /// which wait to be probed.
     packed_probe_pending: std::sync::atomic::AtomicU8,
+    /// Settings saves may check only these modes while a disconnected game is open.
+    packed_requested: std::sync::atomic::AtomicU8,
     /// Probes in a row that found the signed-in user's session not ready.
     packed_session_waits: std::sync::atomic::AtomicU8,
     /// Failed GPU checks have a shorter budget than sign-in waits.

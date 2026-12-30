@@ -445,7 +445,7 @@ impl Host {
         }
         let host = self.clone();
         std::thread::spawn(move || {
-            if host.wait_until_idle("encoder") {
+            if host.wait_until_idle("encoder", || true) {
                 host.probe_codecs();
             }
         });
@@ -460,31 +460,33 @@ impl Host {
         ) || !self.sessions.lock().unwrap().idle()
     }
 
-    /// Sign-in, a launch and a game take precedence. An interrupted
+    /// Sign-in and a launch take precedence. Only a check the player
+    /// requested can run with a game open after disconnect. An interrupted
     /// attempt does not use a retry. The callback sees the last attempt
     /// so only a lasting failure needs a warning.
     pub(crate) fn optional_check(
         &self,
         name: &str,
+        requested: bool,
         mut failures: u8,
         current: impl Fn() -> bool,
         mut check: impl FnMut(&dyn Fn() -> bool, bool) -> bool,
     ) {
         while current() && !crate::win_bridge::hardware_stopped() {
-            if failures > 0 || !self.probe_session_ready() {
+            if failures > 0 || !self.probe_session_ready(requested) {
                 let delay = failures
                     .checked_sub(1)
                     .and_then(CodecRetry::partial_delay)
                     .unwrap_or_default();
                 #[cfg(test)]
                 let delay = delay.min(PROBE_POLL);
-                if !self.wait_for_session(delay, name) || !current() {
+                if !self.wait_for_session(delay, name, || requested) || !current() {
                     return;
                 }
             }
             let _probe = self.optional_probe.lock().unwrap();
             let stop = || {
-                self.optional_probe_busy() || !current() || crate::win_bridge::hardware_stopped()
+                self.check_blocked(requested) || !current() || crate::win_bridge::hardware_stopped()
             };
             if stop() {
                 if self.stop.load(std::sync::atomic::Ordering::Acquire) {
@@ -522,6 +524,30 @@ impl Host {
         self.optional_probe_idle() != Some(true)
     }
 
+    pub(super) fn check_blocked(&self, requested: bool) -> bool {
+        if requested {
+            self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming()
+        } else {
+            self.optional_probe_busy()
+        }
+    }
+
+    /// Serverinfo reads current_app too. Give a short read time to finish,
+    /// but check for a launch at every step and never wait for the lock itself.
+    pub(super) fn rehearsal_stop(&self, mut pause: impl FnMut()) -> bool {
+        for attempt in 0..=4 {
+            if crate::win_bridge::hardware_stopped() {
+                return true;
+            }
+            match self.optional_probe_idle() {
+                Some(idle) => return !idle,
+                None if attempt < 4 => pause(),
+                None => return true,
+            }
+        }
+        true
+    }
+
     /// Makes a stream's encoder once, after a quiet spell, so that the driver has
     /// loaded and compiled what the first stream needs before anyone presses Play
     /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
@@ -536,17 +562,14 @@ impl Host {
         {
             return;
         }
-        let stop = || self.optional_probe_busy() || crate::win_bridge::hardware_stopped();
+        let stop = || self.rehearsal_stop(|| std::thread::sleep(Duration::from_millis(1)));
         // A launch during the grace period cancels this one-shot rehearsal.
         #[cfg(windows)]
         {
-            let mut since = Instant::now();
-            loop {
-                match self.optional_probe_idle() {
-                    Some(false) => return,
-                    None => since = Instant::now(),
-                    Some(true) if since.elapsed() >= PROBE_IDLE => break,
-                    Some(true) => {}
+            let since = Instant::now();
+            while since.elapsed() < PROBE_IDLE {
+                if stop() {
+                    return;
                 }
                 std::thread::sleep(PROBE_POLL);
             }
@@ -728,7 +751,7 @@ impl Host {
                     host.codecs.load(Ordering::Acquire) & bit != 0
                         && host.encoder_mb_rates[codec].load(Ordering::Acquire) == 0
                 };
-                host.optional_check("VideoToolbox speed", 1, needed, |stop, last| {
+                host.optional_check("VideoToolbox speed", false, 1, needed, |stop, last| {
                     let rate = butterpollo_win_graphics::encoder::Encoder::measure_codec(
                         codec as u8,
                         &host.directory,
@@ -1208,7 +1231,7 @@ impl Host {
     /// Wait until a user is signed in, the startup probe has finished and no
     /// stream has run or started for `PROBE_IDLE`: a client that reconnects
     /// at once finds the encoder free. False when the host is stopping.
-    fn wait_until_idle(&self, probe: &str) -> bool {
+    fn wait_until_idle(&self, probe: &str, requested: impl Fn() -> bool) -> bool {
         use std::sync::atomic::Ordering;
         let mut idle_since = None;
         let mut waiting = false;
@@ -1216,7 +1239,8 @@ impl Host {
             if self.stop.load(Ordering::Acquire) {
                 return false;
             }
-            if !self.probing_codecs.load(Ordering::Acquire) && self.probe_session_ready() {
+            if !self.probing_codecs.load(Ordering::Acquire) && self.probe_session_ready(requested())
+            {
                 if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE {
                     return true;
                 }
@@ -1235,15 +1259,20 @@ impl Host {
 
     /// A user is signed in, and no stream runs or is being launched: a
     /// launch asks for a probe, which must wait until its stream has ended.
-    pub(crate) fn probe_session_ready(&self) -> bool {
+    pub(crate) fn probe_session_ready(&self, requested: bool) -> bool {
         !(butterpollo_win_io::process::is_system()
             && !butterpollo_win_io::process::user_signed_in())
-            && !self.optional_probe_busy()
+            && !self.check_blocked(requested)
     }
 
     /// Wait `delay`, then until a user is signed in and no stream has run or
     /// started for `PROBE_IDLE`. False when the host is stopping.
-    pub(super) fn wait_for_session(&self, delay: Duration, probe: &str) -> bool {
+    pub(super) fn wait_for_session(
+        &self,
+        delay: Duration,
+        probe: &str,
+        requested: impl Fn() -> bool,
+    ) -> bool {
         use std::sync::atomic::Ordering;
         let until = Instant::now() + delay;
         while Instant::now() < until {
@@ -1253,7 +1282,7 @@ impl Host {
             std::thread::sleep(PROBE_POLL);
         }
         // Wait for a sign-in, and leave the GPU to a running stream.
-        self.wait_until_idle(probe)
+        self.wait_until_idle(probe, requested)
     }
 
     /// Probe PyroWave again after a probe that failed: it must not stay away
@@ -1289,7 +1318,7 @@ impl Host {
                 return attempts;
             }
             let ready = match soon {
-                Some(delay) => self.wait_for_session(delay, "PyroWave"),
+                Some(delay) => self.wait_for_session(delay, "PyroWave", || false),
                 None => self.wait_for_pyrowave_again(),
             };
             // Another check may have found it while this one waited.
@@ -1353,7 +1382,7 @@ impl Host {
             {
                 idle_since = None;
             } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE
-                && self.probe_session_ready()
+                && self.probe_session_ready(false)
                 && self.pyrowave_gate.due(Instant::now())
             {
                 return true;

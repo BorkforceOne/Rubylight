@@ -24,7 +24,7 @@ const PROBE_PREFIX: &str = "NVIDIA-PROBE ";
 /// Keep the initial result, including partial support. A sign-in wait
 /// or a retry must not keep the component job busy or revive a component
 /// that the user removed or replaced while the retry was waiting.
-pub(crate) fn probe(h: &Shared) {
+pub(crate) fn probe(h: &Shared, requested: bool) {
     use butterpollo_win_graphics::nvidia_enhance::component;
     let Some(installed) = component() else { return };
     let weak = Arc::downgrade(&installed.hold);
@@ -68,7 +68,8 @@ pub(crate) fn probe(h: &Shared) {
         );
         saved.is_empty()
     };
-    let stop = || !current() || !h.probe_session_ready() || crate::win_bridge::hardware_stopped();
+    let stop =
+        || !current() || !h.probe_session_ready(requested) || crate::win_bridge::hardware_stopped();
     let mut failures = 0;
     if !stop() {
         if check(h, &stop, false) {
@@ -80,6 +81,7 @@ pub(crate) fn probe(h: &Shared) {
     std::thread::spawn(move || {
         host.optional_check(
             "NVIDIA image enhancements",
+            requested,
             failures,
             current,
             |stop, last| check(&host, stop, last),

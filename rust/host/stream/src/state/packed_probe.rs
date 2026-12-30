@@ -149,6 +149,7 @@ impl Host {
             );
             return;
         }
+        self.packed_requested.fetch_or(new, Ordering::AcqRel);
         self.packed_probe_pending.fetch_or(new, Ordering::AcqRel);
         self.start_packed_probe(probe);
     }
@@ -179,7 +180,9 @@ impl Host {
                         .unwrap_or_default();
                     #[cfg(any(test, feature = "test-support"))]
                     let retry = retry.min(PACKED_SESSION_RETRY);
-                    if !h.wait_for_session(delay.max(retry), "packed 4:4:4") {
+                    if !h.wait_for_session(delay.max(retry), "packed 4:4:4", || {
+                        h.packed_requested.load(Ordering::Acquire) != 0
+                    }) {
                         h.packed_reprobing.store(false, Ordering::Release);
                         return;
                     }
@@ -220,10 +223,18 @@ impl Host {
     pub(super) fn reprobe_packed_modes(&self, probe: PackedProbe) -> bool {
         use std::sync::atomic::Ordering;
         let _probe = self.optional_probe.lock().unwrap();
-        let pending = self.packed_probe_pending.swap(0, Ordering::AcqRel);
+        let mut pending = self.packed_probe_pending.swap(0, Ordering::AcqRel);
+        let requested = self.packed_requested.fetch_and(!pending, Ordering::AcqRel) & pending;
+        // A save can arrive while a background retry is already waiting.
+        // Leave unrelated modes pending until the game ends.
+        if requested != 0 && self.optional_probe_busy() {
+            self.packed_probe_pending
+                .fetch_or(pending & !requested, Ordering::AcqRel);
+            pending = requested;
+        }
         let mut config = self.config.read().unwrap().clone();
         config.values.remove("amd_ltr_frames");
-        let busy = || self.optional_probe_busy();
+        let busy = || self.check_blocked(requested == pending);
         let live = || packed_modes_allowed(&self.config.read().unwrap());
         let codecs = self.codecs.load(Ordering::Acquire);
         let offerable = packed_modes_offerable(&config, codecs);
@@ -244,6 +255,8 @@ impl Host {
                 true
             }
             None => {
+                self.packed_requested
+                    .fetch_or(modes & requested, Ordering::AcqRel);
                 self.packed_probe_pending.fetch_or(modes, Ordering::AcqRel);
                 tracing::info!(
                     "packed 4:4:4 probe stopped for a stream; it runs again once no stream runs"

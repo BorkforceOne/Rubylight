@@ -482,11 +482,20 @@ fn a_transient_driver_failure_retries_only_the_missing_packed_mode() {
     // Disconnecting leaves Desktop as current_app. Only the live stream
     // should defer the remaining check.
     let desktop = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
-    let running = crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+    let running =
+        crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
     *f.host.current_app.lock().unwrap() = Some(running);
-    let stream = f.session(f.client(u32::MAX), butterpollo_session::session::Role::Stream);
+    let stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
     assert!(f.host.optional_probe_busy());
-    f.host.sessions.lock().unwrap().active.remove(&stream.launch.id);
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&stream.launch.id);
     assert!(!f.host.optional_probe_busy());
     assert!(f.host.reprobe_packed_modes(probe));
     assert_eq!(offered(&f), rubylight_protocol::packed444::ALL_MODES);
@@ -525,6 +534,7 @@ fn optional_checks_yield_to_launch_and_bound_persistent_errors() {
     let mut attempts = Vec::new();
     f.host.optional_check(
         "test",
+        false,
         0,
         || true,
         |stop, last| {
@@ -534,11 +544,17 @@ fn optional_checks_yield_to_launch_and_bound_persistent_errors() {
         },
     );
     assert_eq!(attempts, [false, false, false, true]);
-    f.host
-        .optional_check("removed", 0, || false, |_, _| panic!("removed component"));
+    f.host.optional_check(
+        "removed",
+        false,
+        0,
+        || false,
+        |_, _| panic!("removed component"),
+    );
     let mut recovered = 0;
     f.host.optional_check(
         "speed",
+        false,
         1,
         || true,
         |_, _| {
@@ -547,4 +563,79 @@ fn optional_checks_yield_to_launch_and_bound_persistent_errors() {
         },
     );
     assert_eq!(recovered, 1);
+}
+
+#[test]
+fn an_open_game_only_allows_the_checks_the_player_requested_after_disconnect() {
+    fn probe(_: &Config, stream: &Negotiated, stop: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        assert_eq!(stream.codec, 1, "the background AV1 retry must wait");
+        assert!(!stop());
+        Ok(())
+    }
+    let f = off();
+    let h = &f.host;
+    let app = serde_json::from_value(serde_json::json!({"name":"Game"})).unwrap();
+    let mut game = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    game.mark_launching();
+    *h.current_app.lock().unwrap() = Some(game);
+    h.probing_codecs.store(false, Ordering::Release);
+    h.codecs.store(CODECS, Ordering::Release);
+    assert!(!h.probe_session_ready(false));
+    assert!(h.probe_session_ready(true));
+    let live = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    assert!(!h.probe_session_ready(true));
+    h.sessions.lock().unwrap().active.remove(&live.launch.id);
+    // An earlier driver retry may already be asleep with the game open.
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("av1_mode".into(), "0".into());
+    h.packed_probe_pending
+        .store(mode_bit(2, false), Ordering::Release);
+    h.start_packed_probe(probe);
+    save(&f, "hevc_mode", "0", probe);
+    until("the save probes HEVC with the game open", || {
+        offered(&f) == mode_bit(1, false) | mode_bit(1, true)
+    });
+    assert_eq!(
+        h.packed_probe_pending.load(Ordering::Acquire),
+        mode_bit(2, false)
+    );
+    let mut checked = false;
+    h.optional_check(
+        "installed component",
+        true,
+        0,
+        || true,
+        |stop, _| {
+            assert!(!stop());
+            checked = true;
+            true
+        },
+    );
+    assert!(checked);
+    h.stop.store(true, Ordering::Release);
+}
+
+#[test]
+fn rehearsal_rechecks_a_contended_app_but_never_waits_through_a_launch() {
+    let f = off();
+    let h = &f.host;
+    let mut read = Some(h.current_app.lock().unwrap());
+    assert!(!h.rehearsal_stop(|| drop(read.take())));
+    assert!(read.is_none());
+    let _read = h.current_app.lock().unwrap();
+    let mut waits = 0;
+    assert!(h.rehearsal_stop(|| waits += 1));
+    assert_eq!(waits, 4);
+    let mut launch = None;
+    assert!(h.rehearsal_stop(|| {
+        assert!(launch.is_none());
+        launch = Some(h.launch_transition.lock().unwrap());
+    }));
+    assert!(launch.is_some());
 }
