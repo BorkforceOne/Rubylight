@@ -75,7 +75,7 @@ In Nightjar, open the **Control Center** for common actions. **More** opens the 
 | --- | --- |
 | **Leave** | Your stream stops. The game normally keeps running on the PC so you can return. **More → Power → Leave and restore PC** also gives the PC its screen and sound back on supported hosts. |
 | **Pause** | The PC pauses the game’s processes. Choose **Resume game** to carry on. |
-| **Quit game** | Closes the game on the PC. Save first. Your device needs [Host control](#devices-and-permissions) and **Launch apps**. |
+| **Quit game** | Closes the game on the PC. Save first. Your device needs [Host control](#devices-and-permissions) and **Launch apps**, and only the device that started the game or took it over can quit it. |
 
 **Switch apps on Android.** During a single-screen game you can switch apps for up to two minutes without picture-in-picture. Video still uses data. Audio, microphone, input and clipboard sync pause. Return from Recents or tap the stream notification. Locking the screen, using the app PIN, a second display or USB forwarding can end the connection sooner.
 
