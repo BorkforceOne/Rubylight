@@ -8,11 +8,11 @@ and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
 | Works | Not yet |
 | --- | --- |
 | H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder | HDR and 10-bit, PyroWave. AV1 needs a Mac that can encode it, which the M6 can't |
-| A virtual display in your device's own size and refresh rate | Hiding the picture from the Mac's own screen |
-| Sound in stereo, with the Mac's speakers muted meanwhile | Surround, sound of one game only, microphone |
+| A virtual display in your device's own size and refresh rate, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
+| System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
-| Steam, Epic, GOG and local games in the library | Work, clips, streams to a browser, updates, power controls |
+| Steam, Epic, GOG and local games in the library | Work, clips, streams to a browser, updates |
 
 ## Build and start
 
@@ -53,6 +53,39 @@ field are on it. Your own arrangement returns when the stream ends.
 Sound plays on your device and the Mac is quiet. The Mac can't mute most monitors and TVs: Rubylight
 then moves sound to the Mac's own speakers, muted, and back to the monitor after the stream. To hear it
 in both places, turn on **Keep PC audio playing**.
+
+**Game only** sends sound from the launched application. A game that plays sound in a separate
+helper may be silent. Other apps stay out of the stream even while the game starts or exits.
+
+With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**.
+Click a black screen to dismiss it. The windows disappear when the stream or host ends. The
+curtain is a visual cover, not a screen lock. It cannot cover the physical display being captured,
+a mirrored copy, or system screens such as the login window.
+
+## Clipboard and input
+
+Allow clipboard sharing only for trusted devices. macOS can ask for pasteboard access the first
+time. For automatic sharing, allow access in System Settings. If access is set to Ask or Deny,
+Rubylight skips background reads. A Mac can share plain text, PNG images and local files. Images
+and files also need their own settings and permissions. Items marked as concealed or transient by
+a password manager are skipped. Unmarked passwords look like ordinary text.
+
+Windows keys act as Command, Alt as Option and Ctrl as Control. Client layout reports support US,
+US International, UK, German and French AZERTY positions. Select the corresponding input source on
+the Mac to type the expected characters. The host also passes relative mouse movement, horizontal
+and vertical scrolling, volume, play/pause and track changes. Touch and pen act as a pointer.
+Mac apps expecting native multitouch contacts or a tablet with pressure need a local device.
+
+## Power
+
+Use the console to lock, sleep, restart or shut down the Mac. A paired client needs power
+permission for power requests. To lock from a keyboard, send Control–Command–Q. Lock needs
+Accessibility. Restart and shutdown go through the Mac's login service and can be refused by
+macOS or cancelled by an open application. Rubylight never asks for an administrator password.
+
+For network wake, choose **Wake for network access** in Battery or Energy settings. Support
+depends on the Mac, its power source and network adapter. This setting does not start a Mac
+that is shut down.
 
 ## Controllers
 
