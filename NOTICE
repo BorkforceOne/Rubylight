@@ -15,7 +15,8 @@ in GameMenuActions.java and ui/{StreamMenu,ControlCenterFavorites}.java
 {MediaCodecDecoderRenderer,MediaCodecHdrControl,MediaCodecSession,MediaCodecVulkanHelper}.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
-2026-12-30 — Nightjar updated Balanced output timing in
+2026-12-30 — Nightjar updated Balanced output timing and its check of the
+screen's real rate in
 client/app/src/main/java/com/limelight/binding/video/MediaCodecVsyncPacer.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
