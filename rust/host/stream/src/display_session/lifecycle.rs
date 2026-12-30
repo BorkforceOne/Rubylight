@@ -243,12 +243,36 @@ impl Ready {
                     if needs_work {
                         butterpollo_win_io::input::keep_on_input_desktop();
                     }
-                    let mut prepared = worker_state.lock().unwrap();
-                    let result = if needs_work {
-                        prepared.feed(active)
+                    // Even a paused heartbeat may need a new driver handle.
+                    // Do the native wait outside both the session and display locks.
+                    #[cfg(windows)]
+                    let check = if needs_work {
+                        let run = worker_state
+                            .lock()
+                            .unwrap()
+                            .display
+                            .as_ref()
+                            .and_then(|guard| guard.lease_check(active, false));
+                        run.map(|run| run())
                     } else {
-                        Ok(())
+                        None
                     };
+                    let mut prepared = worker_state.lock().unwrap();
+                    let result =
+                        if needs_work && active == (worker_active.load(Ordering::Acquire) != 0) {
+                            #[cfg(windows)]
+                            let renewed = match (check, prepared.display.as_mut()) {
+                                (Some(answer), Some(guard)) => {
+                                    answer.and_then(|check| guard.finish_heartbeat(active, check))
+                                }
+                                _ => Ok(()),
+                            };
+                            #[cfg(not(windows))]
+                            let renewed: Result<()> = Ok(());
+                            renewed.and_then(|_| prepared.feed(active))
+                        } else {
+                            Ok(())
+                        };
                     if let Some(to) = taken {
                         let followed = prepared.follow_shape(to);
                         prepared.mode_report.followed(&followed);
@@ -460,7 +484,7 @@ impl Ready {
                         .settled_state()
                         .display
                         .as_ref()
-                        .and_then(Guard::resume_check);
+                        .and_then(|guard| guard.lease_check(true, true));
                     check.map(|run| run()).transpose()?
                 };
                 let mut prepared = self.settled_state();

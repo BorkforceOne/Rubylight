@@ -591,15 +591,23 @@ impl VirtualDisplay {
         self.last_renew = Instant::now();
         renewal::renew(self.driver.clone(), self.id)
     }
+    pub(super) fn renewal_due(&self, active: bool) -> bool {
+        let last = if active {
+            self.last_feed
+        } else {
+            self.last_renew
+        };
+        last.elapsed() >= Duration::from_secs(1)
+    }
     /// Keep a paused game's driver lease alive without changing the desktop.
     pub(super) fn keep_alive(&mut self) -> Result<()> {
-        if self.last_renew.elapsed() >= Duration::from_secs(1) {
+        if self.renewal_due(false) {
             self.maintain(false, None)?;
         }
         Ok(())
     }
     pub fn feed(&mut self) -> Result<()> {
-        if self.last_feed.elapsed() >= Duration::from_secs(1) {
+        if self.renewal_due(true) {
             self.maintain(true, None)?;
         }
         Ok(())

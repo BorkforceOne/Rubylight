@@ -961,10 +961,28 @@ impl Guard {
     }
     /// Snapshot only the driver handle. The caller releases its prepared
     /// state before running this check, then validates the answer on return.
-    pub fn resume_check(
+    pub fn lease_check(
         &self,
+        active: bool,
+        force: bool,
     ) -> Option<impl FnOnce() -> Result<super::super::virtual_display::Renewal> + use<>> {
-        Some(crate::lock_unpoisoned(self.virtual_display.as_ref()?).check_lease(true))
+        let display = crate::lock_unpoisoned(self.virtual_display.as_ref()?);
+        (force || display.renewal_due(active)).then(|| display.check_lease(active))
+    }
+
+    pub fn finish_heartbeat(
+        &mut self,
+        active: bool,
+        check: super::super::virtual_display::Renewal,
+    ) -> Result<()> {
+        let Some(display) = &self.virtual_display else {
+            return Ok(());
+        };
+        let mut display = crate::lock_unpoisoned(display);
+        if display.renewal_due(active) {
+            display.maintain(active, Some(check))?;
+        }
+        Ok(())
     }
 
     pub fn warm_renewed(&mut self, check: &super::super::virtual_display::Renewal) -> bool {
