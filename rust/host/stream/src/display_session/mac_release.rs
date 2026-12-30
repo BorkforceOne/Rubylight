@@ -2,6 +2,16 @@
 //! Wait on the launch worker only, never on the owner thread that processes releases.
 use std::time::{Duration, Instant};
 
+/// A retained game still needs its display. Never take a lease away from a player.
+#[cfg(target_os = "macos")]
+pub(super) fn game_keeps(h: &crate::state::Shared, id: &str) -> bool {
+    h.app_display
+        .lock()
+        .unwrap()
+        .values()
+        .any(|(lease, _)| lease.display_identity() == Some(id))
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn before_create(
     h: &crate::state::Shared,
@@ -10,14 +20,8 @@ pub(super) fn before_create(
     stop: &super::Stop,
 ) -> anyhow::Result<()> {
     use butterpollo_win_display::display::joinable_mode;
-    // A retained game still needs its display. Let the owner apply the normal sharing
-    // rules immediately, as for a matching mode. Never take a lease away from a player.
-    if h.app_display
-        .lock()
-        .unwrap()
-        .values()
-        .any(|(lease, _)| lease.display_identity() == Some(id))
-    {
+    // Let the owner apply the normal sharing rules immediately, as for a matching mode.
+    if game_keeps(h, id) {
         return Ok(());
     }
     let started = Instant::now();

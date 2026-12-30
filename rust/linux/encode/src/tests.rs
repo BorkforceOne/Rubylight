@@ -1398,6 +1398,28 @@ fn sleep_retires_old_devices_but_a_fresh_failure_still_stops_the_card() {
 }
 
 #[test]
+fn the_chosen_gpu_priority_reaches_the_worker_and_the_next_device() {
+    unsafe extern "C" {
+        fn rl_priority_enabled() -> i32;
+        fn rl_priority_worker() -> i32;
+        fn rl_test_priority_change() -> i32;
+    }
+    for (choice, own, worker) in [
+        (GpuPriority::Automatic, 0, 1),
+        (GpuPriority::Normal, 0, 0),
+        (GpuPriority::High, 1, 1),
+        (GpuPriority::Automatic, 0, 1),
+    ] {
+        set_gpu_priority(choice);
+        // SAFETY: both read one number and the environment.
+        let answered = unsafe { (rl_priority_enabled(), rl_priority_worker()) };
+        assert_eq!(answered, (own, worker), "{choice:?}");
+    }
+    // SAFETY: synthetic AVBufferRefs, no driver calls or shared device slots.
+    assert_eq!(unsafe { rl_test_priority_change() }, 1);
+}
+
+#[test]
 fn one_device_open_covers_overlapping_launch_and_stream() {
     unsafe extern "C" {
         fn rl_test_warm_sharing(count: u32) -> i32;

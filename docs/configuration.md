@@ -1090,6 +1090,10 @@ The default is off. A device can choose its own default. On a game, **Always** o
 both defaults. Desktop and entries without a game command keep using the desktop, except for the
 built-in Steam Big Picture entry, which can run Steam’s controller interface in the private display.
 
+**Gamescope to use** (`gamescope_provider`) is `auto` by default: Rubylight’s own Gamescope when it is
+installed, otherwise the system’s. Choose `system` if a game has trouble with Rubylight’s. It counts from
+the next game start.
+
 With `gamescope_close_steam = true`, a private Steam game can ask the desktop’s Steam to exit.
 Steam must be signed in, with no game or download running, and the PC idle for five minutes.
 If the host cannot verify that or Steam stays open for 30 seconds, close Steam yourself before
@@ -1497,6 +1501,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Encoder: Prepare Intel pictures beside the game | `quicksync_d3d12_conversion` | `false` | Converts pictures for Quick Sync apart from the game's graphics work. See [Conversion beside the game](quick-sync.md#conversion-beside-the-game). |
 | Encoder: Graphics card device ID | `adapter_pnp_id` | empty | Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name. |
 | Encoder: High GPU priority for capture | `capture_gpu_priority` | `true` | Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed. |
+| Encoder: GPU priority of the stream | `stream_gpu_priority` | `auto` (Automatic) | Linux: lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more. It counts from the next stream. See [Linux setup](linux.md#picture-and-latency). |
 | Capture: Capture target | `capture_window` | `display` (Entire display) | Stream the whole display, only the launched app's window, or the window while focused and the display in the background (`window_focus`). See [The app's window in place of a display](#the-apps-window-in-place-of-a-display). |
 | Capture: Window capture area | `capture_window_frame` | `full` (Full window) | Capture the full window including borders, or only the inner client content. |
 | Capture: When app window closes | `capture_window_closed` | `display` (Show display) | Action when a captured app window closes for more than 5 seconds. The stream always ends when the process exits. |
@@ -1622,6 +1627,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | App behavior: Pause games | `quick_suspend` | `off` (Off) | Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected. |
 | App behavior: Launch curtain | `launch_curtain` | `false` | Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front. |
 | App behavior: Run games in a private Gamescope display | `gamescope` | `false` | Leave the desktop free while you play at the streaming device’s resolution. Requires Gamescope, PipeWire and libei, and a launcher that can run in the private display. |
+| App behavior: Gamescope to use | `gamescope_provider` | `auto` (Automatic) | Automatic uses Rubylight’s own Gamescope when it is installed, for HDR and even frame timing. Choose the system’s if a game has trouble with it. |
 | App behavior: Close idle Steam before a Gamescope game | `gamescope_close_steam` | `false` | Ask Steam to exit so the private display can start it. Leave off to keep Steam open on the desktop. |
 | App behavior: Steam profile for Gamescope | `gamescope_steam_profile` | empty | Give private Steam games their own sign-in and downloads, separate from the desktop. Enter a profile name to use native Steam with Bubblewrap, or leave blank for the desktop account. Controllers can affect both games. |
 | App behavior: Open Steam Big Picture for Steam games | `steam_big_picture` | `false` | Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam. |

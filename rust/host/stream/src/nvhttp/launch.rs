@@ -340,6 +340,7 @@ fn start_received(
         _started: h.launch_started(&client.uuid),
         _transition: transition,
     });
+    let own_gpu = crate::stream::first_picture::OwnGpu::before();
     // Whatever refuses this launch below, a press of Continue here it was for ends with it.
     let attempt = crate::continue_here::Attempt::new(
         &h,
@@ -540,10 +541,8 @@ fn start_received(
     })();
     if result.is_ok() {
         attempt.succeeded();
-    } else if turn.is_some() {
-        // No stream follows that would take them. Without the turn they
-        // belong to a later launch.
-        butterpollo_win_graphics::capture::prepared::release();
+    } else {
+        own_gpu.failed(turn.is_some());
     }
     timing.0.mark("reply");
     tracing::info!(
@@ -1189,6 +1188,7 @@ pub fn launch_webrtc(
         _started: h.launch_started(&request.client.uuid),
         _transition: transition,
     });
+    let own_gpu = crate::stream::first_picture::OwnGpu::before();
     let attempt = crate::continue_here::Attempt::new(h, &request.client.uuid, true);
     let outcome = (|| -> Result<Launch> {
         check_streaming_session(h, "launch_request")?;
@@ -1316,7 +1316,7 @@ pub fn launch_webrtc(
     if outcome.is_ok() {
         attempt.succeeded();
     } else {
-        butterpollo_win_graphics::capture::prepared::release();
+        own_gpu.failed(turn.is_some());
     }
     outcome.map_err(|error| match error.downcast_ref::<LaunchFailure>() {
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,

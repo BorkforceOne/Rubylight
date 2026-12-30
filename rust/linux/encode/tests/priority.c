@@ -106,6 +106,30 @@ static struct rl_worker *start(void)
 	return start_as(64);
 }
 
+/* The setting decides until the variable names a priority itself. */
+static void setting_and_variable(void)
+{
+	static const struct { const char *variable; int setting, high, worker, by_setting; } cases[] = {
+		{ NULL, RL_PRIORITY_AUTO, 0, 1, 0 },
+		{ NULL, RL_PRIORITY_NORMAL, 0, 0, 0 },
+		{ NULL, RL_PRIORITY_HIGH, 1, 1, 1 },
+		{ "", RL_PRIORITY_NORMAL, 0, 0, 0 },
+		{ "high", RL_PRIORITY_NORMAL, 1, 1, 0 },
+		{ "normal", RL_PRIORITY_HIGH, 0, 0, 0 },
+		{ "auto", RL_PRIORITY_HIGH, 0, 1, 0 },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		if (cases[i].variable) assert(!setenv("RUBYLIGHT_GPU_PRIORITY", cases[i].variable, 1));
+		else assert(!unsetenv("RUBYLIGHT_GPU_PRIORITY"));
+		rl_priority_set(cases[i].setting);
+		assert(rl_priority_enabled() == cases[i].high);
+		assert(rl_priority_worker() == cases[i].worker);
+		assert(rl_priority_chosen_high() == cases[i].by_setting);
+	}
+	unsetenv("RUBYLIGHT_GPU_PRIORITY");
+	rl_priority_set(RL_PRIORITY_AUTO);
+}
+
 /* A picture the compositor never finishes costs the wait, not the worker. */
 static void undrawn(struct rl_worker **w)
 {
@@ -150,6 +174,7 @@ int main(int argc, char **argv)
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 34, 100) && defined(VK_KHR_global_priority)
 	denied();
 #endif
+	setting_and_variable();
 	path = "/nonexistent/rubylight-encode-worker";
 	assert(!start());
 	path = "/proc/self/exe";

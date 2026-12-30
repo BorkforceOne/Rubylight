@@ -569,7 +569,7 @@ struct shared_device {
 	AVBufferRef *vulkan;
 	unsigned card, users;
 	long last_use;
-	int watching, managed;
+	int watching, managed, high; /* high: the setting asked for it when this was opened */
 };
 
 /* Called under opening. A session still owns this device between encoders.
@@ -715,13 +715,13 @@ static int drm_input(struct rl_av *e, const struct rl_dmabuf *image, enum AVPixe
 static int acquire_vulkan(struct shared_device *slot, struct rl_av *e,
                           int (*create)(struct rl_av *))
 {
-	int ret = 0;
+	int ret = 0, high = rl_priority_chosen_high();
 	AVBufferRef *previous = NULL;
 	if (!slot) return create(e);
 	pthread_mutex_lock(&slot->opening);
 	if (rl_gpu_failed(e->card)) {
 		ret = AVERROR(EIO);
-	} else if (slot->vulkan && slot->card == e->card) {
+	} else if (slot->vulkan && slot->card == e->card && slot->high == high) {
 		e->vulkan = av_buffer_ref(slot->vulkan);
 		if (!e->vulkan) ret = AVERROR(ENOMEM);
 	} else {
@@ -730,6 +730,7 @@ static int acquire_vulkan(struct shared_device *slot, struct rl_av *e,
 		slot->vulkan = NULL;
 		slot->users = 0;
 		slot->card = e->card;
+		slot->high = high;
 		ret = create(e);
 		if (ret >= 0) slot->vulkan = av_buffer_ref(e->vulkan);
 	}
@@ -1720,6 +1721,29 @@ int rl_test_vulkan_lifetime(void)
 	rl_gpu_set_idle(current.card, 0);
 	pthread_mutex_destroy(&slot.opening);
 	return !slot.vulkan && !slot.users;
+}
+
+/* A changed setting opens the next stream's device again. The running stream keeps its own. */
+int rl_test_priority_change(void)
+{
+	struct shared_device slot = { .opening = PTHREAD_MUTEX_INITIALIZER };
+	struct rl_av old = { .card = rl_gpu_node("renderD241") }, next = { .card = old.card },
+		     third = { .card = old.card };
+	if (acquire_vulkan(&slot, &old, fake_device)) return 0;
+	rl_priority_set(RL_PRIORITY_NORMAL); /* the device is the same as with Automatic */
+	if (acquire_vulkan(&slot, &next, fake_device) || next.vulkan->buffer != old.vulkan->buffer) return 0;
+	release_vulkan(&next);
+	rl_priority_set(RL_PRIORITY_HIGH);
+	if (acquire_vulkan(&slot, &next, fake_device) || next.vulkan->buffer == old.vulkan->buffer) return 0;
+	release_vulkan(&old);
+	if (slot.users != 1) return 0;
+	if (acquire_vulkan(&slot, &third, fake_device) || third.vulkan->buffer != next.vulkan->buffer) return 0;
+	release_vulkan(&third);
+	release_vulkan(&next);
+	rl_priority_set(RL_PRIORITY_AUTO);
+	av_buffer_unref(&slot.vulkan);
+	pthread_mutex_destroy(&slot.opening);
+	return !slot.users;
 }
 
 int rl_test_warm_sharing(unsigned count)

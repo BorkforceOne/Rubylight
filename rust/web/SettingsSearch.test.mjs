@@ -53,8 +53,12 @@ test('a phrase is named only where our own texts lack the word', () => {
   assert.equal(also('virtual display', 'virtual_display_mode'), undefined);
 });
 
-test('every search word belongs to a setting the console shows', () => {
-  for (const key of Object.keys(SEARCH_WORDS)) assert.ok(settings.has(key), key);
+test('every search word belongs to a setting the console shows, on Linux for its own', async () => {
+  const { linuxOnly, linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const { settings: video } = await server.ssrLoadModule('/src/lib/schema/video.ts');
+  const { settings: library } = await server.ssrLoadModule('/src/lib/schema/library.ts');
+  const linux = new Set(linuxSettings([...video, ...library]).map((setting) => setting.key));
+  for (const key of Object.keys(SEARCH_WORDS)) assert.ok(linuxOnly(key) ? linux.has(key) : settings.has(key), key);
 });
 
 test('explicit defaults save and can be reset when their presence changes the stream', async () => {

@@ -379,6 +379,23 @@ impl Card {
     }
 }
 
+/// Whose work the graphics card does first. `RUBYLIGHT_GPU_PRIORITY` overrides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum GpuPriority {
+    /// PyroWave goes before the game, in a worker of its own.
+    Automatic,
+    Normal,
+    /// The host's own Vulkan work as well, where the driver allows it.
+    High,
+}
+
+/// Counts for every encoder and device opened from here on.
+pub fn set_gpu_priority(priority: GpuPriority) {
+    // SAFETY: stores one number.
+    unsafe { ffi::rl_priority_set(priority as i32) }
+}
+
 /// Prepare conversion before the first picture. Idle devices stay warm for quick reconnects.
 pub fn prepare_vulkan(device: Option<&str>) -> Result<(), Error> {
     let device = device

@@ -34,7 +34,7 @@ pub struct Driver {
 static DRIVER: OnceLock<Driver> = OnceLock::new();
 /// [`driver_wanted`], 0 for none.
 static WANTED: AtomicU32 = AtomicU32::new(0);
-/// Told whenever the host reported.
+/// Told whenever the host reported, and when nothing is wanted from it any more.
 static REPORTED: Condvar = Condvar::new();
 /// The driver kept a game's start waiting for nothing; the next start does not wait.
 static SLOW: AtomicBool = AtomicBool::new(false);
@@ -90,7 +90,7 @@ fn waits(state: &State) -> bool {
 fn rtss(state: &State) -> Rtss {
     if state.pending_sign_in.is_some() {
         Rtss::WaitsForSignIn
-    } else if state.active == "rtss" {
+    } else if state.applying || state.active == "rtss" {
         Rtss::Owns
     } else if state.message.is_empty() {
         Rtss::Missing
@@ -121,9 +121,14 @@ pub(super) fn holds(state: &State) -> bool {
 /// Called on every change of the limiter's state.
 pub(super) fn sync(state: &State) {
     let now = wanted(state).unwrap_or(0);
-    if WANTED.swap(now, Ordering::AcqRel) != now
-        && let Some(driver) = DRIVER.get()
-    {
+    if WANTED.swap(now, Ordering::AcqRel) == now {
+        return;
+    }
+    if now == 0 {
+        // A game's start waits for an answer that no longer comes.
+        REPORTED.notify_all();
+    }
+    if let Some(driver) = DRIVER.get() {
         (driver.changed)();
     }
 }
@@ -133,6 +138,11 @@ pub fn held(policy: &Policy) -> Held {
     held_in(&state().lock().unwrap(), policy)
 }
 pub(super) fn held_in(state: &State, policy: &Policy) -> Held {
+    if state.applying
+        && let Some(owner) = &state.policy
+    {
+        return Held::by("rtss", owner.rate, "");
+    }
     if state.users > 0 && state.active == "rtss" {
         let follow = state.follow.as_ref();
         if follow.is_some_and(|follow| follow.standing_down) {
