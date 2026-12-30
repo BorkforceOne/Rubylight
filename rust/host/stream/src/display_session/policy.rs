@@ -28,6 +28,27 @@ pub(super) use machine::{
     resumed_profile,
 };
 
+/// A joined SDR viewer of a Windows virtual display takes the owner's
+/// picture as it is. With automatic HDR the converter supplies SDR, so the
+/// guest never asks Windows to turn HDR off. Still report an explicit mode
+/// that could not be applied or missing highlights for an HDR viewer.
+pub(super) fn joined_hdr_request(
+    config: &Config,
+    virtual_display: bool,
+    stream_hdr: bool,
+    requested: Option<bool>,
+) -> Option<bool> {
+    if cfg!(windows)
+        && virtual_display
+        && !stream_hdr
+        && config.get(butterpollo_config::config::HDR_OPTION, "auto") == "auto"
+    {
+        None
+    } else {
+        requested
+    }
+}
+
 /// Set on a WebRTC launch whose browser runs on this PC.
 pub(crate) const BROWSER_ON_THIS_PC: &str = "rlBrowserOnThisPc";
 /// Set on a launch that asks for the running game (`/resume`, the prompt's Stream

@@ -4,7 +4,7 @@
 use super::super::*;
 use std::sync::{
     Arc, Mutex, PoisonError, Weak,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -15,6 +15,8 @@ pub(in crate::stream) struct CaptureKey {
     /// may move to Desktop Duplication. An explicit method never shares its
     /// capture, or the fallback would move it behind the user's back.
     automatic: bool,
+    /// WGC and driver push follow the display's colour. Explicit
+    /// duplication still opens with the viewer's requested format order.
     hdr: bool,
     adapter: String,
     adapter_id: String,
@@ -59,7 +61,7 @@ impl CaptureKey {
             automatic: butterpollo_media_policy::capture_policy::automatic_capture(
                 config::capture_setting(config),
             ),
-            hdr,
+            hdr: hdr && !(cfg!(windows) && matches!(kind, "idd-push" | "wgc")),
             adapter: config::adapter_name(config).into(),
             adapter_id: config::adapter_pnp_id(config).into(),
             capture_window,
@@ -95,6 +97,9 @@ impl CaptureKey {
 /// [`super::Source`]. Holding weak refs ensures the capture worker never pins an exited
 /// stream's display lease alive while another consumer stays attached.
 pub(super) struct Targets {
+    /// A later HDR viewer needs HDR precision if the shared source falls
+    /// back to duplication. Keep it until teardown to avoid a second reopen.
+    pub(super) hdr_joined: AtomicBool,
     inner: Mutex<TargetsState>,
     attach_rev: AtomicU64,
 }
@@ -120,6 +125,7 @@ struct TargetsState {
 impl Targets {
     pub(super) fn new(prepared: &Arc<crate::display_session::Ready>) -> Self {
         Self {
+            hdr_joined: AtomicBool::new(false),
             inner: Mutex::new(TargetsState {
                 attached: vec![Arc::downgrade(prepared)],
                 last_capture: prepared.capture_target(),
@@ -485,6 +491,31 @@ impl CursorPolicyTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_hdr_viewers_share_native_windows_capture_only() {
+        let config = Config::default();
+        let key = |kind, hdr| CaptureKey::new(kind, "DISPLAY1", hdr, &config, "");
+        for kind in ["ddx", "dxgi", "dda"] {
+            assert_ne!(key(kind, true), key(kind, false));
+        }
+        for kind in ["idd-push", "wgc"] {
+            let sdr = key(kind, false);
+            assert_eq!(key(kind, true) == sdr, cfg!(windows));
+            assert!(!sdr.hdr);
+        }
+        // A driver channel can be armed but not disarmed while capturing.
+        for (kind, setting) in [
+            ("idd-push", "client_cursor=false"),
+            ("wgc", "wgc_cursor_capture=false"),
+        ] {
+            let other = Config::parse(setting).unwrap();
+            assert_ne!(
+                key(kind, true),
+                CaptureKey::new(kind, "DISPLAY1", false, &other, "")
+            );
+        }
+    }
 
     #[test]
     fn capture_key_separates_window_capture_and_window_targets_from_shared_display_streams() {
