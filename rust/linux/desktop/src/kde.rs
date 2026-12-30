@@ -4,7 +4,7 @@ mod direct;
 mod doctor;
 mod protocol;
 
-use crate::heads::{Change, Head, Mode};
+use crate::heads::{Head, Mode};
 use anyhow::Result;
 
 pub(crate) fn available() -> bool {
@@ -17,11 +17,11 @@ pub(crate) fn heads() -> Result<Vec<Head>> {
         doctor::heads()
     }
 }
-pub(crate) fn apply(changes: &[Change]) -> Result<()> {
+pub(crate) fn apply(plan: &crate::heads::Plan<'_>) -> Result<()> {
     if direct::available() {
-        direct::apply(changes)
+        direct::apply(plan)
     } else {
-        doctor::apply(changes)
+        doctor::apply(plan)
     }
 }
 /// Whether KWin is new enough to give its virtual displays another mode than the one they are

@@ -30,8 +30,8 @@ fn proxy() -> Result<Proxy<'static>> {
         "org.gnome.Mutter.DisplayConfig",
     )?)
 }
-fn state() -> Result<State> {
-    proxy()?
+fn state(proxy: &Proxy<'_>) -> Result<State> {
+    proxy
         .call("GetCurrentState", &())
         .context("asking GNOME for its displays")
 }
@@ -53,7 +53,7 @@ fn mode(mode: &MonitorMode) -> Mode {
     }
 }
 pub(crate) fn heads() -> Result<Vec<Head>> {
-    Ok(read(&state()?))
+    Ok(read(&state(&proxy()?)?))
 }
 fn read(state: &State) -> Vec<Head> {
     state
@@ -92,13 +92,13 @@ type NewMonitor<'a> = (String, String, HashMap<&'a str, Value<'a>>);
 type NewLogical<'a> = (i32, i32, f64, u32, bool, Vec<NewMonitor<'a>>);
 
 /// Mutter takes whole layouts: every display that stays on, changed or not.
-fn layout(state: &State, changes: &[Change]) -> Result<Vec<NewLogical<'static>>> {
+fn layout(state: &State, heads: &[Head], changes: &[Change]) -> Result<Vec<NewLogical<'static>>> {
     let new_primary = changes
         .iter()
         .find(|change| change.primary == Some(true))
         .map(|change| change.name.as_str());
     let mut result = vec![];
-    for (head, (_, modes, _)) in read(state).iter().zip(&state.1) {
+    for (head, (_, modes, _)) in heads.iter().zip(&state.1) {
         let none = Change::default();
         let change = changes
             .iter()
@@ -151,15 +151,20 @@ fn layout(state: &State, changes: &[Change]) -> Result<Vec<NewLogical<'static>>>
     }
     Ok(result)
 }
-pub(crate) fn apply(changes: &[Change]) -> Result<()> {
-    let state = state()?;
-    let layout = layout(&state, changes)?;
+pub(crate) fn apply(plan: &crate::heads::Plan<'_>) -> Result<()> {
+    let proxy = proxy()?;
+    let state = state(&proxy)?;
+    let heads = read(&state);
+    let changes = plan(&heads)?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let layout = layout(&state, &heads, &changes)?;
     // Method 1 is temporary: GNOME neither saves the layout nor asks the user to keep it.
-    let method = 1u32;
-    proxy()?
+    proxy
         .call::<_, _, ()>(
             "ApplyMonitorsConfig",
-            &(state.0, method, layout, HashMap::<&str, Value>::new()),
+            &(state.0, 1u32, layout, HashMap::<&str, Value>::new()),
         )
         .context("GNOME refused the display layout")
 }

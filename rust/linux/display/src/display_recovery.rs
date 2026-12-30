@@ -427,3 +427,6 @@ mod tests {
         assert!(!has_pending());
     }
 }
+
+#[cfg(test)]
+mod mutter;

@@ -3774,6 +3774,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "zbus",
 ]
 
 [[package]]

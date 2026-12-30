@@ -24,5 +24,8 @@ rubylight-linux-screencast = { path = "../screencast" }
 [dev-dependencies]
 tempfile = "3.23"
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 [lints]
 workspace = true

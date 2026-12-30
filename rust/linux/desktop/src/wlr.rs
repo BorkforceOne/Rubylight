@@ -38,6 +38,7 @@ struct State {
     modes: Vec<KnownMode>,
     serial: u32,
     published: Vec<Head>,
+    pending: bool,
     closed: bool,
 }
 impl State {
@@ -71,8 +72,14 @@ impl Watcher {
     fn with<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
         change(&mut self.0.state.lock().unwrap_or_else(PoisonError::into_inner))
     }
-    fn head(&self, proxy: &ZwlrOutputHeadV1, change: impl FnOnce(&mut KnownHead)) {
+    fn update(&self, change: impl FnOnce(&mut State)) {
         self.with(|state| {
+            state.pending = true;
+            change(state);
+        });
+    }
+    fn head(&self, proxy: &ZwlrOutputHeadV1, change: impl FnOnce(&mut KnownHead)) {
+        self.update(|state| {
             if let Some(known) = state.heads.iter_mut().find(|k| k.proxy == *proxy) {
                 change(known);
             }
@@ -110,7 +117,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for Watcher {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            zwlr_output_manager_v1::Event::Head { head } => this.with(|state| {
+            zwlr_output_manager_v1::Event::Head { head } => this.update(|state| {
                 state.heads.push(KnownHead {
                     proxy: head,
                     head: Head {
@@ -123,6 +130,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for Watcher {
             }),
             zwlr_output_manager_v1::Event::Done { serial } => {
                 this.with(|state| {
+                    state.pending = false;
                     state.serial = serial;
                     state.published = state.read();
                 });
@@ -147,7 +155,7 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for Watcher {
     ) {
         use zwlr_output_head_v1::Event;
         if matches!(event, Event::Finished) {
-            this.with(|state| state.heads.retain(|known| known.proxy != *proxy));
+            this.update(|state| state.heads.retain(|known| known.proxy != *proxy));
             if proxy.version() >= 3 {
                 proxy.release();
             }
@@ -187,7 +195,7 @@ impl Dispatch<ZwlrOutputModeV1, ()> for Watcher {
         _: &QueueHandle<Self>,
     ) {
         use zwlr_output_mode_v1::Event;
-        this.with(|state| {
+        this.update(|state| {
             if matches!(event, Event::Finished) {
                 state.modes.retain(|known| known.proxy != *proxy);
                 for head in &mut state.heads {
@@ -309,14 +317,30 @@ pub(crate) fn heads() -> Result<Vec<Head>> {
         .published
         .clone())
 }
-pub(crate) fn apply(changes: &[Change]) -> Result<()> {
+pub(crate) fn apply(plan: &crate::heads::Plan<'_>) -> Result<()> {
     let link = link()?;
     // A display that comes or goes meanwhile outdates the configuration.
     for _ in 0..4 {
         let (done, outcome) = mpsc::channel();
-        let serial = {
+        let (serial, changes) = {
             let state = link.shared.state.lock();
             let state = state.unwrap_or_else(PoisonError::into_inner);
+            // Events before Done belong to the next serial. Never submit
+            // their head objects under the previous serial.
+            let (state, _) = link
+                .shared
+                .changed
+                .wait_timeout_while(state, Duration::from_millis(500), |state| {
+                    !state.closed && state.pending
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            if state.closed || state.pending {
+                bail!("the displays kept changing while the layout was applied");
+            }
+            let changes = plan(&state.published)?;
+            if changes.is_empty() {
+                return Ok(());
+            }
             let manager = state.manager.as_ref().context("the compositor left")?;
             let configuration = manager.create_configuration(state.serial, &link.queue, done);
             for known in &state.heads {
@@ -324,7 +348,7 @@ pub(crate) fn apply(changes: &[Change]) -> Result<()> {
                 configure(&link, &state, &configuration, known, change)?;
             }
             configuration.apply();
-            state.serial
+            (state.serial, changes)
         };
         link.connection.flush()?;
         match outcome

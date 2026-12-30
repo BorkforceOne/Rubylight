@@ -337,14 +337,17 @@ pub(super) fn takes_modes() -> bool {
     own_modes(version())
 }
 pub(super) fn heads() -> Result<Vec<Head>> {
-    let listed = Session::open()?.outputs.listed;
+    Ok(read(&Session::open()?.outputs))
+}
+fn read(outputs: &Outputs) -> Vec<Head> {
+    let listed = &outputs.listed;
     let first = listed
         .iter()
         .filter(|(_, one)| one.head.enabled && !one.gone)
         .min_by_key(|(_, one)| one.priority)
         .map(|(_, one)| one.head.name.clone());
-    Ok(listed
-        .into_iter()
+    listed
+        .iter()
         .filter(|(_, one)| !one.gone)
         .map(|(_, one)| {
             let mode = |wanted: &KdeOutputDeviceModeV2| {
@@ -359,13 +362,18 @@ pub(super) fn heads() -> Result<Vec<Head>> {
                 modes: one.modes.iter().map(|(_, mode, _)| *mode).collect(),
                 primary: first.as_ref() == Some(&one.head.name),
                 hdr: one.head.hdr.filter(|_| one.hdr),
-                ..one.head
+                ..one.head.clone()
             }
         })
-        .collect())
+        .collect()
 }
-pub(super) fn apply(changes: &[Change]) -> Result<()> {
+pub(super) fn apply(plan: &crate::heads::Plan<'_>) -> Result<()> {
     let mut session = Session::open()?;
+    let changes = plan(&read(&session.outputs))?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let changes = changes.as_slice();
     session.configure(|outputs, configuration, _| {
         for change in changes {
             let (device, listed) = outputs.named(&change.name)?;
