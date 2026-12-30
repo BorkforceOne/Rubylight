@@ -872,16 +872,7 @@ impl Host {
             return Ok(Some((flags | pyrowave, first_error, None)));
         }
         // Publish the known modes before waking a launch waiting for startup.
-        #[cfg(windows)]
-        let cached = checked
-            .as_ref()
-            .filter(|_| {
-                butterpollo_win_io::process::is_system()
-                    && !butterpollo_win_io::process::user_signed_in()
-            })
-            .and_then(|gpu| self.cached_pyrowave(gpu));
-        #[cfg(not(windows))]
-        let cached: Option<u32> = None;
+        let cached = self.pyrowave_before_sign_in(checked.as_ref());
         self.codecs.store(
             flags | cached.unwrap_or(pyrowave),
             std::sync::atomic::Ordering::Release,
@@ -906,6 +897,27 @@ impl Host {
             retry_pyrowave = retry;
         }
         Ok(Some((flags, first_error, retry_pyrowave)))
+    }
+
+    /// Nobody is signed in when Windows starts the service, and the check would find less then.
+    /// The last verified result for this graphics card stands in.
+    #[cfg(windows)]
+    fn pyrowave_before_sign_in(
+        &self,
+        gpu: Option<&butterpollo_media_policy::encoder_start::Gpu>,
+    ) -> Option<u32> {
+        use butterpollo_win_io::process;
+        gpu.filter(|_| process::is_system() && !process::user_signed_in())
+            .and_then(|gpu| self.cached_pyrowave(gpu))
+    }
+
+    /// The host starts with the user's session on the other systems.
+    #[cfg(not(windows))]
+    fn pyrowave_before_sign_in(
+        &self,
+        _: Option<&butterpollo_media_policy::encoder_start::Gpu>,
+    ) -> Option<u32> {
+        None
     }
 
     /// Run the optional PyroWave probe after standard codecs publish, serialized
