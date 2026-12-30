@@ -18,7 +18,7 @@ On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylig
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) connected rear touch controls to Nightjar's stream and gamepad handling based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
 
-On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted Apple TV display switching for Nightjar from [Moonlight 120Hz](https://github.com/lajoerkk/moonlight-120hz/tree/9397c4cb32b2d4619e8ce38739a5aaed34737852) by lajoerkk and Moonlight contributors (GPL-3.0). See [NOTICE](../NOTICE).
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added Apple TV output at 120 Hz to Nightjar. Finding the TV's modes, selecting one and setting it back in `client/protocol/desktop-media/src/ios_bridge/tv_mode.m` are adapted from [Moonlight 120Hz](https://github.com/lajoerkk/moonlight-120hz/tree/9397c4cb32b2d4619e8ce38739a5aaed34737852) by Lauri Erkkilä (lajoerkk), a fork of [Moonlight iOS/tvOS](https://github.com/moonlight-stream/moonlight-ios) by Diego Waxemberg, Cameron Gutman and contributors, both GPL-3.0. Slowie (dwojc6) brought it to Nightjar. [NOTICE](../NOTICE) names the source file.
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated camera cutout handling and Control Center navigation in Nightjar's stream activity, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the changed files.
 
