@@ -72,6 +72,11 @@ fn redactor(h: &Host) -> Redactor {
 /// device or app yet.
 pub fn people_redactor(h: &Host) -> Redactor {
     let mut redactor = Redactor::new();
+    // A Mac home can live outside /Users, including on a named volume.
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::home_dir().filter(|path| path.parent().is_some()) {
+        redactor.named(&home.to_string_lossy(), "[home]");
+    }
     if let Some(name) = std::env::var_os("USERNAME") {
         redactor.user(&name.to_string_lossy());
     }
@@ -403,6 +408,27 @@ mod tests {
         let dump = dump.join("butterpollo.exe.1234.dmp");
         std::fs::write(&dump, b"MDMP heap with secrets").unwrap();
         (f, dump)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn support_logs_replace_the_entire_mac_home_prefix() {
+        let (f, _) = fixture();
+        let home = std::env::home_dir().unwrap();
+        let path = home.join("Applications/USBIP Client.app");
+        std::fs::write(log_path(&f.host), format!("found {}", path.display())).unwrap();
+        let archive = bundle(&f.host, false).unwrap();
+        let contents = entries(&archive);
+        let text = &contents
+            .iter()
+            .find(|(name, _)| name == "logs/butterpollo.log")
+            .unwrap()
+            .1;
+        assert!(
+            text.contains("[home]/Applications/USBIP Client.app"),
+            "{text}"
+        );
+        assert!(!text.contains(home.to_str().unwrap()));
     }
 
     fn the_dump(path: &Path) -> Dump {

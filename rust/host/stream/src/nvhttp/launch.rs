@@ -374,6 +374,30 @@ fn start_received(
         },
     );
     let resume = effective_resume(resume, invited_view, control, owner, guest.is_some());
+    // Stock clients can omit mode on /resume. The fallback (usually 1080p)
+    // cannot acquire a still-live Mac virtual display of a different size.
+    #[cfg(target_os = "macos")]
+    let args = {
+        let mut args = args;
+        if resume && !args.contains_key("mode") {
+            let display = h
+                .app_display
+                .lock()
+                .unwrap()
+                .get(&client.uuid)
+                .and_then(|(lease, _)| lease.display_identity().map(str::to_owned));
+            if let Some((width, height, mhz)) = display
+                .as_deref()
+                .and_then(butterpollo_win_display::display::joinable_mode)
+            {
+                args.insert(
+                    "mode".into(),
+                    format!("{width}x{height}x{}.{:03}", mhz / 1000, mhz % 1000),
+                );
+            }
+        }
+        args
+    };
     let result = (|| -> Result<Started> {
         if let Some(id) = guest
             && !h.device_guests.guest_live(&h, id)

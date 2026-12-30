@@ -143,7 +143,9 @@ This table has the areas whose files are named differently, and what their heade
 | Sound | Capture: `rust/mac/io/src/audio.rs` and `audio/capture.rs`. Keeping the Mac quiet: `rust/mac/io/src/audio_route.rs` and `audio_route/mute.rs`, over the devices in `core_audio.rs`. `cargo test -p rubylight-mac-io audio`; the live check is the ignored `live_output_is_muted_and_changed`. |
 | Controllers | `rust/mac/io/src/input/gamepads.rs` (each client controller as a USB DualSense, attached aside) over `rust/mac/io/src/input/usb_helper.rs` (finding and checking MacUSBIP, one watched helper process per device, clean-up after a crashed host). The pad is `rust/core/input-policy/src/dualsense.rs` with `hid_only`. Status for the console: `rust/host/stream/src/gamepad_driver/macos.rs`. `cargo test -p rubylight-mac-io input::gamepads input::usb_helper`; the live check is the ignored `live_a_dualsense_attaches_plays_and_leaves`, which wakes the screen. |
 | Displays and network | `rust/mac/display/src/cg.rs`, `rust/mac/io/src/net/interfaces.rs` and `rust/transport/src/linux.rs`, which serves both systems. |
-| Console and check | `rust/web/src/lib/platform.ts` and `rust/web/src/lib/schema/macos.ts`; build it with `RUBYLIGHT_TARGET=macos`, then run `tests/mac/start.py`. |
+| Game discovery and reports | `rust/mac/io/src/library/bundles.rs`, `rust/mac/io/src/crash/signal.rs` and `rust/host/stream/src/maintenance/support_bundle.rs`. |
+| Playback checks | `tests/mac/stream.py HOST CLIENT --short` checks reconnect, clips, resizing and crash recovery. Use `--browser --codec h264 --codec hevc` with Playwright Chromium for WebRTC video, sound and pointer checks. Use `--slot PATH` for the signed launcher. The ignored release transport test is `tests::loopback::paced_video`. |
+| Console and check | `rust/web/src/lib/host-platform.ts`, `rust/web/src/lib/platform.ts` and `rust/web/src/lib/schema/macos.ts`; build it with `RUBYLIGHT_TARGET=macos`, then run `tests/mac/start.py`. |
 
 ### Workstation, Work and background games
 

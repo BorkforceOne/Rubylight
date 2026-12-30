@@ -29,6 +29,13 @@ test('the platform is one of Windows, Linux and macOS', () => {
   assert.deepEqual(flags(platform), ['macos', false, false, true, true]);
 });
 
+test('Mac host wording preserves names and source keys', async () => {
+  const { t, sourceText } = await load('/src/lib/i18n.ts');
+  assert.equal(t('This PC'), 'This Mac');
+  assert.equal(sourceText('This Mac'), 'This PC');
+  assert.equal(t('On this PC: {title}', { title: 'This PC' }), 'On this Mac: This PC');
+});
+
 test('a Mac build quotes paths as POSIX does', async () => {
   const { commandFor } = await load('/src/lib/paths.ts');
   assert.equal(commandFor('/Applications/A B/a'), '"/Applications/A B/a"');
@@ -36,7 +43,7 @@ test('a Mac build quotes paths as POSIX does', async () => {
 
 test('pages with nothing behind them on a Mac say so and offer nothing', async () => {
   const { MAC_UNAVAILABLE } = platform;
-  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work], ['Stream', MAC_UNAVAILABLE.browser], ['Clips', MAC_UNAVAILABLE.clips]]) {
+  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work]]) {
     const body = await page(`/src/pages/${name}.svelte`);
     says(body, text);
     assert.doesNotMatch(body, /<button|<input|<select/, name);
@@ -44,11 +51,27 @@ test('pages with nothing behind them on a Mac say so and offer nothing', async (
   }
 });
 
-test('Troubleshoot on a Mac keeps restart and backup only', async () => {
+test('the Mac offers browser play and its network settings', async () => {
+  const body = await page('/src/pages/Stream.svelte');
+  says(body, 'stereo sound');
+  says(await page('/src/pages/Clips.svelte'), 'Instant replays');
+  assert.doesNotMatch(body, otherSystems);
+  const { schema } = await load('/src/lib/settings-schema.ts');
+  for (const key of ['webrtc_server', 'webrtc_port', 'webrtc_media_port', 'dvr_enabled', 'dvr_directory', 'quick_suspend']) {
+    assert.ok(schema.settings.some(setting => setting.key === key), key);
+  }
+});
+
+test('Mac diagnostics show private crash records without offering Windows memory dumps', async () => {
   const body = await page('/src/pages/Troubleshoot.svelte');
-  says(body, platform.MAC_UNAVAILABLE.usb);
-  says(body, 'Restart and settings backup.');
-  assert.doesNotMatch(body, /USB\/IP driver|Crash reports|Disconnect|Co-op/);
+  says(body, 'Crash reports');
+  says(body, 'Reports and backup');
+  assert.doesNotMatch(body, /USB|Disconnect|Co-op/);
+  const help = await page('/src/pages/Help.svelte');
+  says(help, 'Download support bundle');
+  assert.doesNotMatch(help, /memory dump|Windows|Linux/);
+  const { primary } = await load('/src/lib/navigation.ts');
+  assert.ok(!primary.some(item => item.path === '/workstations'));
   assert.doesNotMatch(body, otherSystems);
 });
 

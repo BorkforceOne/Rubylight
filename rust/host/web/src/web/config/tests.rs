@@ -364,6 +364,10 @@ fn metadata_keeps_gpu_and_display_enumeration_failures_separate() {
 fn metadata_distinguishes_empty_gpu_inventory_from_an_enumeration_failure() {
     let fixture = Fixture::new();
     let value = metadata(&fixture.host, || Ok(vec![]), || Ok(vec![])).unwrap();
+    assert_eq!(
+        value["capture_status"].get("permission").is_some(),
+        cfg!(target_os = "macos")
+    );
     assert_eq!(value["gpus"], json!([]));
     assert!(value["gpu_error"].is_null());
     assert_eq!(value["capture_status"]["displays"], json!([]));

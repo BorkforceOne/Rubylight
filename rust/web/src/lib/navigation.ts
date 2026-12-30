@@ -11,7 +11,7 @@ export interface NavItem {
 }
 
 /** The everyday pages; Help last. */
-export const primary: NavItem[] = [
+const pages: NavItem[] = [
   { path: '/', label: 'Home', icon: 'overview', keywords: 'overview status streaming now' },
   { path: '/library', label: 'Games', icon: 'library', keywords: 'library apps covers' },
   {
@@ -25,13 +25,15 @@ export const primary: NavItem[] = [
   { path: '/help', label: 'Help', icon: 'help', keywords: 'connect address log analysis findings support bundle problem' },
 ];
 
+export const primary = macHost ? pages.filter(({ path }) => path !== '/workstations') : pages;
+
 /** Everything else: folded in the sidebar under Advanced. */
 export const advanced: NavItem[] = [
   {
     path: '/troubleshoot',
     label: 'Troubleshoot',
     icon: 'maintenance',
-    keywords: macHost ? 'Restart and settings backup.' : linuxHost ? 'Restart, displays, crash reports and settings backup.' : 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
+    keywords: macHost ? 'Reports and backup' : linuxHost ? 'Restart, displays, crash reports and settings backup.' : 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
   },
   {
     path: '/sessions',
