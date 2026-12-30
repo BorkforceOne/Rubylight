@@ -440,14 +440,34 @@ fn virtual_display_active(
         }
         .requested();
     }
-    let mode = if background {
-        "per_client"
-    } else {
-        config.virtual_display_mode(windows_11)
-    };
+    default_virtual_display(config, windows_11, None)
+}
+
+/// Before an app or a launch override is known, what this PC would give this device.
+pub(crate) fn default_virtual_display(
+    config: &Config,
+    windows_11: bool,
+    client: Option<&butterpollo_session::state::Client>,
+) -> bool {
+    let configured_output = config.get("output_name", "");
+    let output_override = client
+        .and_then(|client| client.extra.get("output_name_override"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty());
+    if is_window_target(configured_output) || output_override.is_some_and(is_window_target) {
+        return false;
+    }
+    let mode = client.map_or_else(
+        || config.virtual_display_mode(windows_11),
+        |client| crate::display_session::virtual_display_mode(config, client, None, windows_11),
+    );
     butterpollo_media_policy::display_policy::VirtualDisplayRequest {
-        client_forced: background,
+        client_forced: butterpollo_session::background::enabled(config)
+            || client
+                .and_then(|client| client.extra.get("always_use_virtual_display"))
+                .is_some_and(|v| v == true || v == "true"),
         configured: mode != "disabled",
+        output_override,
         configured_output,
         ..Default::default()
     }
