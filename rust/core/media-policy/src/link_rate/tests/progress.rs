@@ -1,4 +1,4 @@
-//! Receipt feedback must agree with the round trip, and never turn a single pause into a cut.
+//! Progress needs regular pings and a growing video lag, even if the round trip stays flat.
 
 use super::*;
 use rubylight_protocol::control::{ping_frame, progress_ping};
@@ -46,14 +46,15 @@ fn first_cut(
 }
 
 #[test]
-fn falling_wifi_progress_with_elevated_rtt_cuts_before_the_first_loss() {
+fn falling_wifi_progress_cuts_before_the_first_loss_even_when_rtt_lags() {
     let slow = |at: u32| at.min(1000) * 120 / 1000 + at.saturating_sub(1000) * 36 / 1000;
     let (at, change) = first_cut(true, false, true, 39, slow).unwrap();
     assert!(at <= 1400);
     assert_eq!(change.reason, "queue");
     assert_eq!(change.delivered_kbps, 18_400);
     assert!((22_000..=27_000).contains(&change.to_kbps));
-    assert!(first_cut(true, false, true, 7, slow).is_none());
+    let (flat_at, flat) = first_cut(true, false, true, 7, slow).unwrap();
+    assert_eq!((flat_at, flat.to_kbps), (at, change.to_kbps));
     assert!(first_cut(true, false, false, 39, slow).is_none());
     assert!(first_cut(false, false, true, 39, slow).is_none());
     assert!(first_cut(true, true, true, 39, slow).is_none());
@@ -146,4 +147,42 @@ fn one_late_interval_after_a_brief_slowdown_does_not_cut() {
         at * 120 / 1000 - late_frames
     };
     assert!(first_cut(true, false, true, 39, brief).is_none());
+}
+
+#[test]
+fn healthy_video_keeps_its_rate_even_if_the_return_path_slows_down() {
+    for fps in [120, 240] {
+        for extra in [0, 40] {
+            let stream = Negotiated {
+                client_wireless: true,
+                fps,
+                ..stream(50_188)
+            };
+            let mut rate = LinkRate::new(true, &stream, 0, 20);
+            let start = Instant::now();
+            let period = Duration::from_secs(1) / fps;
+            let mut sent = 0;
+            let mut ping = 100u32;
+            for at in (0..=2400u32).step_by(4) {
+                let now = start + Duration::from_millis(u64::from(at));
+                let frame = at * fps / 1000 + 1;
+                if frame > sent {
+                    rate.on_sent(frame, 48, 69_000, now);
+                    sent = frame;
+                }
+                // Each of four pings takes longer to return. The video itself stays current.
+                let delay = (ping.saturating_sub(1000) / 100).min(4) * extra;
+                if ping + delay == at {
+                    rate.on_ping(now, &progress_ping(ping * fps / 1000 + 1));
+                    ping += 100;
+                }
+                let rtt = Duration::from_millis(if at < 1000 { 7 } else { 39 });
+                rate.tick(now, rtt, 20, period, 50_188, true);
+                assert!(
+                    rate.take_change().is_none(),
+                    "{fps} fps, {extra} ms, at {at}"
+                );
+            }
+        }
+    }
 }

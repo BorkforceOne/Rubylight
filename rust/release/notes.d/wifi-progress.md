@@ -1,1 +1,1 @@
-- On a busy Wi-Fi connection, Rubylight can lower picture quality sooner when Nightjar falls behind. Quality rises again as the connection recovers.
+- On busy Wi-Fi, Rubylight can lower picture quality sooner when Nightjar falls behind, even if the connection still reports a short delay. Quality rises again as the connection recovers.
