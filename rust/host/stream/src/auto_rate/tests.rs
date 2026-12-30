@@ -1,0 +1,208 @@
+//! Admission and binding tests. Exercise real loopback UDP for the challenge.
+use super::*;
+use crate::state::test_support::Fixture;
+use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_session::session::Role;
+use std::net::UdpSocket;
+
+const REQUEST: Request = Request {
+    wanted_kbps: 28_284,
+    link_mbps: 0,
+};
+
+fn pending(f: &Fixture) -> (Launch, Args) {
+    let launch = f.launch(f.client(LAUNCH), Role::Stream);
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(launch.id.clone(), launch.clone());
+    let args = [
+        ("rlAutoRateKbps".into(), REQUEST.wanted_kbps.to_string()),
+        ("rlAutoRateLink".into(), "0".into()),
+        ("rlAutoRatePath".into(), "local".into()),
+    ]
+    .into();
+    (launch, args)
+}
+
+#[test]
+fn the_paired_address_has_to_answer_and_still_have_permission() {
+    let f = Fixture::new();
+    let client = f.client(LAUNCH);
+    let c = f.connection(true);
+    let h = &f.host;
+    let job = idle(h, &c, &client.uuid, REQUEST).unwrap();
+    assert!(idle(h, &c, &client.uuid, REQUEST).is_none());
+    let sender = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let addr = socket.local_addr().unwrap();
+    let token = job.token().unwrap();
+    let hello = Message::Hello.encode(token);
+    receive(h, &sender, &hello, "127.0.0.2:40000".parse().unwrap());
+    receive(h, &sender, &Message::Hello.encode(token ^ 1), addr);
+    assert!(
+        h.auto_rate
+            .0
+            .lock()
+            .unwrap()
+            .job
+            .as_ref()
+            .unwrap()
+            .challenge
+            .is_none()
+    );
+    receive(h, &sender, &hello, addr);
+    let mut reply = [0; wire::HEADER];
+    assert_eq!(socket.recv(&mut reply).unwrap(), wire::HEADER);
+    let (ticket, Message::Challenge(nonce)) = Message::decode(&reply).unwrap() else {
+        panic!()
+    };
+    assert_eq!(ticket, token);
+    receive(h, &sender, &Message::Start(nonce ^ 1).encode(token), addr);
+    assert!(
+        h.auto_rate
+            .0
+            .lock()
+            .unwrap()
+            .job
+            .as_ref()
+            .unwrap()
+            .started
+            .is_none()
+    );
+    h.paired.write().unwrap().clients[0].perm = 0;
+    receive(h, &sender, &Message::Start(nonce).encode(token), addr);
+    assert!(h.auto_rate.0.lock().unwrap().job.is_none());
+}
+
+#[test]
+fn a_new_launch_preempts_a_page_and_a_pending_or_active_stream_excludes_it() {
+    let f = Fixture::new();
+    let client = f.client(LAUNCH);
+    let h = &f.host;
+    let c = f.connection(true);
+    idle(h, &c, &client.uuid, REQUEST).unwrap();
+    let live = h
+        .auto_rate
+        .0
+        .lock()
+        .unwrap()
+        .job
+        .as_ref()
+        .unwrap()
+        .live
+        .clone();
+    h.auto_rate.cancel_idle();
+    assert!(!live.load(Ordering::Acquire));
+    assert!(idle(h, &c, &client.uuid, REQUEST).is_none());
+    let s = f.session(client.clone(), Role::Stream);
+    assert!(!allowed(h, None));
+    assert!(!allowed(h, Some(&s.launch.id)));
+    h.sessions.lock().unwrap().active.clear();
+    h.sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(s.launch.id.clone(), s.launch.clone());
+    assert!(!allowed(h, None));
+    assert!(allowed(h, Some(&s.launch.id)));
+    h.sessions.lock().unwrap().claim(&s.launch.id).unwrap();
+    assert!(!allowed(h, Some(&s.launch.id)));
+}
+
+#[test]
+fn an_answer_is_bound_to_the_route_and_budget_and_used_once() {
+    for case in [
+        "matching",
+        "expired",
+        "other path",
+        "lower wish",
+        "higher wish",
+        "wrong ticket",
+        "newer host",
+    ] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let (l, mut args) = pending(&f);
+        let c = f.connection(true);
+        let mut a = Answer {
+            route: Route::new(&l.client.uuid, c.peer, 0),
+            ticket: "one".into(),
+            at: Instant::now(),
+            tested: REQUEST.wanted_kbps,
+            delivered: 9_000,
+        };
+        args.insert("rlAutoRateTicket".into(), "one".into());
+        match case {
+            "expired" => a.at -= wire::FRESH,
+            "other path" => a.route.interface ^= 1,
+            "lower wish" => a.tested += 1,
+            "higher wish" => a.tested -= 1,
+            "wrong ticket" => a.ticket = "two".into(),
+            "newer host" => a.route.address = "127.0.0.2".parse().unwrap(),
+            _ => {}
+        }
+        h.auto_rate.0.lock().unwrap().pages.push(a);
+        assert!(launch(h, &c, &l, &args).is_none());
+        let session = Session::new(
+            l,
+            Negotiated {
+                configured_bitrate_kbps: REQUEST.wanted_kbps,
+                ..Default::default()
+            },
+        );
+        let result = h.auto_rate.take_start(&session);
+        assert_eq!(
+            result,
+            matches!(case, "matching" | "higher wish").then_some(9_000),
+            "{case}"
+        );
+        assert_eq!(h.auto_rate.take_start(&session), None);
+        assert!(h.auto_rate.0.lock().unwrap().pages.is_empty());
+    }
+}
+
+#[test]
+fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
+    for case in ["first", "remote", "mobile", "cut", "old", "other", "clean"] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let (l, mut args) = pending(&f);
+        let c = f.connection(true);
+        if matches!(case, "remote" | "mobile") {
+            args.insert("rlAutoRatePath".into(), case.into());
+            args.insert("rlAutoRateKbps".into(), "120000".into());
+        }
+        if matches!(case, "cut" | "old" | "other" | "clean") {
+            let session = Session::new(l.clone(), Negotiated::default());
+            session.stats.early_link_cut.store(true, Ordering::Release);
+            h.auto_rate.remember(&session);
+            match case {
+                "other" => {
+                    args.insert("rlAutoRateLink".into(), "1000".into());
+                }
+                "old" => h.auto_rate.0.lock().unwrap().cuts[0].1 -= Duration::from_secs(86401),
+                "clean" => {
+                    session.stats.early_link_cut.store(false, Ordering::Release);
+                    h.auto_rate.remember(&session);
+                }
+                _ => {}
+            }
+        }
+        let result = launch(h, &c, &l, &args).and_then(|v| Offer::from_launch(&v));
+        assert_eq!(
+            result.is_some(),
+            matches!(case, "remote" | "mobile" | "cut"),
+            "{case}"
+        );
+        if case == "mobile" {
+            let offer = result.unwrap();
+            assert!(offer.packets() * wire::WIRE <= 1_000_000);
+        }
+    }
+}

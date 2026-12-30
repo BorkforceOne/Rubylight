@@ -2,6 +2,7 @@
 //! capture/encode/audio/input workers, and hardware/process orchestration.
 pub mod assist;
 pub mod auto_lock;
+pub mod auto_rate;
 pub mod continue_here;
 pub mod controller_sessions;
 pub mod couch_menu;

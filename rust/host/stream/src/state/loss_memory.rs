@@ -157,6 +157,7 @@ pub struct Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
+        self.host.auto_rate.remember(&self.session);
         let Some(token) = self.token.take() else {
             return;
         };
@@ -352,6 +353,7 @@ impl Host {
         pace_memory::forget(&mut next.document, |id| id == client_id);
         next.save(&self.paired_path)?;
         *state = next;
+        self.auto_rate.forget(client_id);
         let epoch = epochs.entry(client_id.to_owned()).or_default();
         *epoch = epoch.wrapping_add(1);
         Ok(())
@@ -394,6 +396,7 @@ impl Host {
         let mut agents = self.client_agents.lock().unwrap();
         for id in ids {
             agents.remove(&id);
+            self.auto_rate.forget(&id);
             let epoch = epochs.entry(id).or_default();
             *epoch = epoch.wrapping_add(1);
         }

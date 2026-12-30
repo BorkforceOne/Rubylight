@@ -396,7 +396,8 @@ pub fn build_launch(
             .filter(|(k, _)| {
                 !matches!(
                     k.as_str(),
-                    butterpollo_session::multiclient::LAUNCH_OPTION
+                    "rlAutoRateTicket"
+                        | butterpollo_session::multiclient::LAUNCH_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION
                         | butterpollo_session::session::RETURNED_FOR_OPTION
@@ -1074,6 +1075,7 @@ pub(super) fn launch_warning(
 pub struct Started {
     key: String,
     url: String,
+    pub(super) auto_rate: Option<String>,
     warning: Option<(String, String)>,
     target: Option<String>,
 }
@@ -1110,6 +1112,7 @@ pub fn started(
     };
     Started {
         key: reply.into(),
+        auto_rate: None,
         url,
         warning: launch_warning(launch, control),
         target,
@@ -1127,6 +1130,7 @@ pub fn launch_response(
             key,
             url,
             warning,
+            auto_rate,
             target,
         }) => {
             let mut fields = vec![
@@ -1135,6 +1139,9 @@ pub fn launch_response(
                 ("VirtualDisplayDriverReady", driver_ready.to_string()),
             ];
             // Additive: clients that do not know these tags ignore them.
+            if let Some(offer) = auto_rate {
+                fields.push(("autoRateCheck", offer));
+            }
             if let Some(game) = target {
                 fields.push(("GameQuitTarget", game));
             }

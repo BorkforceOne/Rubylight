@@ -1007,6 +1007,9 @@ impl Media {
                             loop {
                                 match socket.receive(&mut b) {
                                     Ok((n, peer, local)) => {
+                                        if !is_audio && crate::auto_rate::receive(&ping_host, socket, &b[..n], peer) {
+                                            continue;
+                                        }
                                         if rubylight_protocol::wifi_keepawake::is_datagram(&b[..n])
                                         {
                                             continue;
@@ -1150,7 +1153,8 @@ impl Media {
         encoder: &mut Option<Encoder>,
         rtx_hdr_peak: Option<u16>,
     ) -> Result<()> {
-        let stream = s.effective_config();
+        let mut stream = s.effective_config();
+        stream.bitrate_kbps = s.bitrate.load(Ordering::Acquire);
         let started = Instant::now();
         let created = wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings, true)?;
         // Tells a slow first stream after a host start apart: the conversion's shaders, or the
