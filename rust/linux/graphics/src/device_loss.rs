@@ -11,7 +11,7 @@ impl DeviceLost {
         self.0 == libc::EIO
     }
     pub fn fatal_latched() -> bool {
-        rubylight_linux_encode::hardware_stopped()
+        rubylight_linux_encode::hardware_stopped() || crate::encoder::interrupted::paused()
     }
     pub fn latched() -> Option<Self> {
         Self::fatal_latched().then_some(Self(libc::EIO))

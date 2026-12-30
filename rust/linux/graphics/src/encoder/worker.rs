@@ -64,6 +64,7 @@ struct Shared {
     backlog: AtomicUsize,
     /// The oldest picture is not drawn yet: its compositor is late, not the encoder.
     drawing: AtomicBool,
+    recording: Option<Arc<super::interrupted::Recording>>,
     /// Slices are put together into whole pictures.
     joined: AtomicBool,
     /// Last completed rate request and the corresponding encoder rate.
@@ -91,7 +92,12 @@ impl Worker {
         fec: u32,
         warnings: Arc<dyn WarningSink>,
     ) -> Result<Self> {
-        let shared = Arc::new(Shared::new(settings.whole_frames)?);
+        let mut shared = Shared::new(settings.whole_frames)?;
+        shared.recording = active
+            .lease
+            .as_ref()
+            .and_then(|lease| lease.recording.clone());
+        let shared = Arc::new(shared);
         let state = shared.clone();
         let hardware = settings.backend != native::Backend::Software;
         let thread = std::thread::Builder::new()
@@ -148,8 +154,16 @@ impl Worker {
                     state.drawing.store(true, Ordering::Release);
                     let drawn = job.image.texture.drawn();
                     state.drawing.store(false, Ordering::Release);
-                    let result =
-                        drawn.and_then(|()| encoding.run(job, lost, &state, &mut finished));
+                    let result = drawn.and_then(|()| {
+                        if let Some(record) = &state.recording {
+                            record.submitted(job.submitted);
+                        }
+                        let result = encoding.run(job, lost, &state, &mut finished);
+                        if let Some(record) = &state.recording {
+                            record.finished(native::hardware_stopped());
+                        }
+                        result
+                    });
                     let failed = result.is_err();
                     if failed {
                         priority = None;
@@ -259,6 +273,9 @@ impl Worker {
         Ok(frames)
     }
     pub fn take_into(&self, frames: &mut Vec<Encoded>) -> Result<()> {
+        if let Some(record) = &self.shared.recording {
+            record.heartbeat(Instant::now());
+        }
         let mut output = lock(&self.shared.output);
         if output.ready.is_empty()
             && let Some(error) = output.error.take()
@@ -283,6 +300,9 @@ impl Worker {
         let timer = crate::timing::Timer::new()?;
         let until = Instant::now() + std::time::Duration::from_secs(10);
         while self.backlog() > 0 {
+            if let Some(record) = &self.shared.recording {
+                record.heartbeat(Instant::now());
+            }
             if Instant::now() >= until {
                 if self.hardware {
                     return Err(crate::device_loss::DeviceLost::latch().into());
@@ -357,6 +377,7 @@ impl Shared {
             signal: Signal::new()?,
             backlog: AtomicUsize::new(0),
             drawing: AtomicBool::new(false),
+            recording: None,
             joined: AtomicBool::new(whole_frames),
             rate: AtomicU64::default(),
         })

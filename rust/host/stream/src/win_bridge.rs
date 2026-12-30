@@ -254,7 +254,7 @@ pub(crate) fn enter_streaming_scope() -> StreamingScope {
 
 /// Keep the process away from the Linux video driver after a fatal submission.
 /// A newly disconnected device still follows ordinary hotplug recovery.
-pub(crate) const GPU_STOPPED: &str = "The video driver stopped responding. Hardware encoding is paused. Check the system log and restart Rubylight when the driver is healthy.";
+pub(crate) const GPU_STOPPED: &str = "Hardware encoding is paused after a possible video driver failure. Check the system log, then select Try again on the host if shown, or restart Rubylight.";
 
 pub(crate) fn hardware_stopped() -> bool {
     #[cfg(target_os = "linux")]

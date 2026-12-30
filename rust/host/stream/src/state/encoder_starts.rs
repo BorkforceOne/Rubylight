@@ -153,6 +153,10 @@ impl EncoderStarts {
     /// The person asks for another try of what the warning `code` says is left out. Whether
     /// there was anything to try; `None` for any other warning.
     pub(super) fn try_again(&self, code: &str) -> Option<bool> {
+        #[cfg(target_os = "linux")]
+        if code == butterpollo_win_graphics::encoder::interrupted::WARNING {
+            return butterpollo_win_graphics::encoder::interrupted::retry();
+        }
         let focus = match code {
             FOCUS_LEFT_OUT => true,
             CODEC_LEFT_OUT => false,

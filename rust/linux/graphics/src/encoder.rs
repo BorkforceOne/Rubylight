@@ -11,6 +11,7 @@
 mod amd;
 mod check;
 mod focus;
+pub mod interrupted;
 use butterpollo_media_policy::pyrowave::encode as framing;
 mod packed;
 mod picture;
@@ -204,7 +205,10 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
-    let _launch = amd::enter(backend, false)?;
+    let mut launch = amd::enter(backend, false)?;
+    if let Some(launch) = &mut launch {
+        launch.record("import", &settings)?;
+    }
     let mut encoder = native::Encoder::open(&settings)?;
     let result = check_import(
         backend,
@@ -334,7 +338,10 @@ fn open(
     } else {
         Ok(())
     };
-    let lease = amd::enter(backend, image.is_none())?;
+    let mut lease = amd::enter(backend, image.is_none())?;
+    if let Some(lease) = &mut lease {
+        lease.record(if image.is_none() { "check" } else { "stream" }, &settings)?;
+    }
     let prepared = if settings.backend == native::Backend::Vaapi && image.is_some() {
         settings
             .device
@@ -419,10 +426,7 @@ fn open(
         overlay: None,
         metadata: device.hdr_metadata(),
         worker: Worker::start(
-            amd::Active {
-                encoder,
-                _lease: lease,
-            },
+            amd::Active { encoder, lease },
             settings,
             stream.clone(),
             on_gpu,

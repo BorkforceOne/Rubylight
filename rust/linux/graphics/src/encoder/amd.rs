@@ -21,13 +21,25 @@ struct Gate {
 pub(super) struct Lease<'a> {
     gate: &'a Gate,
     check: bool,
+    pub(super) recording: Option<std::sync::Arc<super::interrupted::Recording>>,
+}
+
+impl Lease<'_> {
+    pub(super) fn record(
+        &mut self,
+        stage: &str,
+        settings: &rubylight_linux_encode::Settings,
+    ) -> Result<()> {
+        self.recording = super::interrupted::begin(stage, settings)?;
+        Ok(())
+    }
 }
 
 /// Fields drop in order. Even on a worker that failed to start, close
 /// the codec and its device before admitting the next session.
 pub(super) struct Active<'a, T> {
     pub encoder: T,
-    pub _lease: Option<Lease<'a>>,
+    pub lease: Option<Lease<'a>>,
 }
 
 impl Gate {
@@ -52,7 +64,11 @@ impl Gate {
             );
             users.streaming += 1;
         }
-        Ok(Lease { gate: self, check })
+        Ok(Lease {
+            gate: self,
+            check,
+            recording: None,
+        })
     }
 }
 
@@ -103,7 +119,7 @@ mod tests {
                 let log = &log;
                 let check = Active {
                     encoder: Fake(&gate, log),
-                    _lease: Some(lease),
+                    lease: Some(lease),
                 };
                 scope.spawn(move || {
                     stalled.recv().unwrap();
