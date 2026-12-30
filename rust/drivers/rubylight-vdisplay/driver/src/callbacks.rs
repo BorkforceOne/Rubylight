@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use rubylight_vdisplay_proto::{edid, modes::flatten};
 use wdk_sys::iddcx;
-use wdk_sys::{NTSTATUS, WDFDEVICE, WDFOBJECT, WDFREQUEST, call_unsafe_wdf_function_binding};
+use wdk_sys::{NTSTATUS, WDFDEVICE, WDFOBJECT, WDFREQUEST};
 
 use crate::{
     STATUS_BUFFER_TOO_SMALL, STATUS_INVALID_PARAMETER, STATUS_NOT_FOUND, STATUS_NOT_IMPLEMENTED,
@@ -407,7 +407,9 @@ pub unsafe extern "C" fn assign_swap_chain(
 ) -> NTSTATUS {
     // SAFETY: the framework passes valid input args for the call.
     let in_args = unsafe { &*p_in };
-    let swap_chain = in_args.hSwapChain;
+    // SAFETY: IddCx supplies a live handle. All paths return success, so we
+    // own its deletion even when no worker can be started.
+    let swap_chain = unsafe { crate::wdf::SwapChain::assigned(in_args.hSwapChain) };
     let render_adapter = in_args.RenderAdapterLuid;
     let luid = windows::Win32::Foundation::LUID {
         LowPart: render_adapter.LowPart,
@@ -415,10 +417,6 @@ pub unsafe extern "C" fn assign_swap_chain(
     };
     let Some(_assign) = crate::adapter::enter_assign() else {
         dbglog!("[rlvd] assign_swap_chain: device not powered; deleting swap chain immediately");
-        // SAFETY: `swap_chain` is the framework's live swap chain handle.
-        unsafe {
-            call_unsafe_wdf_function_binding!(WdfObjectDelete, swap_chain as WDFOBJECT);
-        }
         return STATUS_SUCCESS;
     };
     let entry = crate::registry::find(|m| m.object() == Some(monitor));
@@ -432,10 +430,6 @@ pub unsafe extern "C" fn assign_swap_chain(
     );
     let Some(entry) = entry.filter(|m| !m.is_gone()) else {
         dbglog!("[rlvd] assign_swap_chain: departed monitor; deleting swap chain immediately");
-        // SAFETY: `swap_chain` is the framework's live swap chain handle.
-        unsafe {
-            call_unsafe_wdf_function_binding!(WdfObjectDelete, swap_chain as WDFOBJECT);
-        }
         return STATUS_SUCCESS;
     };
     drop(entry.take_swap());
@@ -462,10 +456,6 @@ pub unsafe extern "C" fn assign_swap_chain(
         }
     } else {
         dbglog!("[rlvd] assign_swap_chain: no D3D device; deleting the swap chain for a retry");
-        // SAFETY: `swap_chain` is the framework's live swap chain handle.
-        unsafe {
-            call_unsafe_wdf_function_binding!(WdfObjectDelete, swap_chain as WDFOBJECT);
-        }
     }
     STATUS_SUCCESS
 }
