@@ -238,31 +238,34 @@ fn a_wifi_stall_of_a_few_seconds_after_a_probe_costs_one_cut_and_the_knee_hold()
 /// queue that is cut on its RTT, and no packet is lost for it.
 #[test]
 fn a_deep_buffer_link_settles_with_a_short_queue() {
-    let mut sim = Sim::new(q(Link::constant(50.), 400.), 60_000, 20.);
-    sim.run(90.);
-    let queue_cuts = sim
-        .changes
-        .iter()
-        .filter(|(_, c)| c.reason == "queue")
-        .count();
-    assert!(
-        queue_cuts >= 1,
-        "{:?}",
-        sim.changes
+    for progress in [false, true] {
+        let mut sim = Sim::new(q(Link::constant(50.), 400.), 60_000, 20.);
+        sim.progress_pings = progress;
+        sim.run(90.);
+        let queue_cuts = sim
+            .changes
             .iter()
-            .map(|(t, c)| (*t, c.reason))
-            .collect::<Vec<_>>()
-    );
-    // Settled: sample the queue in the last 20 s.
-    let mut late: Vec<f64> = sim
-        .queue_log
-        .iter()
-        .filter(|(t, _)| *t >= 70.)
-        .map(|(_, ms)| *ms)
-        .collect();
-    late.sort_by(f64::total_cmp);
-    let worst = late[late.len() * 9 / 10];
-    assert!(worst < 120., "queue {worst:.0} ms");
+            .filter(|(_, c)| c.reason == "queue")
+            .count();
+        assert!(
+            queue_cuts >= 1,
+            "{:?}",
+            sim.changes
+                .iter()
+                .map(|(t, c)| (*t, c.reason))
+                .collect::<Vec<_>>()
+        );
+        // Settled: sample the queue in the last 20 s.
+        let mut late: Vec<f64> = sim
+            .queue_log
+            .iter()
+            .filter(|(t, _)| *t >= 70.)
+            .map(|(_, ms)| *ms)
+            .collect();
+        late.sort_by(f64::total_cmp);
+        let worst = late[late.len() * 9 / 10];
+        assert!(worst < 120., "queue {worst:.0} ms");
+    }
 }
 
 /// The 5 s timings line logs these two to read a delay-signal run back: the

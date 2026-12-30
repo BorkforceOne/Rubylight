@@ -6,7 +6,7 @@ use crate::{
     stream::control::{ControlPeer, ControlSocket},
 };
 use butterpollo_media_policy::audio_dsp::party::PartyVoiceBus;
-use butterpollo_session::{session::Role, state::Client};
+use butterpollo_session::session::Role;
 use rubylight_native_api::party_audio::HostOutputMode;
 use rubylight_protocol::party_audio::{
     DUCK_OFF_Q15, MAX_GAME_GAIN_Q15, MAX_PAN_Q15, MIN_DUCK_Q15, MIN_PAN_Q15, Opcode,
@@ -287,16 +287,7 @@ pub(super) fn apply_wire_host_output(
     cmd: &PartyAudioCommand,
 ) {
     let hub = &h.party_audio;
-    let is_owner = s.launch.guest().is_none();
-    let host_control = h
-        .paired
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clients
-        .iter()
-        .find(|c| c.uuid == s.launch.client.uuid)
-        .is_some_and(Client::allows_host_control);
-    let allowed = is_owner || host_control;
+    let allowed = s.launch.guest().is_none();
     {
         let mut inner = hub.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(p) = inner

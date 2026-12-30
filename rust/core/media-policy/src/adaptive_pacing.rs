@@ -265,8 +265,7 @@ impl AdaptivePacing {
     fn hurry_failed(&mut self, at: Option<Instant>, encoder_kbps: u32) {
         let seed = self.seed_rate(encoder_kbps);
         self.wifi.known_pace_failed();
-        self.wifi.step_failed(at);
-        self.reject_probe(seed, false);
+        self.reject_step(at, seed, false, self.lost_frames == 1);
         self.probe = None;
         self.limit = Some(seed);
         self.clean_since = None;
@@ -418,6 +417,9 @@ impl AdaptivePacing {
             // evidence instead of confirming across a changed wire budget.
             if self.any_loss && self.wifi.hurried.is_some() {
                 self.hurry_failed(self.last_sample.map(|(at, _)| at), encoder_kbps);
+                if self.startup {
+                    self.last_sample = None;
+                }
             }
             let retracted_probe = if let Some(probe) = self.probe.take() {
                 self.limit = Some(probe.stable);
@@ -430,8 +432,19 @@ impl AdaptivePacing {
                     // The same report may raise FEC before the control loop
                     // samples it. A changed wire floor must not erase this
                     // failed probe or restart fast startup probing.
-                    self.wifi.step_failed(self.last_sample.map(|(at, _)| at));
-                    self.reject_probe(probe.stable, self.single_repair());
+                    self.reject_step(
+                        self.last_sample.map(|(at, _)| at),
+                        probe.stable,
+                        self.single_repair(),
+                        self.startup
+                            && self.lost_frames == 1
+                            && probe.stable == self.seed_rate(encoder_kbps),
+                    );
+                    if self.startup {
+                        // A retracted Wi-Fi step must earn its first clean
+                        // half-second at the new demand, even on a retry.
+                        self.last_sample = None;
+                    }
                     if self.post_loss.is_some() {
                         self.refresh_bounds(needed, encoder_kbps);
                     }
@@ -531,6 +544,24 @@ impl AdaptivePacing {
         !self.startup && self.failed_frames == 0 && self.lost_packets == 1
     }
 
+    fn reject_step(
+        &mut self,
+        at: Option<Instant>,
+        stable: u64,
+        single_repair: bool,
+        one_startup_picture: bool,
+    ) {
+        let retry = self.wifi_pacing() && one_startup_picture && self.wifi.can_retry();
+        self.wifi.step_failed(at);
+        if retry {
+            // One picture says to undo the increase. It takes another to show
+            // that even the ordinary, half-second steps are too fast.
+            self.startup = true;
+        } else {
+            self.reject_probe(stable, single_repair);
+        }
+    }
+
     fn reject_probe(&mut self, stable: u64, single_repair: bool) {
         self.startup = false;
         self.recovery_hold = (self.recovery_hold * 2).min(Duration::from_secs(60));
@@ -573,6 +604,11 @@ impl AdaptivePacing {
             || matches!(block, Block::Clean | Block::Recovered { lost: 0, .. })
         {
             return;
+        }
+        // Losing the very first picture after a step is stronger evidence:
+        // a shallow access point can overflow on the first larger batch.
+        if self.wifi.first_picture == Some(frame) {
+            self.wifi.first_picture = None;
         }
         self.any_loss = true;
         self.clean_since = None;
@@ -659,6 +695,9 @@ impl AdaptivePacing {
             if self.any_loss {
                 let old = self.current();
                 self.hurry_failed(Some(now), encoder_kbps);
+                if self.startup {
+                    self.last_sample = Some((now, traffic));
+                }
                 return self.changed(old, PacingReason::ProbeLoss);
             }
             if now.saturating_duration_since(hurried) >= startup_feedback_wait(rtt) {
@@ -689,6 +728,16 @@ impl AdaptivePacing {
             .as_mut()
             .is_some_and(PostLoss::take_keyframe_failed);
         let single_repair = self.single_repair() && traffic.send_losses == before.send_losses;
+        // Only retry a return to the initial pace. Losing a packet above a
+        // confirmed step can identify the capacity of a shallow queue.
+        let one_startup_picture = self.startup
+            && self.lost_frames == 1
+            && traffic.send_losses == before.send_losses
+            && self
+                .probe
+                .as_ref()
+                .is_some_and(|p| p.stable == self.seed_rate(encoder_kbps));
+        let failed_picture = self.failed_frames != 0;
         let substantial = keyframe_failed
             || self.failed_frames >= 2
             || (self.lost_frames >= 2 && packets > 0 && self.lost_packets >= packets.div_ceil(50));
@@ -709,7 +758,15 @@ impl AdaptivePacing {
         });
         let mut reason = None;
         let wifi_pacing = self.wifi_pacing();
-        if (substantial || (self.probe.is_some() && loss)) && recent && (frames > 0 || probe_loss) {
+        let retry_failed = recent
+            && (frames > 0 || probe_loss)
+            && self.post_loss.as_mut().is_some_and(|p| {
+                p.limit_failed(now, old, loss, failed_picture && self.probe.is_none())
+            });
+        if (substantial || retry_failed || (self.probe.is_some() && loss))
+            && recent
+            && (frames > 0 || probe_loss)
+        {
             self.unhealthy_since = None;
             self.queue_watch = None;
             if known_pace {
@@ -723,11 +780,19 @@ impl AdaptivePacing {
                 }
             }
             let next = if let Some(probe) = self.probe.take() {
-                self.wifi.step_failed(Some(now));
-                self.reject_probe(probe.stable, single_repair);
+                self.reject_step(Some(now), probe.stable, single_repair, one_startup_picture);
                 reason = Some(PacingReason::ProbeLoss);
                 probe.stable
+            } else if retry_failed && !substantial {
+                // No probe failed here. Keep the existing recovery interval.
+                self.startup = false;
+                if let Some(post_loss) = &self.post_loss {
+                    self.ceiling = post_loss.cap_ceiling(self.ceiling, self.floor);
+                }
+                reason = Some(PacingReason::PacketLoss);
+                self.ceiling
             } else {
+                self.startup = false;
                 reason = Some(PacingReason::PacketLoss);
                 if let Some(post_loss) = &mut self.post_loss {
                     let next = post_loss.packet_loss_rate(old, self.floor, self.ceiling);
@@ -738,7 +803,6 @@ impl AdaptivePacing {
                 }
             };
             self.limit = Some(next.clamp(self.floor, self.ceiling));
-            self.startup = false;
             self.after_frame = last_sent;
             self.clean_since = None;
         } else {
@@ -867,7 +931,11 @@ impl AdaptivePacing {
                     }) {
                         self.probe = None;
                         if old == self.ceiling {
-                            self.limit = None;
+                            // A lower cut may have recovered to a learned wired
+                            // limit. Keep sampling clean time there for a retry.
+                            if !self.post_loss.is_some_and(|p| p.at_learned_limit(old)) {
+                                self.limit = None;
+                            }
                             self.startup = false;
                         }
                     }
@@ -925,6 +993,9 @@ impl AdaptivePacing {
                                     Duration::from_secs(2)
                                 },
                             });
+                            if wifi_pacing && self.startup {
+                                self.wifi.first_picture = last_sent.map(|n| n.wrapping_add(1));
+                            }
                             // A report about any step of a hurried start-up counts.
                             if self.wifi.hurried.is_none() {
                                 self.after_frame = last_sent;
@@ -932,15 +1003,17 @@ impl AdaptivePacing {
                             if self.known_pace() {
                                 self.wifi.hurried = Some(now);
                             }
-                        } else if let Some(post_loss) = &mut self.post_loss
-                            && now.saturating_duration_since(clean) >= Duration::from_secs(60)
-                        {
-                            post_loss.retry_after_clean(old);
                         } else if self.startup {
                             // The initial wire-demand floor can already equal a
                             // low physical ceiling. Confirm it without probing.
                             self.limit = None;
                             self.startup = false;
+                        } else if let Some(post_loss) = &mut self.post_loss {
+                            post_loss.retry_after_clean(
+                                old,
+                                now,
+                                now.saturating_duration_since(clean),
+                            );
                         }
                     }
                 }
@@ -950,6 +1023,14 @@ impl AdaptivePacing {
                         .probe
                         .as_ref()
                         .map_or_else(|| self.current(), |probe| probe.stable);
+                    // A marginal link can pass a two-second probe until the
+                    // next large picture. Retire the extra wait only after
+                    // sustained clean video at the full confirmed pace.
+                    if confirmed == self.ceiling
+                        && now.saturating_duration_since(clean) >= Duration::from_secs(120)
+                    {
+                        self.recovery_hold = wifi::SHORTEST_HOLD;
+                    }
                     self.wifi.held(now, clean, confirmed, self.ceiling);
                 }
             }

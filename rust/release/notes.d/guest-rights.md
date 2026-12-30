@@ -1,0 +1,1 @@
+- **Playing together.** Guests can no longer run PC commands or trigger device commands by joining or leaving. While playing as guests, they cannot start another game, transfer files, change PC settings or manage guests, even if their device usually can. Disconnect ends only their own stream. Quitting after they leave keeps the owner’s game running.

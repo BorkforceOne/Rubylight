@@ -575,15 +575,16 @@ fn a_loss_while_start_up_hurries_returns_to_the_ordinary_start_however_late() {
         let last = stream.last;
         stream.report(frame, last, Block::Recovered { lost: 1, data: 100 });
         assert_eq!(moment(&mut stream), SEED, "{moments}");
-        assert!(!stream.pacing.startup);
+        assert!(stream.pacing.startup);
         assert!(stream.pacing.carried().unwrap().start_failed);
         // Reports that were still under way then change nothing more.
         let last = stream.last;
         stream.report(frame + 1, last, Block::Unrecoverable);
         stream.report(frame + 2, last, Block::Unrecoverable);
-        for _ in 0..8 {
+        for _ in 0..4 {
             assert_eq!(moment(&mut stream), SEED);
         }
+        assert!(back_after(&mut stream, 8).is_some());
     }
     // After that half second the pace is confirmed: one repaired packet is a small loss.
     let (mut stream, _) = hurry(12);
@@ -741,4 +742,66 @@ fn a_lone_loss_returns_in_ten_seconds_and_losses_that_keep_coming_wait_longer() 
     }
     assert_eq!(heavy_loss(&mut stream), Some((CEILING, SEED)));
     assert_eq!(stream.pacing.wifi.hold, Duration::ZERO);
+}
+
+#[test]
+fn one_repaired_picture_retries_once_then_only_sustained_full_pace_ends_backoff() {
+    for lost in [1, 4, 5] {
+        let mut stream = remembering(None);
+        let repair = Block::Recovered { lost, data: 24 };
+        stream.healthy();
+        let end = stream.last + 10;
+        stream.report(end, end, repair);
+        assert_eq!(stream.healthy().unwrap().1, SEED);
+        assert_eq!(stream.pacing.recovery_hold, wifi::SHORTEST_HOLD);
+        let mut clear = remembering(None);
+        clear.healthy();
+        clear.report(end, end, repair);
+        clear.healthy();
+        assert!(back_after(&mut clear, 8).is_some());
+
+        stream.healthy();
+        let end = stream.last + 10;
+        stream.report(end, end, repair);
+        assert_eq!(stream.healthy().unwrap().1, SEED);
+        assert!(!stream.pacing.startup);
+        assert_eq!(stream.pacing.recovery_hold, Duration::from_secs(16));
+        for _ in 0..32 {
+            assert_eq!(stream.healthy(), None);
+        }
+        assert!(stream.healthy().is_some());
+        for _ in 0..4 {
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.recovery_hold, Duration::from_secs(16));
+        for _ in 0..240 {
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.current(), CEILING);
+        assert_eq!(stream.pacing.recovery_hold, wifi::SHORTEST_HOLD);
+    }
+}
+
+#[test]
+fn retry_after_a_simultaneous_budget_change_waits_for_a_fresh_sample() {
+    let mut stream = remembering(None);
+    stream.healthy();
+    let end = stream.last + 10;
+    stream.report(end, end, Block::Recovered { lost: 1, data: 24 });
+    assert_eq!(stream.pacing.rate(FAST, DEMAND + 2_000_000, 40_000), SEED);
+    assert_eq!(stream.healthy(), None);
+    assert_eq!(stream.healthy(), Some((SEED, SEED + SEED / 8)));
+}
+
+#[test]
+fn losing_a_packet_above_a_confirmed_step_keeps_the_longer_hold() {
+    let mut stream = remembering(None);
+    let stable = stream.healthy().unwrap().1;
+    assert!(stable > SEED);
+    assert!(stream.healthy().unwrap().1 > stable);
+    let end = stream.last + 10;
+    stream.report(end, end, Block::Recovered { lost: 1, data: 24 });
+    assert_eq!(stream.healthy().unwrap().1, stable);
+    assert!(!stream.pacing.startup);
+    assert_eq!(stream.pacing.recovery_hold, Duration::from_secs(16));
 }

@@ -146,10 +146,7 @@ impl Drop for Guard {
         let Some(pace) = self.session.carried_pace() else {
             return;
         };
-        if let Err(error) = self
-            .host
-            .save_wifi_pace(token, pace, loss_memory::unix_now())
-        {
+        if let Err(error) = self.host.save_wifi_pace(token, pace, loss_memory::unix_now) {
             tracing::warn!(%error, "could not save the pace this device's Wi-Fi carried");
         }
     }
@@ -249,7 +246,12 @@ impl Host {
         clients
     }
 
-    fn save_wifi_pace(&self, token: Token, pace: CarriedPace, now: u64) -> Result<()> {
+    fn save_wifi_pace(
+        &self,
+        token: Token,
+        pace: CarriedPace,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<()> {
         // The lock order of the loss history: epochs, then the pairings.
         let epochs = self.keyframe_loss_epochs.lock().unwrap();
         if *epochs.get(&token.client.uuid).unwrap_or(&0) != token.epoch {
@@ -263,6 +265,8 @@ impl Host {
         {
             return Ok(());
         }
+        // Read under the lock, so a pace saved while this stream waited is not a future one.
+        let now = clock();
         let mut links = read(&state, now);
         let saved = links.iter().find(|l| l.same_path(&token.path));
         let change = change(saved, pace, now);

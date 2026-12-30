@@ -44,6 +44,15 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            if !same_device(&game.owner, &client.uuid)
+                && h.device_guests.knows_in(&game.generation, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             #[cfg(target_os = "linux")]
             if butterpollo_win_io::process::gamescope::reserved()
                 && !same_device(&game.owner, &client.uuid)
@@ -259,6 +268,16 @@ pub fn resolve_launch_app(
     {
         bail!(
             "Remote Input is off on this PC. Turn on Remote Input app entry in the Rubylight console, under Settings."
+        );
+    }
+    // A stale Monitor tile for its owner is normalized to a resume before this check.
+    // A fresh launch by query alone must still respect the PC switch.
+    if role == Role::RemoteMonitor
+        && (!resume || owner != remote::Owner::Monitor)
+        && !h.config.read().unwrap().enable_remote_monitor()
+    {
+        bail!(
+            "Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings."
         );
     }
     if mic_only {

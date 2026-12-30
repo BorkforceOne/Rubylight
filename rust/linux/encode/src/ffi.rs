@@ -41,6 +41,7 @@ pub struct Layer {
     pub size: [u32; 2],
 }
 #[repr(C)]
+#[derive(Default)]
 pub struct View {
     pub active: [u32; 4],
     pub white_nits: f32,

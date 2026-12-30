@@ -142,6 +142,14 @@ fn the_clipboard_permissions_decide_each_way() {
         &device(view | WRITE | READ | FILE_DOWNLOAD | FILE_UPLOAD),
     );
     assert!(ft_allowed.files_read && ft_allowed.files_write);
+    let mut guest = device(u32::MAX);
+    guest.options.insert(
+        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+        "1".into(),
+    );
+    let guest = allowed(&ft_on, &guest);
+    assert!(guest.read && guest.write && guest.png.is_some());
+    assert!(!guest.files_read && !guest.files_write);
     assert!(!allowed(&ft_on, &device(view | WRITE | READ)).files_read);
     let write_only = allowed(&config, &device(view | WRITE));
     assert!(write_only.write && !write_only.read);

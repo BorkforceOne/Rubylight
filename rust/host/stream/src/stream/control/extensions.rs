@@ -36,7 +36,7 @@ fn session_server_command(
     authenticated: bool,
     command_at: &mut Option<Instant>,
 ) -> Option<crate::process::MenuRun> {
-    if s.launch.guest().is_some() {
+    if h.device_guests.session_guest(h, s).is_some() {
         return None;
     }
     server_command(h, &s.launch.client, payload, authenticated, command_at)
@@ -457,6 +457,9 @@ mod tests {
         assert_eq!(run.map(|r| r.cmd), Some("echo first".into()));
         assert!(at.is_some());
 
+        let monitor = f.session(client.clone(), Role::RemoteMonitor);
+        let _other = f.guest_stream(client.clone().second_screen());
+        assert!(session_server_command(&f.host, &monitor, &[0], true, &mut None).is_none());
         let mut guest_launch = f.launch(client, Role::Stream);
         guest_launch
             .options

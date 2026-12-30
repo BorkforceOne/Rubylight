@@ -3,7 +3,7 @@
 //! Permissions:
 //! - `GET /audio/party`: `view` or `launch`, or an active guest streaming on this host.
 //! - `POST /audio/party`: `launch` or an active guest for `own_mix` and `slot_updates`;
-//!   session owner or `host_control` required for `host_output_mode` (`409 not_session_owner`
+//!   session owner required for `host_output_mode` (`409 not_session_owner`
 //!   otherwise).
 
 use super::{Failure, Reply, caller, json, permission_required, read_body};

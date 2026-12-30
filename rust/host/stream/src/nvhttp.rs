@@ -105,6 +105,8 @@ pub type Args = HashMap<String, String>;
 const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 mod bandwidth_probe_tests;
+#[cfg(test)]
+mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[derive(Debug)]
@@ -580,6 +582,7 @@ async fn applist(
             remote_owner(&h, &client.uuid),
             game.as_ref(),
             config.boolean("enable_input_only_mode", false),
+            config.enable_remote_monitor(),
             configured,
         )
         .entries

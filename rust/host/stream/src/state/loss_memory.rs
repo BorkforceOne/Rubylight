@@ -196,11 +196,9 @@ impl Drop for Guard {
         if observed.is_none() && !healthy_probe {
             return;
         }
-        let now = unix_now();
-        let observed_at = observed.map(|at| now.saturating_sub(at.elapsed().as_secs()));
         if let Err(error) = self
             .host
-            .finish_keyframe_loss(token, observed_at, healthy_probe, now)
+            .finish_keyframe_loss(token, observed, healthy_probe, unix_now)
         {
             tracing::warn!(%error, "could not save the device's video loss history");
         }
@@ -302,9 +300,9 @@ impl Host {
     fn finish_keyframe_loss(
         &self,
         token: Token,
-        observed_at: Option<u64>,
+        observed: Option<Instant>,
         healthy_probe: bool,
-        now: u64,
+        clock: impl FnOnce() -> u64,
     ) -> Result<()> {
         // One lock order everywhere: epoch map, then paired state. In
         // particular no disk write can race a reset or overwrite client edits.
@@ -320,8 +318,12 @@ impl Host {
         {
             return Ok(());
         }
+        // Read under the lock. A stream that ends beside this one may have saved its route
+        // while this one waited, and an older reading would drop that route as a future one.
+        let now = clock();
+        let observed_at = observed.map(|at| now.saturating_sub(at.elapsed().as_secs()));
         let mut routes = read(&state, now);
-        if let Some(observed_at) = observed_at.filter(|at| *at <= now && now - at < RETENTION) {
+        if let Some(observed_at) = observed_at.filter(|at| now - at < RETENTION) {
             if let Some(route) = routes
                 .iter_mut()
                 .find(|r| r.matches(&token.client.uuid, &token.scope))

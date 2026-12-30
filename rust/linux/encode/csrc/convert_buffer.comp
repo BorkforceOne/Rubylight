@@ -8,6 +8,7 @@ layout(constant_id = 1) const bool WIDE = false;  // ten bits at the top of sixt
 layout(constant_id = 2) const uint PACKING = 0u;
 layout(binding = 0) uniform sampler2D source;
 layout(binding = 1, std430) writeonly buffer Planes { uint words[]; };
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_GOOGLE_include_directive : require
 #include "rgb.glsl"
 uint coded(vec4 row, vec3 colour)
@@ -83,7 +84,8 @@ void main()
 	for (uint row = 0; row < 2; row++) {
 		uvec2 at = corner + uvec2(0, row);
 		uvec4 y, cb, cr;
-		for (int i = 0; i < 4; i++) {
+		// Fixed indices let the driver fold the two chroma weight vectors.
+		[[unroll]] for (int i = 0; i < 4; i++) {
 			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
 			y[i] = coded(p.luma, colour);
 			if (FULL_CHROMA) {

@@ -23,6 +23,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.webrtc_port(), WEBRTC_PORT);
     assert_eq!(c.webrtc_media_port(), WEBRTC_MEDIA_PORT);
     assert!(!c.dsu_server_lan());
+    assert!(c.enable_remote_monitor());
     assert_eq!(c.remove_remote_monitor(), RemoveRemoteMonitor::Never);
     assert_eq!(c.remote_takeover_confirm(), RemoteTakeoverConfirm::Always);
     assert!(c.auto_dualsense_features());
@@ -99,7 +100,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 308);
+    assert_eq!(toml_keys.len(), 309);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()

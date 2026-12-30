@@ -846,20 +846,15 @@ fn target(width: usize, height: usize, buffer: bool) -> ffi::Settings {
 }
 /// The planes of a picture that was converted `times` times. None without a Vulkan device.
 fn converted(raw: &ffi::Settings, rgb: &[[u8; 3]], width: usize, times: i32) -> Option<Vec<u8>> {
-    converted_with(raw, rgb, width, ffi::Layer::default(), times)
+    converted_with(raw, rgb, width, ffi::View::default(), times)
 }
 fn converted_with(
     raw: &ffi::Settings,
     rgb: &[[u8; 3]],
     width: usize,
-    cursor: ffi::Layer,
+    view: ffi::View,
     times: i32,
 ) -> Option<Vec<u8>> {
-    let view = ffi::View {
-        cursor,
-        // SAFETY: numbers and null pointers only.
-        ..unsafe { std::mem::zeroed() }
-    };
     let picture: Vec<u8> = rgb.iter().flat_map(|&[r, g, b]| [b, g, r, 0]).collect();
     let mut out = vec![0; (raw.width * raw.height) as usize * 3 * 2];
     let mut error = [0; ROOM];
@@ -884,6 +879,8 @@ fn converted_with(
     }
     (ret == 0).then_some(out)
 }
+
+mod colour;
 
 /// The shaders that convert into a buffer and into images, on
 /// whatever Vulkan device there is, also one on the CPU.
@@ -1077,7 +1074,11 @@ fn a_smaller_picture_shows_all_of_the_desktop() {
                 size: size.map(|v| v as u32),
             };
             let raw = target(TO.0, TO.1, buffer);
-            let out = converted_with(&raw, &desktop, from.0, cursor, 1).unwrap();
+            let view = ffi::View {
+                cursor,
+                ..Default::default()
+            };
+            let out = converted_with(&raw, &desktop, from.0, view, 1).unwrap();
             assert_codes(&out, &wanted, exact + 0.5);
         }
     }

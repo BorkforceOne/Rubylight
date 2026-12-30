@@ -300,6 +300,7 @@ mod evidence;
 mod latch_watch;
 mod learned_ceiling;
 mod probing;
+mod progress;
 mod sim_probing;
 mod sim_pyrowave;
 mod standing_queue;
@@ -595,4 +596,41 @@ fn lost_key_during_a_measured_start_cannot_hide_behind_the_pacing_fence() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_failed_measured_start_probe_counts_as_the_first_cut_if_loss_continues() {
+    // At full load jitter still leaves the latest step open. A rollback
+    // alone cannot fit the new 25 Mbps path. Count packets actually sent
+    // after the next loss report, including FEC and the encoder lag.
+    for (queue_ms, deadline) in [(50., 41.), (300., 42.2)] {
+        let mut link = Link::step(100., 25., 40., 60.);
+        link.queue_ms = queue_ms;
+        let mut sim = Sim::new(link, 50_000, 7.5);
+        sim.start_measured(9_000);
+        let mut rng = Rng::new(322);
+        sim.run_with_jitter(deadline + 0.35, || rng.next() * 0.005);
+        assert!(sim.mean_wire_bps(39., 40.) > 60e6);
+        let sent = sim.mean_wire_bps(deadline, deadline + 0.35);
+        assert!(sent <= 25e6, "{sent} bps with a {queue_ms} ms queue");
+    }
+}
+
+#[test]
+fn only_network_loss_on_a_measured_start_probe_counts_as_a_cut() {
+    for host_only in [true, false] {
+        let mut rig = Rig::new(40_000);
+        rig.lr.start_measured(rig.now(), 15_000, FEC, PERIOD);
+        rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+        rig.clean(2_100);
+        assert!(rig.lr.pending[0].is_some());
+        if host_only {
+            rig.run(PERIOD_MS * 3, |lr, frame, now| lr.on_send_loss(frame, now));
+        } else {
+            rig.lose_three();
+        }
+        rig.clean(200);
+        assert_eq!(rig.changes.last().unwrap().1.kind, ChangeKind::ProbeFailed);
+        assert_eq!(rig.lr.last_cut.is_some(), !host_only);
+    }
 }
