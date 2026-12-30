@@ -1,6 +1,5 @@
 <script lang="ts">
-  import Unavailable from '../components/Unavailable.svelte';
-  import { linuxHost, windowsHost, MAC_UNAVAILABLE, macHost } from '../lib/platform';
+  import { linuxHost, windowsHost, macHost } from '../lib/platform';
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
@@ -20,7 +19,7 @@
 <div class="page">
   {#snippet logs()}<Button href="/logs" icon="logs">View logs</Button>{/snippet}
   {#if macHost}
-    <PageHeader title="Troubleshoot" subtitle="Restart and settings backup." actions={logs} />
+    <PageHeader title="Troubleshoot" actions={logs} />
   {:else if linuxHost}
     <PageHeader title="Troubleshoot" subtitle="Restart, displays, crash reports and settings backup." actions={logs} />
   {:else}
@@ -43,15 +42,10 @@
   {:else if linuxHost}
     <Panel title="USB devices" flush><UsbipDoctorPanel /></Panel>
   {/if}
-  {#if !macHost}
   <Panel title="Reports and backup" flush>
     <CrashPanel />
     <BackupPanel />
   </Panel>
-  {:else}
-    <Unavailable title="USB devices" text={MAC_UNAVAILABLE.usb} />
-    <Panel title="Backup" flush><BackupPanel /></Panel>
-  {/if}
 </div>
 
 <style>

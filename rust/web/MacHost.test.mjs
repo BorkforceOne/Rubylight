@@ -55,11 +55,16 @@ test('the Mac offers browser play and its network settings', async () => {
   }
 });
 
-test('Troubleshoot on a Mac keeps restart and backup only', async () => {
+test('Mac diagnostics show private crash records without offering Windows memory dumps', async () => {
   const body = await page('/src/pages/Troubleshoot.svelte');
-  says(body, platform.MAC_UNAVAILABLE.usb);
-  says(body, 'Restart and settings backup.');
-  assert.doesNotMatch(body, /USB\/IP driver|Crash reports|Disconnect|Co-op/);
+  says(body, 'Crash reports');
+  says(body, 'Reports and backup');
+  assert.doesNotMatch(body, /USB|Disconnect|Co-op/);
+  const help = await page('/src/pages/Help.svelte');
+  says(help, 'Download support bundle');
+  assert.doesNotMatch(help, /memory dump|Windows|Linux/);
+  const { primary } = await load('/src/lib/navigation.ts');
+  assert.ok(!primary.some(item => item.path === '/workstations'));
   assert.doesNotMatch(body, otherSystems);
 });
 
