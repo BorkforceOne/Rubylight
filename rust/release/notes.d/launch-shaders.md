@@ -1,1 +1,1 @@
-- Windows gives a new stream priority over background encoder checks and gets colour conversion ready earlier for Desktop.
+- Windows gives a new stream priority over background encoder checks.
