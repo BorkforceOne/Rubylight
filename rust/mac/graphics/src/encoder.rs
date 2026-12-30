@@ -20,7 +20,7 @@ mod throughput;
 mod worker;
 
 use crate::{
-    capture::{Device, GpuImage, Image, Pixel},
+    capture::{Device, GpuImage, Image},
     compute::FocusSettings,
     overlay::Overlay,
 };
@@ -313,7 +313,7 @@ impl Encoder {
     }
 
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
-        self.matches_capture_device(image) && image.pixel == Pixel::Bgra8
+        self.matches_capture_device(image) && convert::takes(self.plan.matrix, image)
     }
 
     pub fn matches_capture_device(&self, image: &GpuImage) -> bool {

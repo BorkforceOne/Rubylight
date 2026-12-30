@@ -131,6 +131,35 @@ fn a_captured_picture_is_given_back_once_it_is_encoded() {
     );
 }
 
+/// The stream makes a new encoder for a picture this one does not accept. Refusing what it can
+/// encode would do that for every picture.
+#[test]
+fn an_hdr_stream_keeps_its_encoder_for_captured_hdr_pictures() {
+    let _alone = alone();
+    let sdr = stream(1, 1280, 720);
+    let hdr = Negotiated {
+        hdr: true,
+        ..sdr.clone()
+    };
+    let mut converter =
+        convert::Converter::new(Plan::new(&sdr, &Config::default()).unwrap()).unwrap();
+    let plain = upload(&bars(1280, 720));
+    let buffer = converter.upload(&plain).unwrap();
+    let now = Instant::now();
+    let mut captured = GpuImage::from_pixel_buffer(Device::none(), buffer, now, now).unwrap();
+    captured.pixel = Pixel::Rgba10Pq;
+
+    let mut encoder = Encoder::new_gpu(&hdr, &captured).unwrap();
+    assert!(encoder.accepts_gpu_device(&captured));
+    assert_eq!(encode(&mut encoder, &captured, true).len(), 1);
+    // A display that leaves HDR sends plain pictures until the stream follows it.
+    assert!(encoder.accepts_gpu_device(&plain));
+
+    let encoder = Encoder::new_gpu(&sdr, &plain).unwrap();
+    assert!(encoder.accepts_gpu_device(&plain));
+    assert!(!encoder.accepts_gpu_device(&captured));
+}
+
 #[test]
 fn closing_with_a_picture_under_way_is_quick() {
     let _alone = alone();

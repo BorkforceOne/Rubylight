@@ -42,6 +42,16 @@ use objc2_video_toolbox::{
 };
 use std::ptr::{NonNull, null_mut};
 
+/// Whether a stream in `matrix` can take the colours of this picture. HDR pictures exist only as
+/// captured surfaces.
+pub(super) fn takes(matrix: Matrix, image: &GpuImage) -> bool {
+    match image.pixel {
+        Pixel::Bgra8 => true,
+        Pixel::Rgba10Pq => matrix == Matrix::Pq && image.pixel_buffer().is_some(),
+        _ => false,
+    }
+}
+
 /// How a stream's colours are signalled.
 pub(super) struct Signal {
     pub primaries: &'static CFString,
@@ -242,11 +252,7 @@ impl Converter {
         if let Some(overlay) = overlay {
             overlay.validate([target.0, target.1])?;
         }
-        if image.pixel != Pixel::Bgra8
-            && !(image.pixel == Pixel::Rgba10Pq
-                && self.plan.matrix == Matrix::Pq
-                && image.pixel_buffer().is_some())
-        {
+        if !takes(self.plan.matrix, image) {
             return Err(
                 NotOnThisGpu("The captured colours do not match the video format.".into()).into(),
             );
