@@ -7,7 +7,7 @@ and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
 
 | Works | Not yet |
 | --- | --- |
-| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder | HDR and 10-bit, PyroWave. AV1 needs a Mac that can encode it, which the M6 can't |
+| H.264 and HEVC in hardware, including 10-bit and 4:4:4 HEVC where supported | HDR on virtual displays, PyroWave |
 | A virtual display in your device's own size and refresh rate | Hiding the picture from the Mac's own screen |
 | Sound in stereo, with the Mac's speakers muted meanwhile | Surround, sound of one game only, microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
@@ -45,6 +45,17 @@ Home in the console says when one is missing. A Mac that nobody has signed in to
 can't stream.
 
 ## Screen and sound
+
+For HDR10, use an HDR-capable physical display on an Apple silicon Mac with macOS 15 or
+later. Choose that display on the host and enable HDR on your device. The Mac captures
+HDR for that stream and leaves the desktop settings alone. For a virtual display, turn
+off HDR on the device. You can still use 10-bit SDR over HEVC.
+
+For sharp coloured text, choose HEVC with native 4:4:4 if both devices support it.
+The host checks each profile by encoding a picture. AV1 requires a hardware encoder
+that can send a complete 8-bit picture with its sequence header. An AV1 decoder alone
+cannot do this. For high resolutions at 120 Hz, prefer HEVC and reduce the refresh
+rate if frames arrive unevenly.
 
 A stream wakes the Mac's screen output, which can turn on a monitor or TV connected to it. The virtual
 display is the main display meanwhile, so the menu bar, new windows and the lock screen's password
