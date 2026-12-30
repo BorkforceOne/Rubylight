@@ -1329,3 +1329,34 @@ fn vaapi_fatal_error_stops_only_its_render_node() {
     assert!(!Card::new(Some("/dev/dri/renderD250")).stopped());
     assert!(!Card::default().stopped());
 }
+
+#[test]
+fn frame_warp_stops_an_open_worker_only_on_its_own_node() {
+    // Implicit layout is refused before a device can be opened.
+    let image = DmaBuf {
+        width: 4,
+        height: 4,
+        planes: vec![DmaBufPlane {
+            fd: -1,
+            offset: 0,
+            stride: 16,
+        }],
+        fourcc: 0,
+        modifier: (1 << 56) - 1,
+    };
+    let run = |worker: &mut Warp| {
+        let mut constants = [0; 16];
+        constants[..4].fill(4);
+        worker
+            .run(&image, constants, 4, &mut [0; 16], &mut [])
+            .unwrap_err()
+            .to_string()
+    };
+    let node = "/dev/dri/renderD247";
+    let mut a = Warp::open(node).unwrap();
+    let mut b = Warp::open("/dev/dri/renderD248").unwrap();
+    assert!(run(&mut a).contains("buffer layout"));
+    Card::new(Some(node)).stop();
+    assert!(run(&mut a).contains("GPU work stopped"));
+    assert!(run(&mut b).contains("buffer layout"));
+}

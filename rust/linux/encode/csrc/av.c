@@ -987,6 +987,7 @@ struct rl_av *rl_warp_open(const char *node)
 	struct rl_av *e = av_mallocz(sizeof(*e));
 	if (!e) return NULL;
 	e->kind = VULKAN;
+	e->card = rl_gpu_node(node);
 	e->device_name = av_strdup(node);
 	if (!e->device_name) { av_free(e); return NULL; }
 	return e;
