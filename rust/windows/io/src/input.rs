@@ -129,6 +129,7 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
 type InputState = State<INPUT, crate::keylayout::Layout, Gamepads>;
 pub struct Injector {
     desktop: Option<worker::Desktop>,
+    delivery_errors: worker::DeliveryErrors,
     input: InputState,
     touches: BTreeMap<u32, POINTER_TOUCH_INFO>,
     /// The pass's touch moves not yet injected, by client id: they go out in one frame.
@@ -236,6 +237,7 @@ impl Injector {
         // stream's display exists: a controller's arrival is sent only once.
         let mut injector = Self {
             desktop: None,
+            delivery_errors: Default::default(),
             input: State::new(
                 policy,
                 profile,

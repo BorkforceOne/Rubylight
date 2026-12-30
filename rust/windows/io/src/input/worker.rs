@@ -4,6 +4,37 @@
 use super::*;
 use std::sync::{Arc, mpsc};
 
+#[derive(Default)]
+pub(super) struct DeliveryErrors {
+    next: Option<Instant>,
+    suppressed: u64,
+}
+
+impl DeliveryErrors {
+    fn report(&mut self, now: Instant) -> bool {
+        if self.next.is_some_and(|next| now < next) {
+            self.suppressed += 1;
+            return false;
+        }
+        self.summarize();
+        self.next = Some(now + butterpollo_session::session::EVENT_PERIOD);
+        true
+    }
+
+    fn summarize(&mut self) {
+        let count = std::mem::take(&mut self.suppressed);
+        if count > 0 {
+            tracing::warn!(count, "additional desktop input failures");
+        }
+    }
+}
+
+impl Drop for DeliveryErrors {
+    fn drop(&mut self) {
+        self.summarize();
+    }
+}
+
 enum Work {
     Input(Vec<Event>, Option<Instant>),
     Update(Box<dyn FnOnce(&mut Injector) + Send>),
@@ -119,8 +150,11 @@ impl Injector {
         self.desktop.as_ref().is_some_and(|worker| worker.queued)
     }
 
-    pub(super) fn warn_delivery(&self, error: anyhow::Error) {
-        tracing::warn!(%error, "desktop input injection failed");
+    pub(super) fn warn_delivery(&mut self, error: anyhow::Error) {
+        if !self.delivery_errors.report(Instant::now()) {
+            return;
+        }
+        // Warnings::event logs the first failure itself.
         self.input.warnings.event(
             "input_injection",
             format!(
@@ -202,6 +236,19 @@ mod tests {
         button: 1,
         down: true,
     };
+
+    #[test]
+    fn refused_moves_log_once_then_count_repetitions() {
+        let mut errors = DeliveryErrors::default();
+        let now = Instant::now();
+        assert!(errors.report(now));
+        for n in 1..1000 {
+            assert!(!errors.report(now + Duration::from_millis(n)));
+        }
+        assert_eq!(errors.suppressed, 999);
+        assert!(errors.report(now + butterpollo_session::session::EVENT_PERIOD));
+        assert_eq!(errors.suppressed, 0);
+    }
 
     #[test]
     fn stalled_desktop_keeps_chords_in_order_and_releases_on_disconnect() -> Result<()> {
