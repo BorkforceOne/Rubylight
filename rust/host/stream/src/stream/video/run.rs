@@ -370,8 +370,7 @@ impl SessionThread<'_> {
                 if version != config_version
                     || calibration_due.is_some_and(|due| Instant::now() >= due)
                 {
-                    let before =
-                        std::mem::replace(&mut base_config, effective_config(&h, &s.launch)?);
+                    let before = config::reload_video_config(h, s, &stream, &mut base_config)?;
                     rtx_hdr_display.follow(self, &before, &base_config, &prepared, &enhancer);
                     config_version = version;
                     let minimum = config::minimum_fps_target(&base_config);

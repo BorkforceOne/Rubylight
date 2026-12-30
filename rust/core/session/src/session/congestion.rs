@@ -3,6 +3,35 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, Weak};
 
+/// The host ceiling applies even when the device, WebRTC or a diagnostic
+/// owns bitrate. Keep their target so lifting a cap need not guess it.
+pub struct Bitrate {
+    target: AtomicU32,
+    ceiling: AtomicU32,
+}
+
+impl Bitrate {
+    pub(super) fn new(target: u32) -> Self {
+        Self {
+            target: AtomicU32::new(target),
+            ceiling: AtomicU32::new(u32::MAX),
+        }
+    }
+
+    pub(super) fn set_maximum(&self, kbps: u32) {
+        self.ceiling
+            .store(if kbps == 0 { u32::MAX } else { kbps }, Ordering::Release);
+    }
+
+    pub fn load(&self, order: Ordering) -> u32 {
+        self.target.load(order).min(self.ceiling.load(order))
+    }
+
+    pub fn store(&self, kbps: u32, order: Ordering) {
+        self.target.store(kbps, order);
+    }
+}
+
 type ClientBitrateRevMap =
     HashMap<usize, (Weak<butterpollo_input_policy::couch_menu::Shared>, u64)>;
 
@@ -245,8 +274,10 @@ impl<P, A> Session<P, A> {
         } else {
             target_kbps
         };
-        let previous = self.bitrate.swap(capped, Ordering::AcqRel);
-        (previous != capped).then_some((previous, capped))
+        let previous = self.bitrate.load(Ordering::Acquire);
+        self.bitrate.store(capped, Ordering::Release);
+        let applied = self.bitrate.load(Ordering::Acquire);
+        (previous != applied).then_some((previous, applied))
     }
     /// The bitrate pictures are paced for: the stream's, or the encoder's lowest where that is more.
     pub fn paced_bitrate(&self) -> u32 {

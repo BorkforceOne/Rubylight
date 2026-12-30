@@ -377,6 +377,40 @@ pub(crate) fn console_sdl_gamepad(
     Ok(butterpollo_input_policy::input_policy::sdl_gamepad_compatibility(&config, 0))
 }
 
+/// The sender and frame scheduler start once. Keep their choices and the
+/// negotiated feedback mode in sync on live reload, resize and roam.
+pub(super) fn video_config(s: &Session, mut c: Config) -> Config {
+    let keys = ["packet_pacing", "bitrate_adaptation", "frame_pacing"];
+    let startup = s
+        .startup_pacing
+        .get_or_init(|| keys.map(|key| c.values.get(key).cloned()));
+    for (key, value) in keys.into_iter().zip(startup) {
+        if let Some(value) = value {
+            c.values.insert(key.into(), value.clone());
+        } else {
+            c.values.remove(key);
+        }
+    }
+    c
+}
+
+/// Called on the video loop's existing 250 ms settings check. A new cap
+/// changes both controllers' bounds without relinquishing a client takeover.
+pub(super) fn reload_video_config(
+    h: &Shared,
+    s: &Session,
+    stream: &butterpollo_media_policy::rtsp::Negotiated,
+    current: &mut Config,
+) -> Result<Config> {
+    let next = video_config(s, effective_config(h, &s.launch)?);
+    let maximum = max_bitrate_kbps(stream.codec, &next);
+    if maximum != max_bitrate_kbps(stream.codec, current) {
+        s.rebuild_link_rate(stream, next.link_rate_adaptation(), maximum);
+        rebuild_congestion(s, stream, &next);
+    }
+    Ok(std::mem::replace(current, next))
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();

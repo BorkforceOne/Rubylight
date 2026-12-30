@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "正在使用其他裝置嗎？請在電腦上開啟此頁面：只有在電腦上才能建立第一個帳戶。",
 "On arrival (lowest latency)": "抵達即編碼（最低延遲）",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "「抵達即編碼」會立即編碼每個影格，延遲最低。「固定時間格」會依固定計時器編碼，因此會增加延遲。",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "「抵達即編碼」仍會將編碼限制在串流的影格率。可變更新率（VRR）串流期間會忽略此設定。",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "「抵達即編碼」仍會將編碼限制在串流的影格率。可變更新率（VRR）串流期間會忽略此設定。重新連線後生效。",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "「開啟」會在最後一部裝置中斷連線時關閉這款遊戲（可能遺失未儲存的進度）。「關閉」會讓遊戲繼續執行，以便稍後繼續。主機設定：<a>設定 › 遊戲</a>。",
 "On device disconnect": "裝置中斷連線時",
 "On disconnect": "中斷連線時",

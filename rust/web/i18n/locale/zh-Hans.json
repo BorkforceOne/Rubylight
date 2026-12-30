@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "在其他设备上？请在电脑本机上打开此页面：只能在那里创建首个账号。",
 "On arrival (lowest latency)": "到达时（最低延迟）",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "“到达时”会立即编码每一帧，延迟最低。“固定网格”按固定的定时器编码，会增加延迟。",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "“到达时”仍会将编码限制在串流帧率内。可变刷新率（VRR）串流期间忽略此项。",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "“到达时”仍会将编码限制在串流帧率内。可变刷新率（VRR）串流期间忽略此项。重新连接后生效。",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "开启后，最后一台设备断开时会关闭此游戏（未保存的进度可能会丢失）。关闭则让它继续运行，以便稍后继续。主机设置：<a>设置 › 游戏</a>。",
 "On device disconnect": "设备断开时",
 "On disconnect": "断开时",

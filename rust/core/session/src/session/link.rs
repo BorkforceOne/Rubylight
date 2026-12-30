@@ -132,6 +132,7 @@ impl<P, A> Session<P, A> {
     /// is forgotten, and a client that took the bitrate over keeps it.
     pub fn rebuild_link_rate(&self, stream: &Negotiated, enabled: bool, maximum_kbps: u32) {
         let mut link = self.link_rate.lock().unwrap();
+        self.bitrate.set_maximum(maximum_kbps);
         // Before the bitrate from before the cut: see `store_limited`.
         self.fec_split_full.store(0, Ordering::Release);
         if let Some(kbps) = link.restore.take() {

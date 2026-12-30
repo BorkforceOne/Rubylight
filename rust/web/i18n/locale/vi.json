@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Đang dùng thiết bị khác? Hãy mở trang này ngay trên PC: chỉ ở đó mới tạo được tài khoản đầu tiên.",
 "On arrival (lowest latency)": "Khi có khung hình (độ trễ thấp nhất)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "“Khi có khung hình” mã hóa ngay từng khung hình để có độ trễ thấp nhất. “Nhịp cố định” mã hóa theo bộ hẹn giờ cố định nên trễ hơn.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "“Khi có khung hình” vẫn giới hạn việc mã hóa ở tốc độ khung hình của stream. Bị bỏ qua khi stream có tần số quét biến thiên (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "“Khi có khung hình” vẫn giới hạn việc mã hóa ở tốc độ khung hình của stream. Bị bỏ qua khi stream có tần số quét biến thiên (VRR). Kết nối lại để áp dụng.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "“Bật” sẽ đóng trò chơi này khi thiết bị cuối cùng ngắt kết nối (tiến trình chưa lưu có thể mất). “Tắt” để trò chơi chạy tiếp và tiếp tục chơi sau. Cài đặt của PC: <a>Cài đặt › Trò chơi</a>.",
 "On device disconnect": "Khi thiết bị ngắt kết nối",
 "On disconnect": "Khi ngắt kết nối",
