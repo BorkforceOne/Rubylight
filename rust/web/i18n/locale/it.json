@@ -1,4 +1,9 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Questa scheda AMD non può codificare il video richiesto. Scegli un altro codec o una risoluzione inferiore.",
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD non ha potuto codificare direttamente la prima immagine. Lo stesso codificatore ora legge le immagini dalla memoria di sistema.",
+"AMD video is paused": "Video AMD in pausa",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "Il video AMD ha smesso di rispondere. Seleziona «Riprova» in Home. Se resta in pausa, riavvia il PC.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Un’altra istanza di Rubylight usa il video AMD. Chiudila e seleziona «Riprova» in Home.",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Copre i monitor fisici con uno sfondo nero o un poster durante lo streaming. La scorciatoia disponibile appare nella panoramica.",
 "Dismiss curtain <dismissShortcut/>": "Rimuovi la tendina <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Termina lo streaming per rimuovere la tendina.",

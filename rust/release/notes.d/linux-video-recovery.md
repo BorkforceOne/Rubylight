@@ -1,0 +1,2 @@
+- On Linux, Rubylight skips a startup step that may have caused some AMD graphics cards to freeze when starting a Gamescope stream.
+- If AMD video stops responding on Linux, Rubylight pauses streams on that card. You can switch to another card, or check the driver and choose **Try again** on Home. If it stays paused, restart the PC.

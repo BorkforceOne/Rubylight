@@ -64,6 +64,9 @@ struct Shared {
     backlog: AtomicUsize,
     /// The oldest picture is not drawn yet: its compositor is late, not the encoder.
     drawing: AtomicBool,
+    recording: Option<Arc<super::interrupted::Recording>>,
+    amd_warnings: Option<Arc<dyn WarningSink>>,
+    card: native::Card,
     /// Slices are put together into whole pictures.
     joined: AtomicBool,
     /// Last completed rate request and the corresponding encoder rate.
@@ -79,19 +82,30 @@ pub(super) struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     patience: Duration,
+    amd: Option<Arc<super::amd::Lease>>,
     on_gpu: bool,
 }
 impl Worker {
     pub fn start(
-        encoder: native::Encoder,
+        active: super::amd::Active<native::Encoder>,
         settings: native::Settings,
         stream: Negotiated,
         on_gpu: bool,
         fec: u32,
         warnings: Arc<dyn WarningSink>,
     ) -> Result<Self> {
-        let shared = Arc::new(Shared::new(settings.whole_frames)?);
+        let mut shared = Shared::new(settings.whole_frames)?;
+        shared.card = native::Card::new(settings.device.as_deref());
+        shared.recording = active
+            .lease
+            .as_ref()
+            .and_then(|lease| lease.recording.clone());
+        if on_gpu && active.lease.is_some() {
+            shared.amd_warnings = Some(warnings.clone());
+        }
+        let shared = Arc::new(shared);
         let state = shared.clone();
+        let amd = active.lease.clone();
         let thread = std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
@@ -99,14 +113,17 @@ impl Worker {
                 // threads that capture and send.
                 // On a GPU the first picture opens the device and the encoder, which may take
                 // longer than a real-time thread may run without a pause.
-                let mut waits_for_gpu = settings.backend != native::Backend::Software;
-                let mut _priority = None;
+                let gpu = settings.backend != native::Backend::Software;
+                let mut priority = None;
+                let mut last_size = None;
                 let mut encoding = Encoding {
                     size: (settings.width, settings.height),
                     focus: None,
                     imported: false,
+                    converted: None,
                     metadata: settings.hdr,
                     av1: settings.codec == native::Codec::Av1,
+                    hevc_gop: (settings.codec == native::Codec::Hevc).then_some(0),
                     kbps: settings.bitrate_kbps,
                     vbv_kbits: settings.vbv_kbits,
                     writer: Writer::new(&settings, &stream),
@@ -115,13 +132,15 @@ impl Worker {
                         row_order: Notice::default(), size: Notice::default(),
                         repeats: RepeatCache::default(),
                     })),
-                    encoder,
+                    active,
                     pending: None,
                     on_gpu,
                     spent: Spent::default(),
                 };
                 loop {
                     let Some((job, lost)) = state.next(encoding.pending.is_some()) else {
+                        // Draining NVENC closes the codec. The next input opens it again.
+                        priority = None;
                         if let Err(error) = encoding.drain(&state) {
                             state.fail_drain(error);
                         }
@@ -130,15 +149,32 @@ impl Worker {
                         }
                         continue;
                     };
+                    // A change of source size can build the downscale shader.
+                    // Keep the first use lazy without compiling on a realtime thread.
+                    let size = (job.image.width, job.image.height);
+                    if last_size != Some(size) || encoding.reopens(&job) {
+                        priority = None;
+                    }
+                    last_size = Some(size);
                     let mut finished = false;
                     state.drawing.store(true, Ordering::Release);
                     let drawn = job.image.texture.drawn();
                     state.drawing.store(false, Ordering::Release);
-                    let result =
-                        drawn.and_then(|()| encoding.run(job, lost, &state, &mut finished));
+                    let result = drawn.and_then(|()| {
+                        if let Some(record) = &state.recording {
+                            record.submitted(Instant::now());
+                        }
+                        let result = encoding.run(job, lost, &state, &mut finished);
+                        if let Some(record) = &state.recording {
+                            record.finished(result.is_err() && state.card.stopped());
+                        }
+                        result
+                    });
                     let failed = result.is_err();
-                    if !failed && std::mem::take(&mut waits_for_gpu) {
-                        _priority = Some(crate::capture::EncoderPriority::new());
+                    if failed {
+                        priority = None;
+                    } else if gpu && priority.is_none() {
+                        priority = Some(crate::capture::EncoderPriority::new());
                     }
                     if let Err(error) = result {
                         // Conversion may have failed before submission, or the codec
@@ -149,7 +185,7 @@ impl Worker {
                         let loss = if settings.backend == native::Backend::Software {
                             None
                         } else {
-                            crate::device_loss::DeviceLost::latched()
+                            state.native_loss()
                         };
                         if let Some(loss) = loss {
                             let mut input = lock(&state.input);
@@ -178,6 +214,7 @@ impl Worker {
             shared,
             thread: Some(thread),
             patience: PATIENCE,
+            amd,
             on_gpu,
         })
     }
@@ -216,6 +253,12 @@ impl Worker {
     pub fn backlog(&self) -> usize {
         self.shared.backlog.load(Ordering::Acquire)
     }
+    pub fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
+        self.shared.native_loss()
+    }
+    pub fn amd(&self) -> Option<&super::amd::Lease> {
+        self.amd.as_deref()
+    }
     pub fn drawing(&self) -> bool {
         self.shared.drawing.load(Ordering::Acquire)
     }
@@ -242,6 +285,12 @@ impl Worker {
         Ok(frames)
     }
     pub fn take_into(&self, frames: &mut Vec<Encoded>) -> Result<()> {
+        if self.amd().is_some_and(super::amd::Lease::paused) {
+            return Err(crate::device_loss::DeviceLost::AMD_TIMEOUT.into());
+        }
+        if let Some(record) = &self.shared.recording {
+            record.heartbeat(Instant::now());
+        }
         let mut output = lock(&self.shared.output);
         if output.ready.is_empty()
             && let Some(error) = output.error.take()
@@ -264,9 +313,24 @@ impl Worker {
             }
         }
         let timer = crate::timing::Timer::new()?;
-        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let mut last = Instant::now();
+        let mut until = last + Duration::from_secs(10);
         while self.backlog() > 0 {
-            anyhow::ensure!(Instant::now() < until, "the encoder does not answer");
+            let at = Instant::now();
+            if at.duration_since(last) > Duration::from_millis(500) {
+                until = at + Duration::from_secs(10);
+            }
+            last = at;
+            if let Some(record) = &self.shared.recording {
+                record.heartbeat(at);
+            }
+            if at >= until {
+                if let Some(amd) = &self.amd {
+                    amd.pause();
+                    return Err(crate::device_loss::DeviceLost::AMD_TIMEOUT.into());
+                }
+                anyhow::bail!("the encoder does not answer");
+            }
             self.shared.signal.reset()?;
             if self.backlog() > 0 {
                 let turn = Instant::now() + std::time::Duration::from_millis(100);
@@ -297,6 +361,9 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(amd) = &self.amd {
+            amd.closing();
+        }
         let mut input = lock(&self.shared.input);
         input.stop = true;
         input.jobs.clear();
@@ -306,6 +373,8 @@ impl Drop for Worker {
             return;
         };
         if !join_within(thread, self.patience) {
+            // Closing a cold encoder or leaving a desktop does not prove a
+            // hang. Its lease still prevents another open until it closes.
             tracing::warn!("the graphics driver does not answer; its encoder is left behind");
         }
     }
@@ -323,6 +392,11 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
     true
 }
 impl Shared {
+    fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
+        self.card
+            .stopped()
+            .then_some(crate::device_loss::DeviceLost(libc::EIO))
+    }
     fn new(whole_frames: bool) -> Result<Self> {
         Ok(Self {
             input: Mutex::default(),
@@ -331,9 +405,28 @@ impl Shared {
             signal: Signal::new()?,
             backlog: AtomicUsize::new(0),
             drawing: AtomicBool::new(false),
+            recording: None,
+            amd_warnings: None,
+            card: native::Card::default(),
             joined: AtomicBool::new(whole_frames),
             rate: AtomicU64::default(),
         })
+    }
+
+    /// A clean refusal before the first packet changes the capture
+    /// route. A second attempt uses the same AMD codec and render node.
+    fn retry_in_memory(&self, gpu: &crate::capture::Device, maker: Option<route::Maker>) -> bool {
+        let Some(warnings) = &self.amd_warnings else {
+            return false;
+        };
+        if maker != Some(route::Maker::Capture) {
+            return false;
+        }
+        // Only native::refused_buffer above proves an import limitation.
+        // Never learn a permanent refusal from one busy encoder or ENOMEM.
+        gpu.retry_memory();
+        warnings.set("encoder_memory", super::interrupted::messages::MEMORY);
+        true
     }
 
     /// Return `None` for a drain request, idle tail or shutdown.
@@ -406,12 +499,15 @@ struct Encoding {
     size: (u32, u32),
     focus: Option<Box<focus::Map>>,
     wave: Option<Box<Wave>>,
-    encoder: native::Encoder,
+    active: super::amd::Active<native::Encoder>,
     /// The compositor may recycle its DMA-BUF when the last Picture goes away.
     /// Keep it alive across the asynchronous Vulkan read until NVENC returns output.
     pending: Option<(Stamp, Arc<Picture>)>,
     writer: Writer,
+    converted: Option<Converted>,
     av1: bool,
+    /// Pictures accepted since and including the last HEVC keyframe.
+    hevc_gop: Option<u64>,
     on_gpu: bool,
     /// The encoder read a GPU buffer before.
     imported: bool,
@@ -420,6 +516,42 @@ struct Encoding {
     vbv_kbits: u32,
     spent: Spent,
 }
+/// Weak ownership keeps an allocation identifiable without withholding a
+/// PipeWire buffer while waiting for the next desktop update.
+struct Converted {
+    source: std::sync::Weak<Picture>,
+    size: (u32, u32),
+    pixel: crate::capture::Pixel,
+    cursor: Option<crate::cursor::Cursor>,
+    overlay: Option<Overlay>,
+    white: f32,
+    hdr: native::Hdr,
+}
+
+impl Converted {
+    fn new(job: &Job) -> Self {
+        Self {
+            source: Arc::downgrade(&job.image.texture),
+            size: (job.image.width, job.image.height),
+            pixel: job.image.pixel,
+            cursor: job.image.cursor.clone(),
+            overlay: job.overlay.clone(),
+            white: job.white_nits,
+            hdr: job.metadata,
+        }
+    }
+
+    fn matches(&self, job: &Job) -> bool {
+        self.source.as_ptr() == Arc::as_ptr(&job.image.texture)
+            && self.size == (job.image.width, job.image.height)
+            && self.pixel == job.image.pixel
+            && self.white == job.white_nits
+            && self.hdr == job.metadata
+            && self.cursor == job.image.cursor
+            && self.overlay == job.overlay
+    }
+}
+
 /// Where the encoder thread's time went, for the log when a stream ends.
 #[derive(Default)]
 struct Spent {
@@ -515,7 +647,7 @@ fn copy_packet(av1: bool, packet: &native::Packet<'_>, whole: Option<Vec<u8>>) -
 
 /// A failed send/receive is no completion fence. On a hung GPU, leave the
 /// capture alive with the abandoned conversion resources.
-fn retire_failed_input(source: Arc<Picture>, wait: impl FnOnce() -> bool) {
+pub(super) fn retire_failed_input(source: Arc<Picture>, wait: impl FnOnce() -> bool) {
     if !wait() {
         std::mem::forget(source);
     }
@@ -527,14 +659,14 @@ impl Encoding {
             return Ok(());
         };
         let mut tail = None;
-        let result = self.encoder.drain_nvenc(&mut |packet| {
+        let result = self.active.encoder.drain_nvenc(&mut |packet| {
             let bytes = copy_packet(self.av1, &packet, None);
             tail = Some(stamp.piece(bytes, Unit::Whole, packet.keyframe));
         });
         // A failed submission may already have torn down the codec. In that
         // case drain returns without a callback and the old source still needs a fence.
         if result.is_err() || tail.is_none() {
-            retire_failed_input(source, || self.encoder.wait_for_inputs());
+            retire_failed_input(source, || self.active.encoder.wait_for_inputs());
         }
         result?;
         shared.deliver(
@@ -602,7 +734,7 @@ impl Encoding {
             view = self.writer.view(job)?;
             Some((&image, &view))
         } else {
-            self.writer.write(job, &mut self.encoder.planes()?)?;
+            self.writer.write(job, &mut self.active.encoder.planes()?)?;
             None
         };
         let converted = Instant::now();
@@ -611,7 +743,7 @@ impl Encoding {
         } else {
             pyrowave::PACKET_BOUNDARY
         };
-        let (bytes, packets) = match self.encoder.encode_pyrowave(
+        let (bytes, packets) = match self.active.encoder.encode_pyrowave(
             picture,
             plan.budget,
             boundary,
@@ -623,7 +755,7 @@ impl Encoding {
                     &mut self.imported,
                     &job.image,
                     false,
-                    self.encoder.refused_buffer(),
+                    self.active.encoder.refused_buffer(),
                 );
                 return Err(error.into());
             }
@@ -664,6 +796,14 @@ impl Encoding {
         Ok(())
     }
 
+    fn reopens(&self, job: &Job) -> bool {
+        job.plan.is_none()
+            && ((job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
+                && takes_rate(self.kbps, job.kbps, job.idr, false)
+                && !self.active.encoder.live_bitrate()
+                || self.pending.is_some() && self.metadata.is_some_and(|hdr| hdr != job.metadata))
+    }
+
     fn run(
         &mut self,
         job: Job,
@@ -675,10 +815,16 @@ impl Encoding {
             return self.wave(&job, plan, shared, finished);
         }
         if (job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
-            && takes_rate(self.kbps, job.kbps, job.idr, self.encoder.live_bitrate())
+            && takes_rate(
+                self.kbps,
+                job.kbps,
+                job.idr,
+                self.active.encoder.live_bitrate(),
+            )
         {
             self.drain_before_input(shared)?;
-            self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
+            self.converted = None;
+            self.active.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
             (self.kbps, self.vbv_kbits) = (job.kbps, job.vbv_kbits);
         }
         if self
@@ -686,15 +832,20 @@ impl Encoding {
             .is_some_and(|metadata| metadata != job.metadata)
         {
             self.drain_before_input(shared)?;
-            self.encoder.set_hdr(job.metadata);
+            self.active.encoder.set_hdr(job.metadata);
             self.metadata = Some(job.metadata);
         }
-        let mut idr = job.idr;
+        // Older decoders count signed 16-bit picture order values. Prefer
+        // resetting on a repeat, with a firm deadline even in continuous motion.
+        let mut idr = job.idr
+            || self.hevc_gop.is_some_and(|pictures| {
+                pictures >= butterpollo_media_policy::ltr::hevc_rollover_frames(job.repeat)
+            });
         let mut recovers = false;
         if let Some(lost) = lost
             && !idr
         {
-            recovers = self.encoder.invalidate(lost as i64);
+            recovers = self.active.encoder.invalidate(lost as i64);
             idr = !recovers;
         }
         // Only a whole picture can carry the reference-repair packet type.
@@ -711,7 +862,9 @@ impl Encoding {
         };
         let prior = self.pending.as_ref().map(|(stamp, _)| *stamp);
         let stamp = Stamp::output(prior, current);
+        let mut emitted_idr = false;
         let mut emit = |packet: native::Packet<'_>| {
+            emitted_idr |= packet.keyframe;
             let ends = packet.last && !std::mem::replace(finished, true);
             if joined || packet.keyframe || whole.is_some() || (packet.last && index == 0) {
                 let bytes = copy_packet(av1, &packet, whole.take());
@@ -736,7 +889,16 @@ impl Encoding {
         let start = Instant::now();
         self.spent.waited += start - job.submitted;
         let converted;
-        if self.on_gpu {
+        let last = self.converted.take();
+        if job.repeat
+            && job.focus.is_none()
+            && last.as_ref().is_some_and(|last| last.matches(&job))
+            && let Some(result) = self.active.encoder.repeat(number, idr, &mut emit)
+        {
+            result?;
+            converted = start;
+            self.converted = last;
+        } else if self.on_gpu {
             let image = job
                 .image
                 .texture
@@ -745,17 +907,29 @@ impl Encoding {
             let view = self.writer.view(&job)?;
             converted = Instant::now();
             let result = self
+                .active
                 .encoder
                 .encode_view(&image, &view, number, idr, &mut emit);
             learn_import(
                 &mut self.imported,
                 &job.image,
                 result.is_ok(),
-                self.encoder.refused_buffer(),
+                self.active.encoder.refused_buffer(),
             );
             if let Err(error) = result {
-                retire_failed_input(job.image.texture, || self.encoder.wait_for_inputs());
+                let maker = job.image.texture.maker();
+                retire_failed_input(job.image.texture, || self.active.encoder.wait_for_inputs());
+                if !shared.card.stopped()
+                    && !*finished
+                    && self.spent.pictures == 0
+                    && shared.retry_in_memory(&job.image.gpu, maker)
+                {
+                    tracing::warn!(%error, "first AMD encode failed; retrying the same encoder through system memory");
+                }
                 return Err(error.into());
+            }
+            if prior.is_none() && *finished {
+                self.converted = Some(Converted::new(&job));
             }
             // The codec verifies FIFO PTS before calling emit. An old packet
             // retires only its own backlog credit. Keep the new credit until output.
@@ -764,7 +938,7 @@ impl Encoding {
                 *finished = true;
             }
         } else {
-            let mut planes = self.encoder.planes()?;
+            let mut planes = self.active.encoder.planes()?;
             self.writer.write(&job, &mut planes)?;
             if let Some(request) = job.focus {
                 let map = self.focus.get_or_insert_with(|| {
@@ -772,7 +946,7 @@ impl Encoding {
                 });
                 map.prepare(request, &planes, idr || self.spent.pictures == 0, recovers);
                 converted = Instant::now();
-                let result = map.encode(&mut self.encoder, number, idr, &mut emit);
+                let result = map.encode(&mut self.active.encoder, number, idr, &mut emit);
                 let mut output = lock(&shared.output);
                 output.focus = map.stats;
                 if let Err(error) = result {
@@ -782,12 +956,24 @@ impl Encoding {
             } else {
                 self.focus = None;
                 converted = Instant::now();
-                self.encoder.encode(number, idr, &mut emit)?;
+                self.active.encoder.encode(number, idr, &mut emit)?;
+                self.converted = Some(Converted::new(&job));
             }
         }
         self.spent.pictures += 1;
         self.spent.converted += converted - start;
         self.spent.encoded += converted.elapsed();
+        if let Some(pictures) = &mut self.hevc_gop {
+            // Account at submission so two in-flight pictures cannot both
+            // request the reset. A codec reopen can also emit its own IDR.
+            *pictures = if idr {
+                1
+            } else if emitted_idr {
+                1 + u64::from(prior.is_some())
+            } else {
+                *pictures + 1
+            };
+        }
         shared.rate.store(rate, Ordering::Release);
         Ok(())
     }
@@ -829,21 +1015,46 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(50));
     }
 
+    #[test]
+    fn first_amd_refusal_moves_only_capture_to_memory_and_tells_the_player() -> Result<()> {
+        let mut state = Shared::new(true)?;
+        let mut device = crate::capture::Device::none();
+        device.luid = (810, 22);
+        let gpu = device.key();
+        let same_capture = device.clone();
+        let mut next = crate::capture::Device::none();
+        next.luid = device.luid;
+        let maker = route::Maker::Capture;
+        route::learn(gpu, maker, true);
+        assert!(!state.retry_in_memory(&device, Some(maker)));
+        let warnings = butterpollo_media_policy::recorded_warnings();
+        state.amd_warnings = Some(warnings.clone());
+        assert!(!state.retry_in_memory(&device, None));
+        assert!(!state.retry_in_memory(&device, Some(route::Maker::Display)));
+        assert_eq!(route::import(gpu, maker), Import::Works);
+        assert!(state.retry_in_memory(&device, Some(maker)));
+        assert!(same_capture.through_memory());
+        assert!(!next.through_memory());
+        assert_eq!(route::import(gpu, maker), Import::Works);
+        route::learn(gpu, maker, false);
+        assert!(next.through_memory());
+        assert_eq!(route::import(gpu, route::Maker::Display), Import::Untried);
+        assert_eq!(warnings.snapshot()[0].code, "encoder_memory");
+        Ok(())
+    }
+
     fn test_worker() -> Worker {
         Worker {
             shared: Arc::new(Shared::new(true).unwrap()),
             thread: None,
             patience: PATIENCE,
+            amd: None,
             on_gpu: true,
         }
     }
 
-    #[test]
-    fn idle_finish_does_not_flush_the_next_submission() {
-        let worker = test_worker();
-        assert!(worker.finish().unwrap().is_empty());
-        assert!(!lock(&worker.shared.input).flush);
-        worker.submit(Job {
+    fn test_job() -> Job {
+        Job {
             image: super::super::tests::picture(&crate::capture::Device::none(), 0),
             focus: None,
             plan: None,
@@ -858,7 +1069,33 @@ mod tests {
             metadata: native::Hdr::default(),
             overlay: None,
             submitted: Instant::now(),
-        });
+        }
+    }
+
+    #[test]
+    fn repeats_require_the_same_source_and_colour_conversion() {
+        let mut job = test_job();
+        let saved = Converted::new(&job);
+        job.idr = false;
+        job.number += 1;
+        assert!(saved.matches(&job));
+        job.metadata.max_cll = 1000;
+        assert!(!saved.matches(&job));
+        job.metadata = saved.hdr;
+        job.white_nits += 1.;
+        assert!(!saved.matches(&job));
+        job.white_nits = saved.white;
+        job.image = test_job().image;
+        assert!(!saved.matches(&job));
+        assert!(saved.source.upgrade().is_none());
+    }
+
+    #[test]
+    fn idle_finish_does_not_flush_the_next_submission() {
+        let worker = test_worker();
+        assert!(worker.finish().unwrap().is_empty());
+        assert!(!lock(&worker.shared.input).flush);
+        worker.submit(test_job());
         assert_eq!(worker.shared.next(false).unwrap().0.number, 1);
         assert!(!lock(&worker.shared.input).flush);
     }

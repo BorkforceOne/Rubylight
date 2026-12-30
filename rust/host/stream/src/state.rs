@@ -18,6 +18,7 @@ use std::{
 
 mod auth;
 mod codec_probe;
+mod config_version;
 mod desktop_sound;
 pub mod encoder_starts;
 pub mod graphics_check;
@@ -101,7 +102,7 @@ pub struct Host {
     pub started_config: Config,
     /// What [`Host::config_snapshot`] last handed out.
     config_snapshot: Mutex<Option<Arc<Config>>>,
-    pub config_version: std::sync::atomic::AtomicU64,
+    pub config_version: config_version::ConfigVersion,
     pub config_save: Mutex<()>,
     pub port_override: Option<u16>,
     pub identity: Identity,

@@ -6,6 +6,8 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Windows GPU encoding after a keyframe | [December 30, NVENC keyframes and overlap](#december-30-nvenc-keyframes-and-overlap) |
+| Windows timers and claim CPU cost | [December 30, Windows frame claim timers](#december-30-windows-frame-claim-timers) |
 | Host readback, native XInput, AMF H.264 header repair, packet recording and x264 wrapper | [December 29, host CPU work](#december-29-host-cpu-work) |
 | Linux host | [December 24, UDP, audio and capture measurements](#december-24-linux-host-integration) |
 | Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
@@ -45,6 +47,88 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 30, NVENC keyframes and overlap
+
+NVIDIA L4 (data center card), Windows Server 2022, driver 621.40. A hardware test
+cycled four synthetic D3D12 textures through HEVC. A separate loopback UDP sender
+paced 1280-byte chunks at 50 or 100 Mbps. Presentation times came from a simulated
+latest-picture source. The test omitted physical capture, packet headers, FEC and
+client display. The recovery, HDR, chroma, CUDA and fence checks passed.
+
+The candidate admitted only one picture while NVENC held a requested keyframe,
+unless the driver requested another input. Each arm ran twice in reverse order,
+180 pictures per run. Every 14 pictures a keyframe request arrived 400 µs before
+the next source tick, with an additional burst of consecutive requests. The age is
+the median time from presentation to the first send of the following inter picture
+(26 samples per arm, excluding startup). Rates include the bursts and exclude the
+first 20 pictures of each run.
+
+| Source | Mbps | Age, two slots → guard (ms) | Pictures/s, two slots → guard |
+| --- | ---: | ---: | ---: |
+| 1440p120 | 50 | 14.74 → 13.76 | 118.70 → 110.01 |
+| 1440p120 | 100 | 15.72 → 13.76 | 117.83 → 109.74 |
+| 4K60 | 50 | 26.85 → 21.06 | 59.94 → 55.29 |
+| 4K60 | 100 | 29.15 → 21.98 | 60.02 → 55.16 |
+| 4K120 | 50 | 15.94 → 12.20 | 118.95 → 110.57 |
+| 4K120 | 100 | 16.06 → 13.68 | 119.07 → 109.56 |
+
+Waiting through the keyframe often skipped a source picture. The default keeps two
+slots. A second trial compared two slots, one slot and timed overlap on steady
+120 and 240 Hz sources. At 1440p240, the two runs with two slots ranged from
+187.88 to 239.99 pictures/s. That variation precludes a reliable timing rule.
+Replaying the published December 2 median and p99 conversion and encode times
+with a 2.25× pixel-count extrapolation to 4K also produced a counterexample.
+At 240 Hz, timed overlap with a 500 µs margin fell from 187.0 to 186.2 pictures/s
+even with a punctual timer. These extrapolated rates are model results.
+
+## December 30, Windows frame claim timers
+
+Only streams set to **Fixed grid** without VRR use the grid timer. **On arrival**
+is the default, and VRR always uses it. Its wait changes when the next picture
+is due while the encoder still has an output signal armed. Earlier output
+polls and repeats stay on ordinary waits.
+
+On a Windows laptop with a fixed 60 Hz panel, an optimized timing probe scheduled
+240 claims per second. It used the real waitable timer on an input-priority thread.
+Each arm ran twice for 1,440 deadlines in reverse order. The grid case always had
+a fresh picture. The arrival case armed two signals, simulating pending capture
+and encoder wakes without interrupting the wait.
+
+| Wait | Mean overshoot, µs | p95 overshoot, µs | Thread CPU, % of one logical core |
+| --- | ---: | ---: | ---: |
+| Fixed grid, ordinary → precise | 532 → 260 | 1087 → 756 | 0.39 → 0.26 |
+| Two signals, ordinary → precise | 632 → 237 | 1164 → 741 | 1.30 → 0.39 |
+
+Each number averages the two legs. Windows charged thread CPU in increments of
+about 0.26 percentage points per leg, too coarse to infer a saving. The 400 µs
+tail could use at most 96 ms/s of additional spin time at 240 claims per second.
+Late wakes, early signals and grid ticks without a new picture reduce that cost.
+The panel did not present 240 pictures per second.
+
+On a separate Windows PC, two 17-second AMF streams per build requested 120 fps
+from a synthetic WGC window. Both builds delivered 4,043 frames. After discarding
+two seconds per session, p95 time between claims moved from 8.924 to 8.858 ms
+and p95 age at claim from 1.678 to 1.509 ms. The three 10-second 60 fps sessions
+per build showed a wider p95 interval (17.206 → 17.407 ms). Both sets used
+arrival pacing. The fixed-grid figures above are timer measurements only.
+
+### Windows input during the streams
+
+The client sent 1,000 mouse moves and 250 controller reports per second.
+The median of the windows' receive-to-injection medians rose from 90 to 100 µs
+with ordered desktop delivery. The median of their p99 values rose from 120 to
+150 µs. The receive-to-injection clock includes the new handoff, the worker
+wake and the driver call. The test did not time these steps individually.
+The first 60 fps connection's peak control pass fell from 8.274 to
+1.773 ms. The next two fell from 1.466 and 1.444 to 0.326 and 0.388 ms.
+
+In separate 68-second laptop runs at full CPU load after second seven, the
+median of the post-start control maxima fell from 1.740 to 0.336 ms. The largest
+virtual mouse call in each run took 3.17 and 2.59 ms. The control maxima in
+those windows were 3.331 and 0.281 ms. One window reached 6.1 ms when the load
+started, with a 0.58 ms mouse maximum. The queue isolates desktop driver calls,
+but a scheduler delay can still interrupt the control thread.
 
 ## December 29, host CPU work
 

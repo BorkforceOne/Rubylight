@@ -1,11 +1,6 @@
 //! Workstation reads one private X root or one named Composite pixmap. Once a check fails,
 //! release that connection permanently, even if a later window reuses the same XID.
-use super::{
-    Device, GpuImage, compositor,
-    route::{self, Import, Maker},
-    source::Frame,
-    x11,
-};
+use super::{Device, GpuImage, compositor, source::Frame, x11};
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
 use rubylight_linux_desktop::x11::PrivateDisplay;
@@ -134,11 +129,7 @@ impl<'a> ExactWindow<'a> {
             config.get("adapter_name", ""),
             config.get("adapter_pnp_id", ""),
         )?;
-        if display.on_card() {
-            ensure!(
-                route::import(gpu.key(), Maker::Capture) != Import::Refused,
-                "the encoder can't read the desktop's memory on the graphics card"
-            );
+        if display.on_card() && !gpu.through_memory() {
             capture.stay_on(Path::new(gpu.render_node()?))?;
         }
         Ok(gpu)
@@ -203,7 +194,7 @@ impl<'a> ExactWindow<'a> {
             image.texture.on_gpu(),
             "the X server doesn't draw on the graphics card"
         );
-        crate::encoder::imports(&image)
+        crate::encoder::import_check(&image)?()
     }
 
     pub fn damage_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
@@ -226,6 +217,11 @@ impl<'a> ExactWindow<'a> {
     pub fn next_gpu_between_checks(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {
         let mut trouble = None;
         let image = self.checked(|feed, capture| {
+            // A clean failure of the first DMA-BUF encode only changes
+            // capture. Keep the selected GPU to encode the uploaded image.
+            if capture.on_card() && feed.gpu.through_memory() {
+                capture.leave_card();
+            }
             let taken = match capture.take_dirty() {
                 // Without the window or the X server, the way through memory fails too.
                 Err(error) if capture.on_card() => {

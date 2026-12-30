@@ -348,6 +348,17 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
             .init();
     }
     let h = state::Host::load(directory, assets, args.port)?;
+    #[cfg(target_os = "linux")]
+    {
+        use butterpollo_win_graphics::encoder::interrupted;
+        let host = std::sync::Arc::downgrade(&h);
+        interrupted::initialize(&h.directory, move || {
+            if let Some(host) = host.upgrade() {
+                host.refresh_card_warning();
+            }
+        });
+        h.refresh_card_warning();
+    }
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the
     // reporter process is blocked.
@@ -790,7 +801,7 @@ async fn run_logged(
         Arc::new(butterpollo_webrtc::workstation::Peers::new(bind)),
     );
     // Start the local MCP bridge when opted in via CLI flags or host config,
-    // and track config_version so guard settings apply live without restart.
+    // and follow config_version so guard settings apply live without restart.
     let mcp_watcher = {
         let start = mcp_bridge::BridgeStart {
             force: args.enable_mcp_bridge,
@@ -798,22 +809,14 @@ async fn run_logged(
             dev: args.mcp_allow_dev,
             endpoint: args.mcp_socket.clone(),
         };
+        // Before the first look at the settings, so none changed meanwhile is missed.
+        let mut changes = h.config_version.changes();
         if let Err(err) = mcp_bridge::sync_bridge(&h, &start) {
             tracing::error!(%err, "host MCP bridge failed to start");
         }
         let host_watch = h.clone();
-        let mut last_ver = h.config_version.load(Ordering::Acquire);
         tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                if host_watch.stop.load(Ordering::Acquire) {
-                    break;
-                }
-                let ver = host_watch.config_version.load(Ordering::Acquire);
-                if ver == last_ver {
-                    continue;
-                }
-                last_ver = ver;
+            while changes.changed().await.is_ok() && !host_watch.stop.load(Ordering::Acquire) {
                 let (host, start) = (host_watch.clone(), start.clone());
                 let synced =
                     tokio::task::spawn_blocking(move || mcp_bridge::sync_bridge(&host, &start));

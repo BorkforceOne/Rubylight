@@ -12,6 +12,13 @@ use std::{
     time::Instant,
 };
 
+extern "C" fn raise_screen_cast() {
+    thread_local! {
+        static PRIORITY: super::Priority = super::Priority::input();
+    }
+    PRIORITY.with(|_| ());
+}
+
 static PORTAL_DIRECTORY: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Only a host with an explicit profile keeps permission to share a screen.
@@ -61,6 +68,7 @@ impl Source {
                 height: game.height,
             };
             let wanted = cast::Options {
+                on_streaming: Some(raise_screen_cast),
                 refresh_mhz,
                 hdr: options.ten_bit,
                 modifiers: if options.dmabuf.is_some() {
@@ -90,6 +98,7 @@ impl Source {
                 "Game Mode shows one app at a time. Stream Desktop instead of a window."
             );
             let wanted = cast::Options {
+                on_streaming: Some(raise_screen_cast),
                 connection: Some(desktop::connect()?),
                 refresh_mhz,
                 // As above: linear buffers only.
@@ -170,6 +179,7 @@ impl Source {
         }
         let (modifiers, share) = shared.unzip();
         let mut wanted = cast::Options {
+            on_streaming: Some(raise_screen_cast),
             connection,
             output: options.output.clone(),
             cursor: options.cursor,

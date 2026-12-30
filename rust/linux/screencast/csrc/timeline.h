@@ -43,7 +43,7 @@ static bool import_timeline(struct timeline *t, int node, struct spa_buffer *b)
 		!drmSyncobjFDToHandle(t->drm, (int)sync[0].fd, &t->acquire) &&
 		!drmSyncobjFDToHandle(t->drm, (int)sync[1].fd, &t->release);
 }
-/* Called by the capture worker, never on the PipeWire loop. */
+/* Called once by the first reader, never on the PipeWire loop. */
 static int wait_timeline(struct timeline *t)
 {
 	if (t->drm < 0) return 0;

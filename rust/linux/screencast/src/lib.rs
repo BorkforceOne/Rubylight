@@ -22,6 +22,8 @@ pub use stream::{Cursor, Error, Frame, PlaneLayout};
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    /// Called once on the PipeWire loop before it delivers pictures.
+    pub on_streaming: Option<extern "C" fn()>,
     /// The compositor's connection; `None` on X11.
     pub connection: Option<wayland_client::Connection>,
     /// The connector's name, such as `DP-1`. The first output, or the one the user picks, when

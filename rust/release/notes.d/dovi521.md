@@ -1,0 +1,1 @@
+- Tiny highlights and moving shadow edges are less likely to make the whole picture flicker in Dolby Vision and HDR Vivid. Thanks to [joseluisametller](https://github.com/joseluisametller) for [reporting the flicker](https://github.com/RamazanKara/Nightjar/issues/521).

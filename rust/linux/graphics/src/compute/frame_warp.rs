@@ -216,7 +216,7 @@ impl Scan {
         } = work;
         if image.texture.on_gpu() && image.gpu.node.is_some() {
             if self.gpu.is_none() {
-                crate::device_loss::DeviceLost::check()?;
+                crate::device_loss::DeviceLost::check(Some(image.gpu.render_node()?))?;
                 self.gpu = Some(rubylight_linux_encode::Warp::open(
                     image.gpu.render_node()?,
                 )?);

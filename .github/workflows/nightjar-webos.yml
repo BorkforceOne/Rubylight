@@ -10,6 +10,9 @@ on:
     # The TV app, the crates it is made of and what packs it.
     paths: &paths
       - 'client/protocol/webos/**'
+      - 'client/plugins/**'
+      - 'client/app/src/main/res/font/plugin_*'
+      - 'client/app/src/main/assets/PluginFonts-OFL.txt'
       - 'client/protocol/client/**'
       - 'client/protocol/core/**'
       - 'client/protocol/desktop-config/**'

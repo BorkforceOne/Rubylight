@@ -256,9 +256,9 @@ pub(crate) fn enter_streaming_scope() -> StreamingScope {
 /// A newly disconnected device still follows ordinary hotplug recovery.
 pub(crate) const GPU_STOPPED: &str = "The video driver stopped responding. Hardware encoding is paused. Check the system log and restart Rubylight when the driver is healthy.";
 
-pub(crate) fn hardware_stopped() -> bool {
+pub(crate) fn hardware_stopped(_config: &Config) -> bool {
     #[cfg(target_os = "linux")]
-    return butterpollo_win_graphics::device_loss::DeviceLost::fatal_latched();
+    return butterpollo_win_graphics::device_loss::DeviceLost::selected(_config).is_some();
     #[cfg(any(windows, target_os = "macos"))]
     false
 }
@@ -275,8 +275,15 @@ pub(crate) fn report_display(
     let _ = (registration, event);
 }
 
+pub(crate) fn encoder_stop_reason(config: &Config) -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    if let Some(reason) = butterpollo_win_graphics::encoder::interrupted::selected(config) {
+        return Some(reason);
+    }
+    (hardware_stopped(config) && config.get("encoder", "auto") != "software").then_some(GPU_STOPPED)
+}
 pub(crate) fn encoder_stopped(config: &Config) -> bool {
-    hardware_stopped() && config.get("encoder", "auto") != "software"
+    encoder_stop_reason(config).is_some()
 }
 
 pub(crate) fn probe_packed(
@@ -284,7 +291,9 @@ pub(crate) fn probe_packed(
     stream: &Negotiated,
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
-    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    if let Some(reason) = encoder_stop_reason(config) {
+        anyhow::bail!(reason);
+    }
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
 }
 
@@ -294,12 +303,14 @@ pub fn check_graphics(
     case: butterpollo_media_policy::graphics_check::Case,
     stop: &dyn Fn() -> bool,
 ) -> Result<butterpollo_media_policy::graphics_check::Outcome> {
-    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    if let Some(reason) = encoder_stop_reason(config) {
+        anyhow::bail!(reason);
+    }
     butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
 }
 
 pub(crate) fn probe_pyrowave(config: &Config, stop: &dyn Fn() -> bool) -> Result<u32> {
-    anyhow::ensure!(!hardware_stopped(), GPU_STOPPED);
+    anyhow::ensure!(!hardware_stopped(config), GPU_STOPPED);
     butterpollo_win_graphics::codec_probe::pyrowave_with(config, stop, &HostUserLauncher)
 }
 

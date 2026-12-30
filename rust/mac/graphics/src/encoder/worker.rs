@@ -55,10 +55,22 @@ struct Input {
 #[derive(Default)]
 struct Output {
     ready: Vec<Encoded>,
+    /// Picture order of the next HEVC picture, excluding unfinished jobs.
+    next_poc: u64,
     error: Option<Error>,
     /// The session failed; only a new encoder goes on.
     failed: bool,
     ended: bool,
+}
+
+impl Output {
+    fn rollover_due(&self, pending: usize, limit: Option<u64>) -> bool {
+        limit.is_some_and(|limit| self.next_poc + pending as u64 >= limit)
+    }
+
+    fn delivered(&mut self, idr: bool) {
+        self.next_poc = if idr { 1 } else { self.next_poc + 1 };
+    }
 }
 
 pub(super) struct Shared {
@@ -100,7 +112,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
-                priority(probe);
+                let _priority = crate::capture::Priority::encoder(probe);
                 let ran = objc2::rc::autoreleasepool(|_| run(plan, session, &state));
                 if let Err(error) = ran {
                     state.fail(error);
@@ -111,7 +123,7 @@ impl Worker {
         Ok(Self(shared))
     }
 
-    pub fn submit(&self, job: Job) -> Result<()> {
+    pub fn submit(&self, mut job: Job, rollover: Option<u64>) -> Result<bool> {
         // Checked first, so the reason reaches the host with the call that finds out.
         let mut output = lock(&self.0.output);
         if output.failed {
@@ -120,6 +132,13 @@ impl Worker {
                 .take()
                 .unwrap_or_else(|| anyhow!("the video encoder has stopped")));
         }
+        // Reserve unfinished pictures as on Linux. VideoToolbox may omit a
+        // picture or retry an inter picture as an IDR, so only the final
+        // output in Shared::end advances or resets the actual count.
+        if output.rollover_due(self.backlog(), rollover) {
+            job.idr = true;
+        }
+        let idr = job.idr;
         drop(output);
         // Counted under the same lock as it is queued: a thread that ends takes every job it
         // finds back off the count.
@@ -129,7 +148,12 @@ impl Worker {
         input.jobs.push_back(job);
         drop(input);
         self.0.work.notify_one();
-        Ok(())
+        Ok(idr)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_next_poc(&self, next: u64) {
+        lock(&self.0.output).next_poc = next;
     }
 
     pub fn backlog(&self) -> usize {
@@ -245,6 +269,7 @@ impl Shared {
         match result {
             Ok(Some(encoded)) => {
                 self.left_out.store(0, Ordering::Relaxed);
+                output.delivered(encoded.idr);
                 output.ready.push(encoded);
             }
             Ok(None) => {
@@ -509,23 +534,26 @@ fn wait(answers: &mpsc::Receiver<Answer>, deadline: Instant, stopped: impl Fn() 
     }
 }
 
-/// The stream waits for this thread: it must not run on the slow cores behind other work.
-fn priority(probe: bool) {
-    let qos = if probe {
-        libc::qos_class_t::QOS_CLASS_UTILITY
-    } else {
-        libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
-    };
-    // SAFETY: Sets the class of the calling thread only.
-    let status = unsafe { libc::pthread_set_qos_class_self_np(qos, 0) };
-    if status != 0 {
-        tracing::debug!(status, "the encoder thread keeps its ordinary priority");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_delivered_refresh_restarts_picture_order() {
+        let mut output = Output::default();
+        output.delivered(true);
+        output.delivered(false);
+        // A pending picture reserves its place. If left out, it consumes none.
+        assert!(output.rollover_due(1, Some(3)));
+        assert!(!output.rollover_due(0, Some(3)));
+        output.delivered(false);
+        assert!(output.rollover_due(0, Some(3)));
+        assert!(!output.rollover_due(0, None));
+        // A retry that became an IDR counts only its final output.
+        output.delivered(true);
+        assert_eq!(output.next_poc, 1);
+        assert!(!output.rollover_due(1, Some(3)));
+    }
 
     #[test]
     fn retained_callback_times_out_but_shutdown_is_quiet() {

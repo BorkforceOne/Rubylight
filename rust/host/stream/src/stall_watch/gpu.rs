@@ -281,10 +281,17 @@ impl Cards {
     /// Whether nothing new should be started on a card, because it is [`Self::hung`] and a new
     /// device gets no answer either. Waits up to [`ANEW_WAIT`], and only for a card that is.
     pub fn answers_nothing(&self) -> bool {
-        for card in self.silent() {
+        self.answers_nothing_on(None)
+    }
+
+    /// Linux knows the adapter before preparing the display. An unanswered
+    /// query on another card should neither delay nor refuse this launch.
+    pub(crate) fn answers_nothing_on(&self, selected: Option<Gpu>) -> bool {
+        let matches = |card: &Arc<Card>| selected.is_none_or(|gpu| card.gpu == gpu);
+        for card in self.silent().into_iter().filter(matches) {
             card.ask_anew(butterpollo_win_graphics::gpu_probe::Probe::new);
         }
-        self.hung()
+        self.silent().iter().any(matches)
     }
     /// A card that has been silent for `length`, for tests without one, also to the question
     /// whether it still is. It answers when the returned value is dropped.

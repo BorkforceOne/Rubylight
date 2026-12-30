@@ -41,6 +41,7 @@ mod vhf_input;
 mod vigem;
 mod virtual_hid;
 mod virtual_route;
+mod worker;
 mod xinput_pad;
 mod xinputhid_target;
 
@@ -127,6 +128,8 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
 
 type InputState = State<INPUT, crate::keylayout::Layout, Gamepads>;
 pub struct Injector {
+    desktop: Option<worker::Desktop>,
+    delivery_errors: worker::DeliveryErrors,
     input: InputState,
     touches: BTreeMap<u32, POINTER_TOUCH_INFO>,
     /// The pass's touch moves not yet injected, by client id: they go out in one frame.
@@ -153,6 +156,7 @@ pub struct Injector {
     virtual_screen: Option<RECT>,
     /// When absolute input was last reported ignored for a missing display.
     display_warned: Option<std::time::Instant>,
+    cursor_retry: Option<Instant>,
     /// SendInput, or a stand-in in tests.
     inject: fn(&[INPUT]) -> usize,
     /// `inject_pointer` for touch frames, or a stand-in in tests.
@@ -179,6 +183,8 @@ pub struct Injector {
     vanish_wake_pending: std::cell::Cell<virtual_hid::VanishWake>,
     /// This stream holds a share of the virtual touchpad (`native_touchpad`).
     touchpad: bool,
+    /// Last button state delivered, to keep a held click across stale contact lifts.
+    touchpad_buttons: u8,
     /// The touchpad's plugging was reported.
     touchpad_reported: bool,
     /// The code of the warning last set for the touchpad, so each packet need not look it up.
@@ -206,14 +212,34 @@ impl Injector {
         config: &butterpollo_config::config::Config,
         warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     ) -> Result<Self> {
+        let mut injector = Self::prepare(output, profile, config, warnings)?;
+        injector.start_virtual_devices();
+        Ok(injector)
+    }
+    fn prepare(
+        output: &str,
+        profile: &str,
+        config: &butterpollo_config::config::Config,
+        warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
+    ) -> Result<Self> {
         let profile = gamepad_profile(profile);
         let policy = mouse_removal::for_this_pc_reported(
             butterpollo_input_policy::input_policy::Policy::resolve(config)?,
             &warnings,
         );
+        Ok(Self::with_policy(output, profile, policy, warnings))
+    }
+    fn with_policy(
+        output: &str,
+        profile: u16,
+        policy: butterpollo_input_policy::input_policy::Policy,
+        warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
+    ) -> Self {
         // Keyboard, relative mouse and controllers must work before the
         // stream's display exists: a controller's arrival is sent only once.
         let mut injector = Self {
+            desktop: None,
+            delivery_errors: Default::default(),
             input: State::new(
                 policy,
                 profile,
@@ -240,6 +266,7 @@ impl Injector {
             lookup: None,
             virtual_screen: None,
             display_warned: None,
+            cursor_retry: None,
             inject,
             inject_touch: inject_pointer,
             virtual_mouse: false,
@@ -251,18 +278,28 @@ impl Injector {
             cursor_wake: false,
             vanish_wake_pending: std::cell::Cell::new(virtual_hid::VanishWake::Armed),
             touchpad: false,
+            touchpad_buttons: 0,
             touchpad_reported: false,
             touchpad_warned: None,
         };
         injector.look_up(output);
-        injector.start_virtual_devices();
-        Ok(injector)
+        injector
     }
     pub fn set_client_controller_allowed(&mut self, allowed: bool) {
+        if let Some(worker) = &mut self.desktop
+            && worker.allowed != allowed
+        {
+            worker.allowed = allowed;
+            worker.update(move |i| i.set_client_controller_allowed(allowed));
+        }
         self.input.set_client_controller_allowed(allowed)
     }
     pub fn set_keyboard_layout(&mut self, layout: Option<crate::keylayout::Layout>) {
-        self.input.set_keyboard_layout(layout)
+        if let Some(worker) = &self.desktop {
+            worker.update(move |i| i.set_keyboard_layout(layout));
+        } else {
+            self.input.set_keyboard_layout(layout);
+        }
     }
     pub fn follow_keyboard_layout(&mut self) {
         Dispatch(self).follow_keyboard_layout()
@@ -271,6 +308,10 @@ impl Injector {
         Dispatch(self).flush_virtual_left_release()
     }
     pub fn flush_suspended(&mut self) -> Result<()> {
+        if let Some(worker) = &self.desktop {
+            worker.refresh(true, &self.input.warnings);
+            return Ok(());
+        }
         Dispatch(self).flush_suspended()
     }
     pub fn controller_audio(&self, id: u16, kind: u16, payload: &[u8]) {
@@ -289,25 +330,46 @@ impl Injector {
         self.input.feedback_allowed(kind)
     }
     pub fn use_gamepads(&mut self, gamepads: std::sync::Arc<GamepadThread>) {
+        if let Some(worker) = &self.desktop
+            && self.input.policy.guide_button_hotkey.is_some()
+        {
+            let pads = std::sync::Arc::downgrade(&gamepads);
+            worker.update(move |i| i.input.share_for_guide(pads));
+        }
         self.input.use_gamepads(gamepads)
     }
     pub fn detach_gamepads(&mut self) {
         self.input.detach_gamepads()
     }
     pub fn release_mouse(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.update(Injector::release_mouse);
+            return;
+        }
         Dispatch(self).release_mouse()
     }
     pub fn release_keyboard_mouse(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.update(Injector::release_keyboard_mouse);
+            return;
+        }
         Dispatch(self).release_keyboard_mouse()
     }
     pub fn release_all(&mut self) {
+        if let Some(worker) = &self.desktop {
+            worker.update(Injector::release_keyboard_mouse);
+            self.input.release_gamepads();
+            return;
+        }
         Dispatch(self).release_all()
     }
     pub fn apply(&mut self, e: &Event) -> Result<()> {
-        Dispatch(self).apply(e)
+        self.apply_all(std::slice::from_ref(e))
+            .pop()
+            .map_or(Ok(()), Err)
     }
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
-        Dispatch(self).apply_all(events)
+        self.dispatch_pass(events)
     }
     pub fn next_due(&self) -> Option<std::time::Instant> {
         self.input.next_due()
@@ -316,6 +378,9 @@ impl Injector {
         Dispatch(self).due()
     }
     pub fn refresh(&mut self) -> Result<()> {
+        if let Some(worker) = &self.desktop {
+            worker.refresh(false, &self.input.warnings);
+        }
         // Every step runs even when an earlier one fails; the first error is
         // reported. A failed step is not retried before its next due time.
         let mut first = None;
@@ -372,6 +437,10 @@ impl Injector {
 }
 impl Drop for Injector {
     fn drop(&mut self) {
+        if self.desktop.is_some() {
+            // The sender closes on drop. This half never held a desktop control.
+            return;
+        }
         if let Err(error) = Dispatch(&mut *self).release_pointers() {
             tracing::warn!(%error, "input cleanup incomplete during teardown");
         }
