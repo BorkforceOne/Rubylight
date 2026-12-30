@@ -256,6 +256,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 | `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
 | `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
+| `0x555F` | Guests changed | `guests_changed::NOTICE` | host to client | on a stream that asked with `rlGuestsChanged=1` | `GuestsChangedVersion` |
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -469,6 +470,14 @@ The host applies an event once, whichever copy comes first: from a datagram only
 
 A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
 
+### 0x555F guests changed (1 byte)
+
+A version 1 host advertises `GuestsChangedVersion=1` in serverinfo. A Nightjar client that recognizes that version asks for `rlGuestsChanged=1` on a full stream launch or resume. The host confirms only on a non-isolated stream by listing `0x555f` in `a=x-rl-control` in DESCRIBE. Without that agreement, the host sends nothing and the client keeps its usual polling schedule. The protocol version is unchanged.
+
+The host sends byte `01` on encrypted, reliable, ordered ENet channel 0 after a change to the guest list, invitations, paired device permissions or host configuration. The client ignores empty messages and unknown versions, and accepts extra bytes after `01`. The message carries no names, permissions or invite tokens. It asks for a fresh authenticated [guest list](native-api.md#session). Only that list can authorize the menu to offer guest actions. A notice after a pause prompts an immediate read. Changes during a read or in the two seconds after its reply schedule one more read after that interval. This leaves time to answer the Android prompt after its one-second input guard.
+
+Nightjar reads once at stream start. A `quiet` list waits for a notice. Otherwise a 30-second fallback read also runs while a guest could join or is present. Older hosts and older clients retain their regular checks every two seconds for the manager and ten for other devices.
+
 ### 0x555E screen change (12 bytes)
 
 A foldable that switches between its two screens during a stream asks the host to give its virtual display the other screen's size (`client/protocol/core/src/screen_change.rs`). `0x5532` stays the message for the picture; this one is for the PC's display, and both sizes are named before the stream starts, so Windows sees one mode change and nothing it did not know.
@@ -582,6 +591,7 @@ Each is absent until the host offers it.
 | serverinfo | `SecondScreenVersion` | the host reads `rlSecondScreen` |
 | serverinfo | `VirtualDisplayDefault` | `true` when this device gets a virtual display by default and the driver is ready. Nightjar uses this with `VirtualDisplayCapable` for rotation. Missing means no default advertised. A physical display choice still wins. |
 | serverinfo | `ScreenChangeVersion` | `1`: the installed virtual display driver makes a display with a second size, so a launch may name a foldable's two screens for `0x555E` |
+| serverinfo | `GuestsChangedVersion` | `1` lets a launch or resume request changes to the guest list with `rlGuestsChanged=1` |
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |

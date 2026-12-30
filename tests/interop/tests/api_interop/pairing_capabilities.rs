@@ -271,6 +271,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("HdrCalibrationVersion", Reading::Read),
     ("GamepadOverrideVersion", Reading::Read),
     ("WifiKeepAwakeVersion", Reading::Read),
+    ("GuestsChangedVersion", Reading::Read),
     ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
     ("PrivateNetworksEpoch", Reading::Read),
@@ -469,6 +470,7 @@ fn expected(feature: Feature) -> Availability {
         // Following a foldable's screens needs a virtual display driver that takes a pair of
         // modes; the fixture has none, so ScreenChangeVersion is not sent.
         Feature::ScreenChange => Unsupported(None),
+        Feature::GuestsChanged => Supported,
         // The launch curtain is off by default (`launch_curtain`).
         Feature::LaunchCurtain => Unsupported(None),
         // Always listed; the device has every permission, View and Launch among them.

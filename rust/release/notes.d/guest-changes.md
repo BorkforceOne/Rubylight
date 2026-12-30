@@ -1,0 +1,1 @@
+- Rubylight tells an updated Nightjar when someone asks to join, so it can stop checking every two seconds while you play alone.

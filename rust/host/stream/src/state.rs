@@ -448,8 +448,10 @@ impl Host {
         &self.maintain_wake
     }
 
-    /// Notifies WebRTC signalling connections that paired clients changed.
+    /// Notifies WebRTC signalling connections and streams when paired clients change.
     pub fn notify_webrtc_clients_changed(&self) {
+        // Granting or revoking Host control also changes who manages the guest list.
+        self.device_guests.changed();
         self.webrtc_clients_epoch
             .send_modify(|n| *n = n.wrapping_add(1));
     }
