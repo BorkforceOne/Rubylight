@@ -429,10 +429,9 @@ fn a_saved_phone_display_never_owns_a_second_game_on_the_pc() {
     assert!(h.session_facts().retained.is_empty());
     assert!(h.with_session(|machine, _, _| machine.owner().is_none()));
     h.stop_app(AppStop::WebUi);
-    assert_eq!(
-        h.session_facts().retained,
-        std::collections::BTreeSet::from(["phone".into()])
-    );
+    // A normal return remains paused. Reconnecting prepares a fresh display.
+    assert!(h.session_facts().retained.is_empty());
+    assert!(h.quick_suspend.suspended());
     resume_for(h, "test cleanup");
 }
 
@@ -907,4 +906,64 @@ fn a_delivered_or_superseded_offer_can_never_roll_back_a_new_game() {
         );
         resume_for(h, "test cleanup");
     }
+}
+
+#[test]
+fn local_commit_releases_the_paused_games_speakers_and_layout() {
+    use butterpollo_win_io::audio_route::Route;
+    use std::sync::Arc;
+    let f = Fixture::new();
+    let h = &f.host;
+    let generation = initially_paused(&f);
+    let _turn = h.transition().unwrap();
+    let display = crate::display_session::tests::retained_display(h, &h.config.read().unwrap());
+    let old = Arc::downgrade(&display);
+    h.app_display
+        .lock()
+        .unwrap()
+        .insert("phone".into(), (display, None));
+    *h.app_audio.lock().unwrap() = Some(Arc::new(Route::detached(&h.directory)));
+    // A failed console launch returns the exact same leases.
+    drop(Switch::park(h, &generation, "the console".into()).unwrap());
+    assert!(h.app_audio.lock().unwrap().is_some());
+    assert!(Arc::ptr_eq(
+        &old.upgrade().unwrap(),
+        &h.app_display.lock().unwrap()["phone"].0
+    ));
+    let switch = Switch::park(h, &generation, "the console".into()).unwrap();
+    *h.current_app.lock().unwrap() =
+        Some(RunningApp::with_environment(&App::desktop(), Default::default()).unwrap());
+    switch.commit();
+    assert!(h.app_audio.lock().unwrap().is_none());
+    assert!(old.upgrade().is_none());
+    h.stop_app(AppStop::WebUi);
+    resume_for(h, "test cleanup");
+}
+
+#[test]
+fn same_device_can_own_a_new_display_before_the_next_stream_starts() {
+    use std::sync::Arc;
+    let f = Fixture::new();
+    let h = &f.host;
+    let generation = initially_paused(&f);
+    let _turn = h.transition().unwrap();
+    let display = crate::display_session::tests::retained_display(h, &h.config.read().unwrap());
+    let old = Arc::downgrade(&display);
+    h.app_display
+        .lock()
+        .unwrap()
+        .insert("phone".into(), (display, None));
+    let attempt = Switch::park(h, &generation, "Phone".into()).unwrap();
+    attempt.prepare_stream(h);
+    assert!(
+        old.upgrade().is_none(),
+        "the second game would join the old screen"
+    );
+    drop(attempt);
+    assert_eq!(
+        h.current_app.lock().unwrap().as_ref().unwrap().generation,
+        generation
+    );
+    assert!(h.quick_suspend.suspended());
+    resume_for(h, "test cleanup");
 }

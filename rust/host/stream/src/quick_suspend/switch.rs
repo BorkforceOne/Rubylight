@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     process::RunningApp,
-    state::{AppIdentity, AppStop, Launch, RetainedDisplay, app_identity},
+    state::{AppIdentity, AppStop, Launch, RetainedDisplay, Shared, app_identity},
 };
 use butterpollo_session::state::App;
 use std::collections::BTreeMap;
@@ -14,8 +14,64 @@ pub(super) struct Parked {
     suspended: Suspended,
     was_paused: bool,
     displays: BTreeMap<String, RetainedDisplay>,
+    rollback: Vec<PreviousDisplay>,
     /// Until the first picture the new game belongs solely to this launch.
     waiting: Option<PendingStream>,
+}
+
+struct PreviousDisplay {
+    host: std::sync::Weak<Host>,
+    device: String,
+    idle: Option<std::time::Instant>,
+    stream: butterpollo_media_policy::rtsp::Negotiated,
+    args: crate::nvhttp::Args,
+}
+
+impl PreviousDisplay {
+    fn restore(self, app_id: u32) -> anyhow::Result<()> {
+        let Some(h) = self
+            .host
+            .upgrade()
+            .filter(|h| !h.stop.load(Ordering::Acquire))
+        else {
+            return Ok(());
+        };
+        let Some(client) = h
+            .paired
+            .read()
+            .unwrap()
+            .clients
+            .iter()
+            .find(|c| c.uuid == self.device && c.enabled)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let launch = crate::nvhttp::build_launch(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &self.args,
+            client,
+            app_id,
+            butterpollo_session::session::Role::Stream,
+            [0; 16],
+            0,
+        );
+        let config = crate::stream::effective_config(&h, &launch)?;
+        let prepared =
+            crate::display_session::prepare_stream(&h, &launch, &self.stream, &config, &|| {
+                h.stop.load(Ordering::Acquire)
+            })?;
+        let display = prepared.display.clone();
+        display.set_after_stream(crate::stream::after_stream_overrides(&h, &launch));
+        crate::display_session::record_game_display(&h, &launch, &display);
+        let replaced = h
+            .app_display
+            .lock()
+            .unwrap()
+            .insert(self.device, (display, self.idle));
+        drop(replaced);
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -192,8 +248,8 @@ impl<'a> Switch<'a> {
         }
         let app = current.take().expect("checked while locked");
         drop(current);
-        // Keep each lease alive but take the first game's devices out of
-        // foreground session facts. They cannot own the second game.
+        // Retain the original leases until the console launch succeeds or
+        // the next streamed game needs to set its own display mode.
         let displays =
             std::mem::take(&mut *h.app_display.lock().unwrap_or_else(PoisonError::into_inner));
         *parked = Some(Box::new(Parked {
@@ -201,6 +257,7 @@ impl<'a> Switch<'a> {
             suspended,
             was_paused,
             displays,
+            rollback: Vec::new(),
             waiting: None,
         }));
         h.quick_suspend.changed(&slot);
@@ -214,8 +271,49 @@ impl<'a> Switch<'a> {
         })
     }
 
+    /// A retained layout owns the virtual display even while the game sleeps.
+    /// Release it before the second launch selects a mode, outside host locks.
+    pub(crate) fn prepare_stream(&self, h: &Shared) {
+        let mut slot = h.quick_suspend.parked.lock().unwrap();
+        let Some(parked) = slot.as_mut() else { return };
+        let displays = std::mem::take(&mut parked.displays);
+        parked.rollback = displays
+            .iter()
+            .filter(|(_, (display, _))| !display.is_joined())
+            .map(|(device, (display, idle))| {
+                let (stream, args) = display.paused_request();
+                PreviousDisplay {
+                    host: std::sync::Arc::downgrade(h),
+                    device: device.clone(),
+                    idle: *idle,
+                    stream,
+                    args,
+                }
+            })
+            .collect();
+        drop(slot);
+        drop(displays);
+    }
+
     /// A local launch is complete once the process is running.
     pub fn commit(mut self) {
+        let h = self.host;
+        crate::state::drop_displays_then_audio(
+            || {
+                h.quick_suspend
+                    .parked
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .map(|p| std::mem::take(&mut p.displays))
+            },
+            || {
+                h.app_audio
+                    .lock()
+                    .unwrap()
+                    .take_if(|route| std::sync::Arc::strong_count(route) == 1)
+            },
+        );
         self.committed = true;
     }
 
@@ -332,12 +430,14 @@ pub(crate) fn restore(h: &Host, failed: bool) {
         suspended,
         was_paused,
         displays,
+        rollback,
         waiting,
     } = *parked.take().expect("checked while locked");
     // A previous Replace or Terminate prompt can still name this same
     // process. A return must require a fresh confirmation on every device.
     *h.confirmations.lock().unwrap() = Default::default();
     h.quick_suspend.returns.fetch_add(1, Ordering::Release);
+    let app_id = app.id;
     *current = Some(app);
     *slot = Some(suspended);
     h.quick_suspend.changed(&slot);
@@ -349,8 +449,15 @@ pub(crate) fn restore(h: &Host, failed: bool) {
     // Quit can beat the next housekeeping tick, even during teardown. A picture
     // already written by this offer counts just as it does in rollback_unconnected.
     let unstarted = waiting.is_some_and(|pending| !pending.timeline.first_picture_sent());
-    if (failed || unstarted) && !was_paused {
-        resume_for(h, "the second game did not start");
+    if failed || unstarted {
+        for display in rollback {
+            if let Err(error) = display.restore(app_id) {
+                tracing::warn!(%error, "could not restore the paused game's display; will prepare it on reconnect");
+            }
+        }
+        if !was_paused {
+            resume_for(h, "the second game did not start");
+        }
     }
     h.wake_maintenance();
 }
