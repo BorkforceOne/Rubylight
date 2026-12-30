@@ -185,6 +185,18 @@ that wait in submission latency. Cursor updates share the acquire result even wh
 the original frame was replaced in the queue. An unread buffer returns without signalling
 a release. The selected encoder still applies. A hardware failure never selects software
 automatically. Work sessions, described below, open with software and say so.
+
+On AMD, the host checks DMA-BUF import through conversion and the VA surface wait.
+This avoids starting a second encoder at a small size just before the stream.
+The native codec and VA device of a capability check close before the stream
+opens its encoder. The shared Vulkan device stays available across sessions.
+The Linux host maps one small file per AMD render node and profile in the login’s
+runtime directory, with the profile as a fallback. The encoder records an outstanding
+picture and the waiting thread updates a heartbeat. Within the same boot, a lost
+context or a picture pending for at least one second at the last heartbeat pauses
+automatic hardware probes until **Try again**. A timeout in the current process
+stops GPU submissions until that process ends.
+
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform
 specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven

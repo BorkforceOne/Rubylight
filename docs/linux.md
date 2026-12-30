@@ -305,6 +305,13 @@ Work opens all the same, and Rubylight's start page says why:
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
   On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.
+- If a hardware encoder has returned no picture for two seconds under load, the host
+  ends the stream and pauses hardware encoding. Check the system log for a graphics
+  driver reset before restarting Rubylight. The host never switches to software on its own.
+- If Rubylight stopped while AMD video was unresponsive, it pauses hardware encoding
+  on the next start. Check the driver, then choose **Try again** on Home. Rebooting
+  clears this warning. The support log includes the last video size. On a Radeon
+  780M the kernel log can show `vcn_unified_0 timeout` after a video ring timeout.
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
