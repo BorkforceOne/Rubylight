@@ -300,6 +300,7 @@ mod evidence;
 mod latch_watch;
 mod learned_ceiling;
 mod probing;
+mod progress;
 mod sim_probing;
 mod sim_pyrowave;
 mod standing_queue;

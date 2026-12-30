@@ -62,12 +62,14 @@ impl LinkRate {
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
+            } else if let Some(delivered) = self.progress_delivery(now, busy, period) {
+                self.queue_cut(now, fec, period, current_kbps, Some(delivered));
             } else if self.standing_queue(now, busy) {
-                self.queue_cut(now, fec, period, current_kbps);
+                self.queue_cut(now, fec, period, current_kbps, None);
             } else if verification.is_some() && self.has_loss() {
                 self.abort_verification(now, fec, period);
             } else if self.verification_queued(now, verification, probe_load) {
-                self.queue_cut(now, fec, period, current_kbps);
+                self.queue_cut(now, fec, period, current_kbps, None);
             } else if self.state != State::Full {
                 self.advance(now, probe_load, fec, period);
             }
