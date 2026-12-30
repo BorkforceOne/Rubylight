@@ -1,5 +1,7 @@
 //! Lease and retirement decisions, with WindowServer and the clock supplied by the platform.
 
+mod handoff;
+
 use super::{Size, VirtualOptions, platform::MAX_PIXELS};
 use crate::{
     cg::OnlineDisplay,
@@ -29,6 +31,7 @@ pub(in crate::display) trait Platform {
 
     fn hold(&self) -> Result<Self::Hold>;
     fn awake(&self) -> Result<bool>;
+    fn can_relaunch(&self) -> bool;
     fn online(&self) -> Result<Vec<OnlineDisplay>>;
     fn create(&self, serial: u32) -> Result<(u32, Self::Display)>;
     fn apply(&self, display: &Self::Display, mode: Timing) -> Result<()>;
@@ -73,6 +76,7 @@ struct Native<P: Platform> {
 struct Live<P: Platform> {
     native: Native<P>,
     view: View,
+    client: Option<Identity>,
 }
 
 struct Retiring<P: Platform> {
@@ -98,6 +102,7 @@ enum Retirement<P: Platform> {
 pub(in crate::display) struct Owner<P: Platform> {
     platform: P,
     live: BTreeMap<Identity, Live<P>>,
+    idle: Option<handoff::Idle<P>>,
     retiring: Vec<Retiring<P>>,
     stopping: bool,
 }
@@ -111,6 +116,7 @@ impl<P: Platform> Owner<P> {
         Self {
             platform,
             live: BTreeMap::new(),
+            idle: None,
             retiring: Vec::new(),
             stopping: false,
         }
@@ -169,14 +175,18 @@ impl<P: Platform> Owner<P> {
     /// Applies `mode` and waits until the display shows it.
     fn put(&self, native: &Native<P>, mode: Timing) -> Result<()> {
         self.platform.apply(&native.display, mode)?;
-        let until = self.platform.now() + CHANGE;
+        self.await_mode(native, mode, self.platform.now() + CHANGE)
+    }
+
+    fn await_mode(&self, native: &Native<P>, mode: Timing, until: Instant) -> Result<()> {
         let left = || until.saturating_duration_since(self.platform.now());
         let shows = || Ok(self.shows(native.id, mode));
-        if self.wait(OTHER_MODE, shows)? {
+        if self.wait(OTHER_MODE.min(left()), shows)? {
             return Ok(());
         }
         let on = self.wait(left(), || Ok(self.platform.shown(native.id).is_some()))?;
         if on
+            && !left().is_zero()
             && !shows()?
             // Nothing here may wake a sleeping screen.
             && self.platform.awake()?
@@ -250,8 +260,17 @@ impl<P: Platform> Owner<P> {
                 }
             }
             let live = self.lease_mut(key)?;
+            live.client = None;
             live.view.users += 1;
             return Ok((live.view, true));
+        }
+        let client = options
+            .relaunch_client
+            .as_deref()
+            .filter(|id| !id.is_empty() && !options.joins && options.screens.is_none())
+            .map(identity);
+        if let Some(view) = self.reclaim(key, client, mode) {
+            return Ok((view, false));
         }
         let until = self.platform.now() + DISAPPEAR;
         loop {
@@ -278,7 +297,14 @@ impl<P: Platform> Owner<P> {
             users: 1,
             resizing: false,
         };
-        self.live.insert(key, Live { native, view });
+        self.live.insert(
+            key,
+            Live {
+                native,
+                view,
+                client,
+            },
+        );
         Ok((view, false))
     }
 
@@ -405,7 +431,15 @@ impl<P: Platform> Owner<P> {
             if live.view.users == 0
                 && let Some(live) = self.live.remove(&key)
             {
-                self.retire(key, live.native);
+                if let Some(client) = live.client
+                    && !live.view.resizing
+                    && self.live.is_empty()
+                    && self.platform.can_relaunch()
+                {
+                    self.idle = Some(handoff::Idle::new(key, client, live, self.platform.now()));
+                } else {
+                    self.retire(key, live.native);
+                }
             }
         }
     }
@@ -428,6 +462,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn maintain(&mut self) {
+        self.expire_idle();
         if self.retiring.is_empty() {
             return;
         }
@@ -487,7 +522,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn settled(&self) -> bool {
-        self.retiring.is_empty()
+        self.idle.is_none() && self.retiring.is_empty()
     }
 
     pub fn stopped(&self) -> bool {
@@ -495,10 +530,11 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn wait_interval(&self) -> Duration {
-        if self
-            .retiring
-            .iter()
-            .any(|d| matches!(d.phase, Retirement::Removing { .. }))
+        if self.idle.is_some()
+            || self
+                .retiring
+                .iter()
+                .any(|d| matches!(d.phase, Retirement::Removing { .. }))
         {
             POLL
         } else {
