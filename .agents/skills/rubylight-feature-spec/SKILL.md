@@ -9,7 +9,7 @@ Before coding, use `docs/architecture.md` and relevant code-map rows to confirm 
 
 In `docs/designs/<NN>-<slug>.md` cover these points. See `docs/encoder-focus-design.md` for depth.
 
-- Describe player benefit, costs and failure states. Prefer measured defaults. No stream-time blur.
+- Describe player benefit, costs and failure states. Prefer measured defaults; verify reporter- or AI-written diagnoses against raw logs, code and prior issues, and never ship a requested override that lacks measured gain or silently breaks an explicit manual or `off` escape hatch. No stream-time blur.
 - Reserve IDs, magics, serverinfo fields, launch parameters and features first in `docs/designs/00-protocol-reservations.md`. Require opt-in via `HostCapabilities`. Test unchanged stock behavior in `tests/host/tests/reconnect_tests/extension_tests.rs`.
 - Keep pure decisions in `rust/core/` or `client/protocol/policy/`, OS/GPU access in `rust/windows/`, wiring in `rust/host/`. Keep desktop config, UI and media out of the thin binary. Read effective stream settings only via `stream/config.rs`.
 - Specify transitions, reconnect, resume, roaming, second-device behavior and lock order. Journal PC mutations before applying them. Restore on every exit including crashes (`RecoveryJournalV2`).

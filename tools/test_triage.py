@@ -337,9 +337,11 @@ class Gather(unittest.TestCase):
             triage.write_issues(issues, data, "nightjar-2", "2026-12-05")
             self.assertEqual({file.name for file in issues.iterdir()}, {"nightjar-1.md", "index.md"})
             text = (issues / "nightjar-1.md").read_text(encoding="utf-8")
+            index = (issues / "index.md").read_text(encoding="utf-8")
         self.assertIn("## RamazanKara (maintainer), 2026-12-02\nFixed.", text)
         self.assertNotIn("Later.", text)
-        self.assertIn(", open", text)
+        self.assertIn("issue by someone, opened 2026-12-01, open", text)
+        self.assertIn("[issue by someone, opened 2026-12-01, open]", index)
 
 
 class Workflow(unittest.TestCase):

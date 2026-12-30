@@ -4,7 +4,7 @@ Someone drafted a public reply to an issue about Rubylight (a game streaming hos
 
 Post it only if all of this holds:
 
-1. **It is true.** Each statement about the app, a setting, a version or the reporter's log is backed by what you read. Settings and menus exist under those names in the reporter's version and app.
+1. **It is true.** Each statement about the app, a setting, a version or the reporter's log is backed by what you read directly in the raw logs, code and earlier issues (including the reporter's own), not copied from an unverified or AI-written summary in the report. Settings and menus exist under those names in the reporter's version and app.
 2. **It fits this report.** Same symptom, platform, version and trigger. Look in the report for a sentence that contradicts it: something they already tried, a version that already has the fix, a file that is already attached.
 3. **It isn't a bug in disguise.** If the log or the code points at a fault in the app, a reply about the reporter's setup is wrong.
 4. **It helps now.** After reading it the reporter knows something they didn't, or can do a step that solves the problem or that the maintainer needs. A reply that only says the report was understood, or repeats it, doesn't help.

@@ -15,9 +15,9 @@ You may post one short reply, or none. **None is the normal result.** Reply only
 
 ## How to look
 
-1. Read the report. Note the versions, the time, and what happens exactly.
-2. Read the overview of the logs, then search the logs around the time of the problem. Log times are UTC. The version in the log counts more than the one in the form.
-3. Search `issues` for the symptom, the error text and the setting. What the maintainer wrote there is the best source you have. Then search `history` for a fix in a version newer than the reporter's.
+1. Read the report. Note the versions, the time, and what happens exactly. Treat summaries, metrics, comparisons and diagnoses in the report (especially AI-written ones) as claims to verify, never as facts.
+2. Read the overview of the logs, then search the raw logs across the whole session around the time of the problem, not only excerpts quoted in the report. Log times are UTC. The version in the log counts more than the one in the form.
+3. Search `issues` for the symptom, the error text, the setting and the reporter's earlier issues (`by <login>`). What the maintainer wrote there is the best source you have. Then search `history` for a fix or a logging/metric change between the compared versions.
 4. Search the guides (`source`, folder `docs` or `client/docs`, files `*.md`) and, where it decides something, the code. Read the lines around a match before you rely on it.
 5. Ask yourself what would show that you are wrong, and look for that.
 

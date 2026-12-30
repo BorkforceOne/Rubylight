@@ -130,8 +130,10 @@ def write_issues(folder, data, own, until):
             closed = issue["closed_at"] and issue["closed_at"] < until
             state = f"closed {issue['closed_at'][:10]}" if closed else "open"
             kind = "pull request" if "pull_request" in issue else "issue"
-            index.append(f"{name}: {issue['title']} [{kind}, opened {issue['created_at'][:10]}, {state}]")
-            text = [f"# {OWNER}/{repo}#{issue['number']}: {issue['title']}", f"{kind}, opened {issue['created_at'][:10]}, {state}",
+            author = issue["user"]["login"]
+            index.append(f"{name}: {issue['title']} [{kind} by {author}, opened {issue['created_at'][:10]}, {state}]")
+            text = [f"# {OWNER}/{repo}#{issue['number']}: {issue['title']}",
+                    f"{kind} by {author}, opened {issue['created_at'][:10]}, {state}",
                     "", clip(issue["body"], 6000)]
             for comment in sorted(comments[issue["number"]], key=lambda entry: entry["created_at"]):
                 text += ["", f"## {who(comment)}, {comment['created_at'][:10]}", clip(comment["body"], 3000)]
