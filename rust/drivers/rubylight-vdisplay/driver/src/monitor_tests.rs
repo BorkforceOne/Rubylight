@@ -181,14 +181,23 @@ fn departure_waits_for_a_replacement_that_already_took_the_worker() {
     let (worker, guard) = monitor.take_swap().unwrap();
     assert!(worker.is_some());
     thread::scope(|scope| {
-        let removal = scope.spawn(|| monitor.teardown());
+        let (depart, departed) = std::sync::mpsc::channel();
+        let removal = scope.spawn(|| {
+            monitor.teardown();
+            depart.send(()).unwrap();
+        });
         while !monitor.is_gone() {
             thread::yield_now();
         }
         assert!(monitor.take_swap().is_none());
-        assert!(!removal.is_finished());
+        // The old two-second drain deadline used to allow departure here.
+        assert_eq!(
+            departed.recv_timeout(Duration::from_millis(2200)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        );
         drop(worker);
         drop(guard);
         removal.join().unwrap();
+        departed.recv().unwrap();
     });
 }
