@@ -299,7 +299,7 @@ test('pages call the library by its navigation name, Games', async () => {
 
 test('the microphone check stays on the Windows host and sends no recording to the browser', async () => {
   const row = await source('components/settings/SettingRow.svelte');
-  assert.match(row, /!linuxHost && setting.key === 'stream_mic'.*<MicrophoneCheck/);
+  assert.match(row, /windowsHost && setting.key === 'stream_mic'.*<MicrophoneCheck/);
   const check = await source('components/settings/MicrophoneCheck.svelte');
   assert.match(check, /api\.config\.testMicrophone\(\)/);
   assert.doesNotMatch(check, /getUserMedia|MediaRecorder|AudioContext/);
