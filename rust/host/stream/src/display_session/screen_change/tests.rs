@@ -185,6 +185,38 @@ fn a_display_counts_with_the_size_its_last_change_left() {
     assert_eq!(other.display.screens_for(&from_cover), None);
 }
 
+/// Started upright, turned to landscape, then the connection was lost: the PC keeps the display.
+#[test]
+fn a_turned_display_serves_only_a_stream_of_its_new_shape() {
+    let fixture = Fixture::new();
+    let config = Config::default();
+    let (upright, wide) = ((1600, 2560), (2560, 1600));
+    let mut prepared = test_prepared(&fixture.host);
+    prepared.mode = stream_mode(&stream(upright));
+    prepared.virtual_mode = true;
+    prepared.display_hdr =
+        butterpollo_media_policy::display_policy::requested_display_hdr(&config, false, true);
+    let limiter = butterpollo_win_io::limiter::Lease::acquire(
+        &fixture.host.directory,
+        &config,
+        &prepared.framegen,
+    )
+    .unwrap();
+    let display = Ready::prepare((prepared, limiter)).unwrap().display.clone();
+    assert!(display.resumes(&stream(upright), &config));
+    // The display itself can be larger than the stream asked for.
+    display.screens().turned(upright, (3840, 2400));
+    assert!(!display.resumes(&stream(upright), &config));
+    assert!(display.resumes(&stream(wide), &config));
+    assert!(display.matches(&stream(wide), &config));
+    let (again, _) = display.paused_request();
+    assert_eq!((again.width, again.height), wide);
+    // Back upright, and a turn to the shape it has.
+    display.screens().turned(upright, upright);
+    display.screens().turned(upright, upright);
+    assert!(display.resumes(&stream(upright), &config));
+}
+
 /// The real worker thread answers, and a display it does not own is refused before anything
 /// about Windows is asked.
 #[test]

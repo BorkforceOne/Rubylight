@@ -634,6 +634,7 @@ async fn nightjar_changes_the_bitrate_mid_stream() -> Result<()> {
             fps_millihz: 60_000,
             bitrate: Outcome::clamped(Reason::HostLimit),
             fps: Outcome::UNCHANGED,
+            own_kbps: 0,
         })
     );
     assert_ne!(session.config.configured_bitrate_kbps, 0);

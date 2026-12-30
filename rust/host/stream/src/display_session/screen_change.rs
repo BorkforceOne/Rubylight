@@ -35,7 +35,7 @@ pub(crate) struct ScreenSlot {
     fence: Fence,
     /// Both screens' sizes, when the display is the stream's own and lists them.
     screens: Option<[Size; 2]>,
-    /// The size the last change left, in place of the one the display was prepared for.
+    /// The size the last change or turn left, in place of the one the display was prepared for.
     size: Mutex<Option<Size>>,
     scale: Mutex<Option<KeptScale>>,
     stream: Mutex<Stream>,
@@ -81,6 +81,17 @@ impl ScreenSlot {
 
     pub(super) fn size(&self) -> Option<Size> {
         *lock(&self.size)
+    }
+
+    /// The display `prepared` for that size turned with its stream and shows `shown` now, whose
+    /// numbers can differ (a scale, a monitor's own mode). A stream that comes back finds it in
+    /// that shape only.
+    pub(super) fn turned(&self, prepared: Size, shown: Size) {
+        let mut size = lock(&self.size);
+        let (width, height) = size.unwrap_or(prepared);
+        if width != height && (width > height) != (shown.0 > shown.1) {
+            *size = Some((height, width));
+        }
     }
 
     /// The display follows this stream's requests from now on.

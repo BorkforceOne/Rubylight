@@ -274,7 +274,7 @@ impl ModeReport {
         self.0.lock().unwrap().requested.2 = requested;
     }
     /// Whether the display followed the stream's last turn.
-    pub(super) fn followed(&self, result: &Result<()>) {
+    pub(super) fn followed<T>(&self, result: &Result<T>) {
         let mut state = self.0.lock().unwrap();
         state.unfollowed = result.as_ref().err().map(|error| format!("{error:#}"));
         state.report();

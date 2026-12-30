@@ -161,6 +161,7 @@ fn bitrates_are_capped_by_the_device_and_the_runtime_cap() {
             fps_millihz: 60_000,
             bitrate: Outcome::APPLIED,
             fps: Outcome::UNCHANGED,
+            own_kbps: 0,
         }
     );
     let device = decide(&request(2, 80_000, 0), &stream(), &config(50_000));
@@ -532,6 +533,7 @@ fn an_undecided_request_refuses_what_it_asked_for_and_is_still_answered() {
                 fps_millihz: 60_000,
                 bitrate,
                 fps,
+                own_kbps: 0,
             }
         );
         let changes = RateChanges::default();
