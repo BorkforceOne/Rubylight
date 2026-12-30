@@ -306,11 +306,7 @@ impl Injector {
     }
     pub fn flush_suspended(&mut self) -> Result<()> {
         if let Some(worker) = &self.desktop {
-            worker.update(|i| {
-                if let Err(e) = i.flush_suspended() {
-                    i.warn_delivery(e);
-                }
-            });
+            worker.refresh(true);
             return Ok(());
         }
         Dispatch(self).flush_suspended()
@@ -380,11 +376,7 @@ impl Injector {
     }
     pub fn refresh(&mut self) -> Result<()> {
         if let Some(worker) = &self.desktop {
-            worker.update(|i| {
-                if let Err(e) = i.refresh() {
-                    i.warn_delivery(e);
-                }
-            });
+            worker.refresh(false);
         }
         // Every step runs even when an earlier one fails; the first error is
         // reported. A failed step is not retried before its next due time.

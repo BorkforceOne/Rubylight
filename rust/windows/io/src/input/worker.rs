@@ -2,7 +2,9 @@
 //! owns this peer's desktop devices, held keys, delayed releases and retries.
 
 use super::*;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Weak};
+mod queue;
+use queue::{Input, Queue, Work};
 
 #[derive(Default)]
 pub(super) struct DeliveryErrors {
@@ -50,13 +52,8 @@ impl Peaks {
     }
 }
 
-enum Work {
-    Input(Vec<Event>, Option<Instant>, Instant),
-    Update(Box<dyn FnOnce(&mut Injector) + Send>),
-}
-
 pub(super) struct Desktop {
-    send: mpsc::SyncSender<Work>,
+    queue: Weak<Queue>,
     peaks: Arc<Peaks>,
     pub(super) received: Option<Instant>,
     pub(super) queued: bool,
@@ -68,9 +65,8 @@ impl Desktop {
         open: impl FnOnce() -> Injector + Send + 'static,
         delivered: impl Fn(&[Event], Option<Instant>, Instant) + Send + 'static,
     ) -> Result<Self> {
-        // Bound memory even for a wedged driver. A full queue applies backpressure
-        // instead of dropping a key-up or letting a click overtake a move.
-        let (send, receive) = mpsc::sync_channel(256);
+        let receive = Arc::new(Queue::default());
+        let queue = Arc::downgrade(&receive);
         let peaks = Arc::new(Peaks::default());
         let measured = peaks.clone();
         std::thread::Builder::new()
@@ -81,39 +77,36 @@ impl Desktop {
                 let mut device = open();
                 #[cfg(not(test))]
                 let _priority = crate::os_helpers::InputPriority::enter();
-                loop {
-                    // A synthetic click or a repeated key cannot wait for the next packet.
-                    let next = if let Some(due) = device.next_due() {
-                        let wait = due.saturating_duration_since(Instant::now());
-                        match receive.recv_timeout(wait) {
-                            Ok(work) => work,
-                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                            Err(mpsc::RecvTimeoutError::Timeout) => {
-                                if let Err(error) = device.due() {
-                                    device.warn_delivery(error);
-                                }
-                                continue;
-                            }
-                        }
-                    } else {
-                        let Ok(work) = receive.recv() else { break };
-                        work
-                    };
+                while let Some((next, refresh)) = receive.next(device.next_due()) {
                     match next {
-                        Work::Update(update) => update(&mut device),
-                        Work::Input(events, received, queued) => {
+                        Some(Work::Update(update)) => update(&mut device),
+                        Some(Work::Input(batch)) => {
                             let started = Instant::now();
                             device.follow_keyboard_layout();
-                            let errors = device.apply_all(&events);
+                            let result = Dispatch(&mut device)
+                                .apply_if_current(&batch.events, || batch.fresh(Instant::now()));
                             let injected = Instant::now();
-                            measured.record(queued, started, injected);
-                            delivered(&events, received, injected);
-                            for error in errors {
-                                device.warn_delivery(error);
+                            measured.record(batch.queued, started, injected);
+                            if let Some(errors) = result {
+                                delivered(&batch.events, batch.received, injected);
+                                for error in errors {
+                                    device.warn_delivery(error);
+                                }
+                            } else {
+                                device.release_keyboard_mouse();
+                                device.warn_delivery(anyhow::anyhow!(
+                                    "discarded stalled input and released held controls"
+                                ));
                             }
                         }
+                        None => {}
                     }
-                    if let Err(error) = device.due() {
+                    let tick = match refresh {
+                        Some(true) => device.flush_suspended(),
+                        Some(false) => device.refresh(),
+                        None => device.due(),
+                    };
+                    if let Err(error) = tick {
                         device.warn_delivery(error);
                     }
                 }
@@ -121,7 +114,7 @@ impl Desktop {
                 // and through the same routes that accepted their presses.
             })?;
         Ok(Self {
-            send,
+            queue,
             peaks,
             received: None,
             queued: false,
@@ -130,8 +123,22 @@ impl Desktop {
     }
 
     pub(super) fn update(&self, op: impl FnOnce(&mut Injector) + Send + 'static) {
-        if self.send.send(Work::Update(Box::new(op))).is_err() {
-            tracing::error!("desktop input thread stopped");
+        if let Some(queue) = self.queue.upgrade() {
+            queue.push(Work::Update(Box::new(op)));
+        }
+    }
+
+    pub(super) fn refresh(&self, suspended: bool) {
+        if let Some(queue) = self.queue.upgrade() {
+            queue.refresh(suspended);
+        }
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.upgrade() {
+            queue.close();
         }
     }
 }
@@ -208,16 +215,20 @@ impl Injector {
             .iter()
             .cloned()
             .partition(input_dispatch::is_gamepad_event);
-        let result = worker
-            .send
-            .send(Work::Input(desktop, worker.received.take(), Instant::now()));
-        worker.queued = result.is_ok();
+        let accepted = worker.queue.upgrade().is_some_and(|queue| {
+            queue.push(Work::Input(Input {
+                events: desktop,
+                received: worker.received.take(),
+                queued: Instant::now(),
+            }))
+        });
+        worker.queued = accepted;
         let mut errors = if pads.is_empty() {
             Vec::new()
         } else {
             Dispatch(self).apply_all(&pads)
         };
-        if result.is_err() {
+        if !accepted {
             errors.push(anyhow::anyhow!("desktop input thread stopped"));
         }
         errors
@@ -225,164 +236,4 @@ impl Injector {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    thread_local! {
-        static REPORTS: RefCell<Option<mpsc::Sender<(u32,i32)>>> = const {RefCell::new(None)};
-    }
-
-    fn record(inputs: &[INPUT]) -> usize {
-        for input in inputs {
-            // SAFETY: the INPUT tag identifies the initialized member.
-            let record = unsafe {
-                if input.r#type == INPUT_KEYBOARD {
-                    (input.Anonymous.ki.dwFlags.0 & KEYEVENTF_KEYUP.0, -1)
-                } else {
-                    let mouse = input.Anonymous.mi;
-                    (mouse.dwFlags.0, mouse.dx)
-                }
-            };
-            REPORTS.with_borrow(|sender| sender.as_ref().unwrap().send(record).unwrap());
-        }
-        inputs.len()
-    }
-
-    fn recording(tx: mpsc::Sender<(u32, i32)>) -> Result<Injector> {
-        REPORTS.set(Some(tx));
-        let mut device = Injector::new("", "vhf")?;
-        device.inject = record;
-        Ok(device)
-    }
-
-    const CTRL: Event = Event::Keyboard {
-        key: 0xa2,
-        down: true,
-        flags: 0,
-        modifiers: 0,
-    };
-    const CLICK: Event = Event::MouseButton {
-        button: 1,
-        down: true,
-    };
-
-    #[test]
-    fn queue_delay_and_actual_injection_have_separate_maxima() {
-        let peaks = Peaks::default();
-        let start = Instant::now();
-        let ms = Duration::from_millis;
-        peaks.record(start, start + ms(9), start + ms(10));
-        peaks.record(start, start + ms(1), start + ms(6));
-        assert_eq!(peaks.take(), (ms(9), ms(5)));
-        assert_eq!(peaks.take(), Default::default());
-    }
-
-    #[test]
-    fn refused_moves_log_once_then_count_repetitions() {
-        let mut errors = DeliveryErrors::default();
-        let now = Instant::now();
-        assert!(errors.report(now));
-        for n in 1..1000 {
-            assert!(!errors.report(now + Duration::from_millis(n)));
-        }
-        assert_eq!(errors.suppressed, 999);
-        assert!(errors.report(now + butterpollo_session::session::EVENT_PERIOD));
-        assert_eq!(errors.suppressed, 0);
-    }
-
-    #[test]
-    fn stalled_desktop_keeps_chords_in_order_and_releases_on_disconnect() -> Result<()> {
-        let (entered, busy) = mpsc::channel();
-        let (go, wait) = mpsc::channel();
-        let (tx, rx) = mpsc::channel();
-        let (done, timing) = mpsc::channel();
-        let mut peer = Injector::new("", "vhf")?;
-        let worker = Desktop::start(
-            move || recording(tx).unwrap(),
-            move |_, received, injected| {
-                if let Some(at) = received {
-                    done.send((at, injected)).unwrap();
-                }
-            },
-        )?;
-        worker.update(move |_| {
-            entered.send(()).unwrap();
-            wait.recv_timeout(Duration::from_secs(3)).unwrap();
-        });
-        peer.desktop = Some(worker);
-        busy.recv_timeout(Duration::from_secs(3))?;
-        let before = Instant::now();
-        peer.begin_input_pass(Some(before));
-        peer.apply(&CTRL)?;
-        peer.apply(&Event::Relative { x: 1, y: 0 })?;
-        peer.apply(&CLICK)?;
-        peer.apply(&Event::Relative { x: 2, y: 0 })?;
-        peer.apply(&Event::Scroll {
-            amount: 120,
-            horizontal: false,
-        })?;
-        // A controller update bypasses the held queue and the desktop mutex.
-        peer.apply(&Event::Haptics(false))?;
-        drop(peer);
-        assert!(rx.try_recv().is_err());
-        let release = Instant::now();
-        go.send(())?;
-        let (at, injected) = timing.recv_timeout(Duration::from_secs(3))?;
-        assert_eq!(before, at);
-        assert!(injected >= release);
-        let reports: Vec<_> = rx.into_iter().collect();
-        assert_eq!(
-            reports,
-            vec![
-                (0, -1),
-                (MOUSEEVENTF_MOVE.0, 1),
-                (MOUSEEVENTF_LEFTDOWN.0, 0),
-                (MOUSEEVENTF_MOVE.0, 2),
-                (MOUSEEVENTF_WHEEL.0, 0),
-                (KEYEVENTF_KEYUP.0, -1),
-                (MOUSEEVENTF_LEFTUP.0, 0)
-            ]
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn connecting_while_devices_open_queues_each_edge_once() -> Result<()> {
-        let (go, wait) = mpsc::channel();
-        let (tx, rx) = mpsc::channel();
-        let mut peer = Injector::new("", "vhf")?;
-        peer.desktop = Some(Desktop::start(
-            move || {
-                wait.recv_timeout(Duration::from_secs(3)).unwrap();
-                recording(tx).unwrap()
-            },
-            |_, _, _| {},
-        )?);
-        peer.apply(&CTRL)?;
-        peer.apply(&CLICK)?;
-        assert!(rx.try_recv().is_err());
-        go.send(())?;
-        assert_eq!(rx.recv_timeout(Duration::from_secs(3))?, (0, -1));
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(3))?,
-            (MOUSEEVENTF_LEFTDOWN.0, 0)
-        );
-        peer.apply(&Event::Keyboard {
-            key: 0xa2,
-            down: false,
-            flags: 0,
-            modifiers: 0,
-        })?;
-        peer.apply(&Event::MouseButton {
-            button: 1,
-            down: false,
-        })?;
-        drop(peer);
-        assert_eq!(
-            rx.into_iter().collect::<Vec<_>>(),
-            vec![(KEYEVENTF_KEYUP.0, -1), (MOUSEEVENTF_LEFTUP.0, 0)]
-        );
-        Ok(())
-    }
-}
+mod tests;

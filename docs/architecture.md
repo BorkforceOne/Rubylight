@@ -312,9 +312,13 @@ modifier press and release. A controller update goes straight to the controller 
 The desktop worker opens the virtual devices before processing the first queued input.
 It owns the state used to route a release back to the device that
 accepted its press. On disconnect it drains the queue and releases held controls.
-The queue can hold 256 batches. If the driver stops responding long enough to fill
-it, the producer waits for space to preserve every release. The stream timing field
-`input_receive_to_injected_ms` includes the queue and the desktop driver call.
+[Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
+moves and wheel deltas without crossing a click, key or state change. There is one
+pending refresh. After a 250 ms stall the worker releases held controls instead of
+replaying an old batch. A flood of unmergeable edges or state changes closes the
+desktop queue without waiting on the driver. The stream timing field
+`input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
+logs report `queue_max_ms` and `inject_max_ms` separately.
 
 ## Stream extensions
 
