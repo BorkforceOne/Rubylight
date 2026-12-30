@@ -527,6 +527,12 @@ fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
     assert_eq!(version(&target).as_deref(), Some("0.5.0"));
     assert!(!plugin_present(&target));
     assert!(!needs_update("0.4.14", &target));
+    let f = crate::state::test_support::Fixture::new();
+    let status = status_with_plugin(&f.host, Some(&target));
+    assert_eq!(status["installed"], true);
+    assert_eq!(status["complete"], false);
+    std::fs::write(target.join("SunshinePlaynite.psm1"), "module").unwrap();
+    assert_eq!(status_with_plugin(&f.host, Some(&target))["complete"], true);
     std::fs::remove_dir_all(target).unwrap();
 }
 

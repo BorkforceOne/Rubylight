@@ -33,13 +33,11 @@ use launch_state::{
 };
 #[cfg(test)]
 use plugin::needs_update;
-#[cfg(test)]
-use plugin::plugin_present;
 pub use plugin::{
     helper_exit_code, install_plugin, install_worker, packaged_plugin, uninstall_plugin,
     uninstall_worker,
 };
-use plugin::{installed_plugin, packaged_version, version};
+use plugin::{installed_plugin, packaged_version, plugin_present, version};
 
 /// Upper bounds on Playnite named-pipe snapshot entries from the user session so a
 /// malfunctioning or malicious user-session pipe server cannot OOM-crash the host.
@@ -602,7 +600,6 @@ fn refresh_fullscreen(h: &Shared, settings: &Settings, found: Option<bool>, supp
     }
 }
 
-/// `/api/playnite/status`.
 /// Whether Playnite keeps the library in step: on, syncing automatically and with its
 /// plugin installed. The launcher sync then leaves the other launchers' games to it.
 pub fn syncs_launchers(h: &Shared) -> bool {
@@ -611,20 +608,26 @@ pub fn syncs_launchers(h: &Shared) -> bool {
         && settings.auto_sync
         && installed_plugin(h).as_deref().and_then(version).is_some()
 }
+/// `/api/playnite/status`.
 pub fn status(h: &Shared) -> Value {
+    status_with_plugin(h, installed_plugin(h).as_deref())
+}
+
+fn status_with_plugin(h: &Shared, target: Option<&Path>) -> Value {
     let settings = Settings::from_config(&h.config.read().unwrap());
-    let target = installed_plugin(h);
-    let installed_version = target.as_deref().and_then(version);
+    let installed_version = target.and_then(version);
     let packaged_version = packaged_version(&packaged_plugin(h));
-    let installed = installed_version.is_some();
+    // A library connector may support sync without our launch and exit script.
+    let complete = target.is_some_and(plugin_present);
     let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
     json!({
         "status": true,
         "enabled": settings.enabled,
         "active": butterpollo_win_io::playnite::running().is_some(),
         "available": butterpollo_win_io::playnite::install_dir(&h.directory).is_some(),
-        "installed": installed,
-        "extensions_dir": target.as_ref().and_then(|t| t.parent()),
+        "installed": installed_version.is_some(),
+        "complete": complete,
+        "extensions_dir": target.and_then(Path::parent),
         "installed_version": installed_version,
         "packaged_version": packaged_version,
         "update_available": match (&installed_version, &packaged_version) {

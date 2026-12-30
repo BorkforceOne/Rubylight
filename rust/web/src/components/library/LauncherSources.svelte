@@ -352,10 +352,10 @@
             <span class="state {playnite.enabled ? (playnite.installed ? 'ok' : 'muted') : 'muted'}">
               {playniteState}
             </span>
-            {#if playnite.enabled && (!playnite.installed || playnite.update_available)}
+            {#if playnite.enabled && (!playnite.complete || playnite.update_available)}
               <span class="plugin">
                 <Button size="sm" icon="download" busy={installing} disabled={syncing} onclick={installPlugin}>
-                  {playnite.installed ? 'Update plugin' : 'Install plugin'}
+                  {playnite.complete ? 'Update plugin' : 'Install plugin'}
                 </Button>
               </span>
             {/if}

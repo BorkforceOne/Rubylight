@@ -870,7 +870,7 @@ On Windows, **Playnite (Fullscreen)** appears beside **Steam Big Picture** when 
 
 In **Settings → Games → Playnite**, **Playnite Fullscreen app** (`playnite_fullscreen_entry_enabled`) defaults to **Automatic** (`auto`). **On** (`true`) keeps the tile even while Playnite is unavailable. **Off** (`false`) hides it. Saved choices still apply. Automatic leaves edited tiles alone when Playnite disappears. To undo a deletion, use **Games → Restore removed games**.
 
-The fullscreen menu works without the plugin. To sync individual games, choose **Games → Where your games come from → Playnite → Install plugin**, then restart Playnite. If Playnite closes when a game starts, Rubylight waits for the game window it detected and reopens the menu after the game exits. For games that start through another launcher or take a long time to show a window, leave Playnite open or install the plugin so it can report the game directly.
+The fullscreen menu works without the plugin. To sync individual games, choose **Games → Where your games come from → Playnite → Install plugin**, then restart Playnite. If Playnite closes when a game starts, Rubylight waits for the game window it detected and reopens the menu after the game exits. If a launcher closes before the game window appears or Steam or Epic takes a long time to start the game, the menu can return early or the stream can end. Leave Playnite open or install the plugin so it can report the game directly.
 
 To go straight there, open the tile’s menu in Nightjar and choose **Open when Nightjar starts**. You can cancel the three-second countdown. If the last automatic start failed, Nightjar skips the next one.
 
