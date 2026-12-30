@@ -138,6 +138,8 @@ This table has the areas whose files are named differently, and what their heade
 
 | Change | Start here |
 | --- | --- |
+| App, signing and login | [Package the app](../packaging/macos/README.md), `packaging/macos/{main,Menu,Permissions}.swift`, `rust/mac/io/src/{tray,permission}.rs`. Run `python3 -m unittest discover -s packaging/macos` and the Mac IO tests. |
+| Update and rollback | `rust/host/stream/src/updater/macos.rs`, `packaging/macos/Update.swift`, `.github/workflows/macos-host.yml`. Run the stream crate’s `updater::platform` tests on Mac. |
 | What a Mac host can do | [Stream from a Mac](macos.md). `rust/mac/graphics/src/capture.rs`, `rust/mac/graphics/src/encoder.rs` and `rust/mac/io/src/input.rs` refuse by name what is missing. |
 | Processes, folders and IPC | `rust/mac/io/src/process.rs`, `rust/mac/io/src/user_folder.rs`, `rust/mac/io/src/ipc.rs`. Files that need no change come from `rust/linux/io` by `#[path]`. |
 | Sound | Capture: `rust/mac/io/src/audio.rs` and `audio/capture.rs`. Keeping the Mac quiet: `rust/mac/io/src/audio_route.rs` and `audio_route/mute.rs`, over the devices in `core_audio.rs`. `cargo test -p rubylight-mac-io audio`; the live check is the ignored `live_output_is_muted_and_changed`. |
