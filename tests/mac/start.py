@@ -8,6 +8,7 @@ It binds to loopback, writes only to a temporary folder, and stops the one proce
 stream, so it needs no permission and leaves the screen asleep; stream.py does that.
 """
 import argparse, hashlib, json, os, pathlib, signal, socket, subprocess, sys, tempfile, time, uuid
+import io, zipfile
 import requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -76,6 +77,22 @@ def owner(port):
     return web, s, enter
 
 
+def support_bundle(profile, web, console):
+    # Only the temporary profile. Confirm that the download is readable after
+    # unlink and that the redactor handles home paths, addresses and paired names.
+    with (profile / 'logs/butterpollo.log').open('a') as log:
+        log.write(f'\nprivacy fixture: {pathlib.Path.home()}/Applications mac-start-check 10.77.88.99\n')
+    response = console.get(web + '/api/logs/export_crash', timeout=10)
+    response.raise_for_status()
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert not any(name.endswith(('.key', '.pem', '.dmp')) for name in archive.namelist())
+        text = archive.read('logs/butterpollo.log')
+        assert b'privacy fixture' in text and b'[home]/Applications' in text
+        for private in (os.fsencode(pathlib.Path.home()), b'mac-start-check', b'10.77.88.99', PASSWORD.encode()):
+            assert private not in text, 'support download disclosed a private value'
+    print('PASS private support bundle downloaded and redacted')
+
+
 def main():
     p = argparse.ArgumentParser(); p.add_argument('exe'); p.add_argument('--port', type=int, default=42589)
     a = p.parse_args(); exe = str(pathlib.Path(a.exe).resolve(strict=True))
@@ -103,6 +120,7 @@ def main():
                 assert codecs & 0x101 == 0x101, 'every Apple silicon Mac encodes H.264 and HEVC'
                 open_files = [f.name for f in profile.rglob('*') if f.is_file() and f.suffix in ('.pem', '.key') and f.stat().st_mode & 0o077]
                 assert not open_files, f'others may read {open_files}'
+                support_bundle(profile, web, console)
                 play = requests.get(f'https://127.0.0.1:{a.port + 2}/play/', verify=False, timeout=5)
                 assert play.ok and '<html' in play.text.lower(), 'browser play page missing'
                 assert not any(w['code'] == 'guest_port' for w in console.get(web + '/api/meta', timeout=5).json()['warnings'])
