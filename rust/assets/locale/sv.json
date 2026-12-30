@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC multiplikator för toppbithastighet",
     "nvenc_peak_bitrate_ratio_desc": "Maximal bithastighetstopp i läget variabel bithastighet (standard 1,5×). Högre värden förbättrar intensiva scener men ger större nätverkstoppar.",
     "nvenc_rate_control_desc": "Konstant bithastighet (CBR, standard) håller nätverkstrafiken jämn. Variabel (VBR) låter komplexa scener nå toppmultiplikatorn utifrån målkvalitet, vilket kan ge paketförlust på svaga länkar.",
-    "nvenc_twopass_desc": "Kör ett analyspass över varje bild för bättre bitfördelning. 'quarter_res' är standard och rekommenderas; Av kan ge bithastighetstoppar och paketförlust.",
+    "nvenc_twopass_desc": "Kör ett analyspass över varje bild för bättre bitfördelning. 'quarter_res' är standard och rekommenderas; Av kan ge bithastighetstoppar och paketförlust. Med AV1 räknas 'quarter_res' som Av, eftersom det skulle skicka mycket mer än den valda bithastigheten.",
     "nvenc_weighted_prediction_desc": "Förbättrar kvaliteten vid toningar och ljusstyrkeändringar, men stänger av delad bildkodning för HEVC. Kräver Direct3D 11; på Direct3D 12 faller det tillbaka med en varning.",
     "nvidia_virtual_display_vsync": "Tvinga VSync på virtuell bildskärm",
     "nvidia_virtual_display_vsync_desc": "Valfritt (av som standard). Aktiverar tillfälligt NVIDIA global VSync under strömmar med virtuell bildskärm för att åtgärda överhoppade bilder (t.ex. med DLSS Frame Generation). Återställer ursprunglig inställning när strömmen slutar; spelprofiler och egna värden lämnas orörda. Starta om körande spel.",

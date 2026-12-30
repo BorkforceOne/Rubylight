@@ -822,7 +822,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC Peak Bitrate Multiplier",
     "nvenc_peak_bitrate_ratio_desc": "Maximum bitrate burst allowed in Variable bitrate mode (default 1.5×). Higher values improve busy scenes but create larger network bursts.",
     "nvenc_rate_control_desc": "Constant bitrate (CBR, default) keeps network traffic steady. Variable bitrate (VBR) lets complex scenes burst up to the peak bitrate multiplier using the target quality, which can drop packets on weak links.",
-    "nvenc_twopass_desc": "Runs an analysis pass over each frame to spread bits better and stay within bitrate. 'quarter_res' is the default and recommended; Off can cause bitrate spikes and packet loss.",
+    "nvenc_twopass_desc": "Runs an analysis pass over each frame to spread bits better and stay within bitrate. 'quarter_res' is the default and recommended; Off can cause bitrate spikes and packet loss. With AV1, 'quarter_res' counts as Off because it would send far more than the chosen bitrate.",
     "nvenc_weighted_prediction_desc": "Improves quality during fades and brightness changes, but disables HEVC split-frame encoding. Requires Direct3D 11; on Direct3D 12 it falls back with a warning.",
     "nvidia_virtual_display_vsync": "Force VSync on Virtual Display",
     "nvidia_virtual_display_vsync_desc": "Opt-in (off by default). Temporarily enables NVIDIA global VSync for the duration of virtual display streams to fix skipped frames (such as with DLSS frame generation). Restores the original setting when the stream ends; per-game profiles and custom values are left untouched. Restart running games.",

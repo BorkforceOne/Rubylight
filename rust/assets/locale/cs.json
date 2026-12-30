@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC násobič špičkového datového toku",
     "nvenc_peak_bitrate_ratio_desc": "Maximální špička datového toku v režimu proměnného toku (výchozí 1,5×). Vyšší hodnoty zlepší náročné scény, ale způsobují větší síťové špičky.",
     "nvenc_rate_control_desc": "Konstantní tok (CBR, výchozí) udržuje stabilní síťový provoz. Proměnný tok (VBR) dovoluje složitým scénám dosáhnout násobiče špičky podle cílové kvality, což může způsobovat ztrátu paketů.",
-    "nvenc_twopass_desc": "Provede analytický průchod každým snímkem pro lepší rozložení bitů. 'quarter_res' je výchozí a doporučené; Vypnuto může způsobit špičky a ztrátu paketů.",
+    "nvenc_twopass_desc": "Provede analytický průchod každým snímkem pro lepší rozložení bitů. 'quarter_res' je výchozí a doporučené; Vypnuto může způsobit špičky a ztrátu paketů. U AV1 se 'quarter_res' bere jako Vypnuto, protože by posílalo mnohem víc než zvolený datový tok.",
     "nvenc_weighted_prediction_desc": "Zlepšuje kvalitu při prolínačkách a změnách jasu, ale vypíná dělené kódování pro HEVC. Vyžaduje Direct3D 11; u Direct3D 12 se s varováním vypne.",
     "nvidia_virtual_display_vsync": "Vynutit VSync na virtuálním displeji",
     "nvidia_virtual_display_vsync_desc": "Volitelné (výchozí vypnuto). Po dobu streamů s virtuálním displejem dočasně zapne globální VSync NVIDIA kvůli vynechaným snímkům (např. při DLSS frame generation). Po skončení streamu obnoví původní nastavení; profily jednotlivých her zůstávají beze změny. Restartujte běžící hry.",

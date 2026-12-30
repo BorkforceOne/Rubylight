@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC csúcs bitráta-szorzó",
     "nvenc_peak_bitrate_ratio_desc": "Megengedett maximális bitrátacsúcs változó bitráta módban (alapértelmezett 1,5×). A magasabb értékek javítják a zsúfolt jeleneteket, de nagyobb hálózati lökéseket okoznak.",
     "nvenc_rate_control_desc": "Az állandó bitráta (CBR, alapértelmezett) egyenletes hálózati forgalmat tart. A változó (VBR) a célminőség és a csúcsszorzó alapján enged kiugrásokat, ami gyenge kapcsolaton csomagvesztést okozhat.",
-    "nvenc_twopass_desc": "Elemző menetet futtat minden képkockán a jobb bitelosztásért. A 'quarter_res' az alapértelmezett és ajánlott; a Kikapcsolva bitrátakiugrást és csomagvesztést okozhat.",
+    "nvenc_twopass_desc": "Elemző menetet futtat minden képkockán a jobb bitelosztásért. A 'quarter_res' az alapértelmezett és ajánlott; a Kikapcsolva bitrátakiugrást és csomagvesztést okozhat. AV1 esetén a 'quarter_res' Kikapcsolva értéknek számít, mert jóval többet küldene a választott bitrátánál.",
     "nvenc_weighted_prediction_desc": "Javítja a minőséget áttűnéseknél és fényerőváltásnál, de kikapcsolja a HEVC osztott képkockás kódolást. Direct3D 11 szükséges; Direct3D 12 alatt figyelmeztetéssel visszalép.",
     "nvidia_virtual_display_vsync": "VSync kényszerítése virtuális kijelzőn",
     "nvidia_virtual_display_vsync_desc": "Választható (alapértelmezetten kikapcsolva). Virtuális kijelzős streamek idejére átmenetileg bekapcsolja a globális NVIDIA VSync-et a kihagyott képkockák (pl. DLSS frame generation) javításához. A stream végén visszaállítja az eredeti beállítást; a játékonkénti profilok érintetlenek maradnak. Indítsa újra a futó játékokat.",

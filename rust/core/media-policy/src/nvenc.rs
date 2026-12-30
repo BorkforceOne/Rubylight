@@ -431,6 +431,14 @@ impl Tuning {
                 default_mode
             }
         };
+        // With the quarter-resolution pass NVENC's AV1 sends about twice the bitrate asked for on
+        // grainy pictures and never comes down (NVIDIA L4, driver 621.40). One pass and the
+        // full-resolution pass keep to it. Linux gives AV1 one pass too (`av.c`).
+        let multipass = if stream.codec == 2 && multipass == MULTI_PASS_QUARTER_RES {
+            MULTI_PASS_DISABLED
+        } else {
+            multipass
+        };
         let (split, split_driver_decides) = match unquote(config.get("nvenc_split_encode", "auto"))
         {
             "disabled" | "false" => (SPLIT_DISABLED, false),
