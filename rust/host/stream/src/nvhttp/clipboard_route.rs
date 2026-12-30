@@ -320,11 +320,11 @@ pub async fn clipboard_write(
         Some(slot) => Some(IMAGE_TURNS.convert(slot).await),
         None => None,
     };
+    // The upload and conversion queue can both outlive a permission change.
+    if !matches!(clipboard_client(&h, &c, 1 << 16, &args), Ok((_, id)) if id == device) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if kind == ClipboardType::Png {
-        // The upload and conversion queue can both outlive a permission change.
-        if !matches!(clipboard_client(&h, &c, 1 << 16, &args), Ok((_, id)) if id == device) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
         if body.len() > clipboard_limit(&h, Some(kind)) {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         }
@@ -717,30 +717,32 @@ mod tests {
     use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
 
     #[tokio::test]
-    async fn clipboard_pacing_rechecks_access_before_writing_a_png() {
+    async fn a_slow_clipboard_upload_rechecks_access_before_writing() {
         use tokio::io::AsyncWriteExt;
-        let f = Fixture::new();
-        let stream = f.session(f.client(u32::MAX), Role::Stream);
-        let (mut sender, source) = tokio::io::duplex(128);
-        let request = axum::extract::Request::builder()
-            .header(header::CONTENT_TYPE, "image/png")
-            .body(Body::from_stream(tokio_util::io::ReaderStream::new(source)))
-            .unwrap();
-        let mut write = std::pin::pin!(clipboard_write(
-            State(f.host.clone()),
-            Extension(f.connection(true)),
-            Query(Args::from([("type".into(), "png".into())])),
-            request,
-        ));
-        tokio::select! {
-            biased;
-            _ = &mut write => panic!("the upload should still be reading"),
-            _ = tokio::task::yield_now() => {}
+        for (kind, mime) in [("png", "image/png"), ("text", "text/plain")] {
+            let f = Fixture::new();
+            let stream = f.session(f.client(u32::MAX), Role::Stream);
+            let (mut sender, source) = tokio::io::duplex(128);
+            let request = axum::extract::Request::builder()
+                .header(header::CONTENT_TYPE, mime)
+                .body(Body::from_stream(tokio_util::io::ReaderStream::new(source)))
+                .unwrap();
+            let mut write = std::pin::pin!(clipboard_write(
+                State(f.host.clone()),
+                Extension(f.connection(true)),
+                Query(Args::from([("type".into(), kind.into())])),
+                request,
+            ));
+            tokio::select! {
+                biased;
+                _ = &mut write => panic!("the upload should still be reading"),
+                _ = tokio::task::yield_now() => {}
+            }
+            stream.stop();
+            sender.write_all(b"not an image").await.unwrap();
+            drop(sender);
+            assert_eq!(write.await.status(), StatusCode::FORBIDDEN, "{kind}");
         }
-        stream.stop();
-        sender.write_all(b"not an image").await.unwrap();
-        drop(sender);
-        assert_eq!(write.await.status(), StatusCode::FORBIDDEN);
     }
 
     #[test]
