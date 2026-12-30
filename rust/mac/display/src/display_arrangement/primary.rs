@@ -64,6 +64,29 @@ impl Logins {
     }
 }
 
+/// After a helper dies, a transient failure must not consume the only
+/// notification. Stop retrying if the user picks a different main display.
+#[derive(Default)]
+struct Repair {
+    previous: Option<u32>,
+    attempts: u8,
+}
+
+impl Repair {
+    fn needed(&mut self, lost: bool, main: u32) -> bool {
+        if lost {
+            self.previous = Some(main);
+            self.attempts = REPLACEMENTS;
+        }
+        if self.previous != Some(main) || self.attempts == 0 {
+            self.previous = None;
+            return false;
+        }
+        self.attempts -= 1;
+        true
+    }
+}
+
 /// Keeps the stream's display the main one through logins.
 fn watch(target: String) -> mpsc::Sender<()> {
     let (hold, held) = mpsc::channel();
@@ -74,6 +97,7 @@ fn watch(target: String) -> mpsc::Sender<()> {
                 until: Instant::now() + SETTLE,
             };
             let mut wait = WATCH;
+            let mut repair = Repair::default();
             while held.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
                 let screen = crate::awake::state();
                 // Nobody logs in on a sleeping screen, and nothing here may wake it.
@@ -81,12 +105,13 @@ fn watch(target: String) -> mpsc::Sender<()> {
                     continue;
                 }
                 let settling = logins.settling(screen.locked, Instant::now());
-                if !lost_its_helper(&target) && !settling {
+                if !repair.needed(lost_its_helper(&target), CGMainDisplayID()) && !settling {
                     continue;
                 }
                 let target = target.clone();
                 match display::on_owner(move || take_back(&target)) {
                     Ok(taken) => {
+                        repair = Repair::default();
                         wait = WATCH;
                         if taken {
                             tracing::info!("the main display is the stream's again");
@@ -363,6 +388,23 @@ mod tests {
             assert!(!active.note_ended(), "each end counts once");
         }
         assert!(active.ended > REPLACEMENTS);
+    }
+
+    #[test]
+    fn lost_helper_retries_until_success_change_or_exhaustion() {
+        let mut repair = Repair::default();
+        assert!(repair.needed(true, 1));
+        // Enumeration failed after the only notification.
+        assert!(repair.needed(false, 1));
+        repair = Repair::default();
+        assert!(!repair.needed(false, 1));
+        assert!(repair.needed(true, 1));
+        assert!(!repair.needed(false, 2));
+        assert!(!repair.needed(false, 1));
+        for turn in 0..REPLACEMENTS {
+            assert!(repair.needed(turn == 0, 1));
+        }
+        assert!(!repair.needed(false, 1));
     }
 
     #[test]
