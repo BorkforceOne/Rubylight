@@ -87,7 +87,7 @@ pub fn allowed(config: &Config, launch: &Launch) -> Allowed {
             .unwrap_or(MAX_BLOB_BYTES)
             .min(MAX_BLOB_BYTES)
     });
-    let ft = config.file_transfer();
+    let ft = config.file_transfer() && launch.guest().is_none();
     Allowed {
         write,
         read,

@@ -162,7 +162,11 @@ fn require_clipboard(h: &Shared, device: &str) -> Result<()> {
             Refused::Apart => "clipboard access is off for background streams",
         })
     })?;
-    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
+    let guest = h.device_guests.guest_id(h, device);
+    if !sessions
+        .iter()
+        .any(|s| s.launch.guest() == guest && h.device_guests.full_access(s))
+    {
         bail!("clipboard access requires keyboard and mouse permission");
     }
     Ok(())
@@ -358,6 +362,9 @@ fn active_clipboard_device(
     if client.perm & ((1 << 25) | (1 << 26)) == 0 {
         bail!("view permission required");
     }
+    if require_file_transfer && h.device_guests.guest_id(h, &client.uuid).is_some() {
+        bail!("file transfer is unavailable while playing as a guest");
+    }
     if require_file_transfer && !h.config.read().unwrap().file_transfer() {
         bail!("file transfer is off on this host");
     }
@@ -432,6 +439,11 @@ pub(super) async fn clipboard_blob_download(
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if mime == rubylight_protocol::clipboard_sync::MIME_FILE_OFFER
+        && h.device_guests.guest_id(&h, &device).is_some()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let ct = axum::http::HeaderValue::from_str(&mime)
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"));
     ([(header::CONTENT_TYPE, ct)], data).into_response()
@@ -611,6 +623,7 @@ mod tests {
         let mut args = Args::new();
         args.insert("type".into(), "text".into());
 
+        let _monitor = f.session(client.clone(), Role::RemoteMonitor);
         // Guest session without KBM permission (or no matching guest record): refused.
         let mut guest_launch = f.launch(client.clone(), Role::Stream);
         guest_launch
@@ -629,6 +642,38 @@ mod tests {
         f.host.sessions.lock().unwrap().active.clear();
         let _owner = f.session(client, Role::Stream);
         assert!(clipboard_client(&f.host, &conn, 1 << 17, &args).is_ok());
+    }
+
+    #[test]
+    fn guest_rights_allow_the_keyboard_clipboard_but_never_files() {
+        use butterpollo_session::multiclient::Permission;
+        let f = Fixture::new();
+        let (_, guest) = crate::multiclient::tests::guest_session(
+            &f,
+            "friend",
+            Permission::ControllerKeyboardMouse,
+        );
+        f.host.paired.write().unwrap().clients[0].uuid = "friend".into();
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(guest.launch.id.clone(), guest);
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("file_transfer".into(), "true".into());
+        let c = f.connection(true);
+        assert!(active_clipboard_device(&f.host, &c, 1 << 17, false).is_ok());
+        for bit in [
+            butterpollo_session::native::FILE_UPLOAD,
+            butterpollo_session::native::FILE_DOWNLOAD,
+        ] {
+            assert!(active_clipboard_device(&f.host, &c, bit, true).is_err());
+        }
     }
 
     /// Every clipboard route, asked by a device whose own stream would be allowed everything.

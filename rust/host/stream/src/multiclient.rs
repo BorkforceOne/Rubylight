@@ -531,8 +531,13 @@ impl DeviceGuests {
         } else {
             JoinPolicy::from_config(&config)
         };
-        if invited.is_some() && (!join.plain || !join.joins_game) {
-            return Err(Refusal::InvitedJoinsOnly);
+        if !join.plain || !join.joins_game {
+            if invited.is_some() {
+                return Err(Refusal::InvitedJoinsOnly);
+            }
+            if self.guest_id(h, &join.client.uuid).is_some() {
+                return Err(Refusal::LeaveFirst);
+            }
         }
         // Its time ended: the sweep unpairs it soon, and until then it joins nothing.
         if invited.is_some_and(|guest| guest.ended(unix_now())) {
@@ -790,6 +795,80 @@ impl DeviceGuests {
         owner != device && !h.claimed_by(device)
     }
 
+    /// A client may send Quit after it has already disconnected. Its guest
+    /// place belongs only to that particular run of the game.
+    pub(crate) fn knows_in(&self, generation: &str, device: &str) -> bool {
+        locked(&self.state).knows_in(generation, device_uuid(device))
+    }
+
+    /// A Remote Monitor or Remote Input opened before joining has no guest
+    /// mark. While this pairing plays as a guest, only its guest streams can
+    /// send input or use the clipboard. No lookup on an ordinary game stream.
+    fn other_role_of_guest(&self, s: &Session) -> bool {
+        s.launch.role != butterpollo_session::session::Role::Stream
+            && self.streaming.load(Ordering::Acquire)
+            && locked(&self.state)
+                .guests()
+                .iter()
+                .any(|g| g.device == device_uuid(&s.launch.client.uuid) && !g.launches.is_empty())
+    }
+
+    /// HTTPS requests identify a pairing, not a stream. Either screen of a
+    /// device playing as a guest is bound by the same guest grant.
+    pub fn guest_id(&self, h: &Host, device: &str) -> Option<u32> {
+        let sessions = locked(&h.sessions);
+        sessions
+            .active
+            .values()
+            .filter(|s| !s.stopping())
+            .map(|s| &s.launch)
+            .chain(sessions.pending.values())
+            .filter(|l| device_uuid(&l.client.uuid) == device_uuid(device))
+            .find_map(Launch::guest)
+    }
+
+    /// A menu or control request can come from an older monitor or input
+    /// session. Also keep a guest stream restricted through teardown.
+    pub(crate) fn session_guest(&self, h: &Host, s: &Session) -> Option<u32> {
+        s.launch
+            .guest()
+            .or_else(|| self.guest_id(h, &s.launch.client.uuid))
+    }
+
+    /// The caller of a menu or API action. Only narrow this request's copy.
+    /// Clipboard transfers and live input check the grant on their own stream.
+    pub fn restrict_guest(&self, client: &mut Client, id: u32) {
+        let permission = locked(&self.state)
+            .get(id)
+            .filter(|g| g.device == device_uuid(&client.uuid) && !g.expired(unix_now()))
+            .map_or(Permission::View, |g| g.permission);
+        if client.allows(butterpollo_session::native::LAUNCH) {
+            // Launch also grants viewing and leaving a stream.
+            client.perm |= butterpollo_session::native::VIEW;
+        }
+        let mut allowed = butterpollo_session::invites::device_permission(permission);
+        if permission.keyboard_mouse() {
+            allowed |= (1 << 16) | (1 << 17); // Clipboard write and read.
+        }
+        client.perm &= allowed;
+        // A request-local marker for the refusal text. Never stored in the pairing.
+        client
+            .extra
+            .insert(crate::session_actions::GUEST_SESSION.into(), true.into());
+        for key in [
+            "host_control",
+            butterpollo_session::state::PAIRING_APPROVE_KEY,
+            "allow_sleep",
+            "allow_restart_shutdown",
+            "shared_folders",
+        ] {
+            client.extra.remove(key);
+        }
+        if !permission.keyboard_mouse() {
+            client.extra.remove("allow_usb");
+        }
+    }
+
     /// Whether `launch` may have controllers on the PC: any stream but a view-only guest's,
     /// which gets none plugged in at launch.
     pub fn gamepads_allowed(&self, launch: &Launch) -> bool {
@@ -832,6 +911,9 @@ impl DeviceGuests {
                 if !self.streaming.load(Ordering::Acquire) {
                     return true;
                 }
+                if self.other_role_of_guest(s) {
+                    return false;
+                }
                 Source::Owner
             }
         };
@@ -854,13 +936,16 @@ impl DeviceGuests {
     /// A guest needs its keyboard-and-mouse permission for them; every other stream may as its
     /// device may.
     pub fn full_access(&self, s: &Session) -> bool {
-        s.launch.guest().is_none_or(|id| {
-            let now = unix_now();
-            locked(&self.state)
-                .get(id)
-                .filter(|g| !g.expired(now))
-                .is_some_and(|g| g.permission.keyboard_mouse())
-        })
+        s.launch.guest().map_or_else(
+            || !self.other_role_of_guest(s),
+            |id| {
+                let now = unix_now();
+                locked(&self.state)
+                    .get(id)
+                    .filter(|g| !g.expired(now))
+                    .is_some_and(|g| g.permission.keyboard_mouse())
+            },
+        )
     }
 
     fn release_later(&self, source: Source, kind: ReleaseKind) {
