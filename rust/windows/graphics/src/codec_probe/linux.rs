@@ -13,66 +13,104 @@ pub(super) fn admission(error: Error) -> Error {
     }
 }
 
-fn failed(error: &Error) -> bool {
-    error.is::<TimedOut>() || error.is::<Crashed>()
+fn failed(dispatched: bool, error: &Error, code: Option<u32>) -> bool {
+    dispatched
+        && (error.is::<TimedOut>()
+            || error.is::<Crashed>()
+            || !error.is::<Interrupted>() && code.is_some_and(|c| c != 0))
 }
 
-pub(super) fn finish(lease: ChildCheck, worker: Box<dyn UserChild>, error: &Error) {
-    // A crash, timeout or failed teardown is distinct from a clean
-    // negative capability reply, which never comes through this path.
-    let bad = failed(error)
-        || !error.is::<Interrupted>() && matches!(worker.exit_code(), Ok(Some(code)) if code != 0);
-    if bad {
+pub(super) fn finish(
+    lease: ChildCheck,
+    worker: Box<dyn UserChild>,
+    dispatched: bool,
+    error: &Error,
+) {
+    // Before the request reaches the helper no driver call is at fault.
+    let code = worker.exit_code().ok().flatten();
+    if failed(dispatched, error, code) {
         lease.pause();
     }
-    let _ = worker.terminate();
-    if worker.wait(Duration::from_millis(100)).is_ok() {
+    if code.is_some() {
         return;
     }
-    lease.pause();
-    // A killed task in the kernel can outlive the bounded process
-    // destructor. Keep its lease in the reaper until it actually exits.
-    keep_until_exit(lease, move || {
-        worker.wait(Duration::from_secs(30)).is_ok() || matches!(worker.exit_code(), Ok(Some(_)))
-    });
+    let _ = worker.terminate();
+    keep_until_exit(
+        move || {
+            if dispatched {
+                lease.pause();
+            }
+        },
+        move |limit| worker.wait(limit).is_ok() || matches!(worker.exit_code(), Ok(Some(_))),
+    );
 }
 
-fn keep_until_exit(lease: impl Send + 'static, mut exited: impl FnMut() -> bool + Send + 'static) {
+// A connecting player can cancel a healthy check. Give the driver the
+// same two seconds as the launch gate to release the child. Keep the
+// lease (captured by pause) until the kernel confirms exit even then.
+fn keep_until_exit(
+    pause: impl Fn() + Send + 'static,
+    mut exited: impl FnMut(Duration) -> bool + Send + 'static,
+) {
     std::thread::spawn(move || {
-        while !exited() {
-            std::thread::sleep(Duration::from_millis(100));
+        if !exited(Duration::from_secs(2)) {
+            pause();
+            while !exited(Duration::from_secs(30)) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
-        drop(lease);
+        drop(pause);
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::Instant;
+
     #[test]
-    fn a_killed_worker_retains_its_lease_until_the_kernel_reports_exit() {
-        use std::sync::mpsc::{TryRecvError, channel};
-        let (lease, held) = channel::<()>();
-        let (exit, killed) = channel::<()>();
-        let (start, waiting) = channel();
-        keep_until_exit(lease, move || {
-            start.send(()).unwrap();
-            killed.recv().is_ok()
-        });
-        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(held.try_recv(), Err(TryRecvError::Empty));
+    fn cancellation_gives_a_slow_child_time_to_close_for_the_next_stream() {
+        let (pause, lease) = channel();
+        let (exit, child) = channel();
+        keep_until_exit(
+            move || pause.send(()).unwrap(),
+            move |limit| child.recv_timeout(limit).is_ok(),
+        );
+        std::thread::sleep(Duration::from_millis(500));
         exit.send(()).unwrap();
         assert_eq!(
-            held.recv_timeout(Duration::from_secs(2)),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            lease.recv_timeout(Duration::from_secs(1)),
+            Err(RecvTimeoutError::Disconnected)
         );
     }
 
     #[test]
-    fn cancellation_and_a_busy_gate_defer_the_check_but_a_dead_child_pauses() {
+    fn a_stuck_child_pauses_after_two_seconds_and_retains_its_lease_until_exit() {
+        let (pause, lease) = channel();
+        let (exit, child) = channel();
+        let started = Instant::now();
+        keep_until_exit(
+            move || pause.send(()).unwrap(),
+            move |limit| child.recv_timeout(limit).is_ok(),
+        );
+        lease.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        assert_eq!(lease.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        exit.send(()).unwrap();
+        assert_eq!(
+            lease.recv_timeout(Duration::from_secs(1)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn only_a_crash_after_dispatch_counts_against_the_driver() {
         assert!(admission(CheckBusy.into()).is::<Interrupted>());
-        assert!(!failed(&Interrupted.into()));
-        assert!(failed(&TimedOut.into()));
-        assert!(failed(&Crashed::new("GPU reset").into()));
+        assert!(!failed(true, &Interrupted.into(), Some(9)));
+        for error in [Error::new(TimedOut), Crashed::new("GPU reset").into()] {
+            assert!(!failed(false, &error, Some(1)));
+            assert!(failed(true, &error, None));
+        }
     }
 }

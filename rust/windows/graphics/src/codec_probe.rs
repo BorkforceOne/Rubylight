@@ -395,12 +395,13 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
             ],
         )
         .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
-    let result = exchange(request, stop, &*worker, &*pipe);
+    let mut dispatched = false;
+    let result = exchange(request, stop, &*worker, &*pipe, &mut dispatched);
     #[cfg(target_os = "linux")]
     if let Some(lease) = lease
         && let Err(error) = &result
     {
-        linux::finish(lease, worker, error);
+        linux::finish(lease, worker, dispatched, error);
     }
     result
 }
@@ -411,6 +412,7 @@ fn exchange(
     stop: &dyn Fn() -> bool,
     worker: &dyn UserChild,
     pipe: &dyn crate::user_helper::HelperPipe,
+    dispatched: &mut bool,
 ) -> Result<Reply> {
     let pid = worker.pid();
     let deadline = Instant::now() + TIMEOUT;
@@ -430,6 +432,7 @@ fn exchange(
     }
     pipe.send_json(request)
         .map_err(|error| ended(worker, error))?;
+    *dispatched = true;
     let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
         match pipe.receive_json::<Reply>() {
