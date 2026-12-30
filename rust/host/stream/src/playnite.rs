@@ -33,11 +33,13 @@ use launch_state::{
 };
 #[cfg(test)]
 use plugin::needs_update;
+#[cfg(test)]
+use plugin::plugin_present;
 pub use plugin::{
     helper_exit_code, install_plugin, install_worker, packaged_plugin, uninstall_plugin,
     uninstall_worker,
 };
-use plugin::{installed_plugin, packaged_version, plugin_present, version};
+use plugin::{installed_plugin, packaged_version, version};
 
 /// Upper bounds on Playnite named-pipe snapshot entries from the user session so a
 /// malfunctioning or malicious user-session pipe server cannot OOM-crash the host.
@@ -554,7 +556,7 @@ pub fn watch(h: &Shared) {
     refresh_fullscreen(h, &settings, found, cfg!(windows));
     if settings.auto_sync
         && let Some((pid, _)) = running
-        && installed_plugin(h).is_some_and(|path| plugin_present(&path))
+        && installed_plugin(h).as_deref().and_then(version).is_some()
     {
         let settings_key = format!("{settings:?}");
         let at = Instant::now();
@@ -607,14 +609,14 @@ pub fn syncs_launchers(h: &Shared) -> bool {
     let settings = Settings::from_config(&h.config.read().unwrap());
     settings.enabled
         && settings.auto_sync
-        && installed_plugin(h).is_some_and(|t| plugin_present(&t))
+        && installed_plugin(h).as_deref().and_then(version).is_some()
 }
 pub fn status(h: &Shared) -> Value {
     let settings = Settings::from_config(&h.config.read().unwrap());
     let target = installed_plugin(h);
     let installed_version = target.as_deref().and_then(version);
     let packaged_version = packaged_version(&packaged_plugin(h));
-    let installed = target.as_deref().is_some_and(plugin_present);
+    let installed = installed_version.is_some();
     let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
     json!({
         "status": true,

@@ -497,6 +497,9 @@ fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
     assert!(needs_update("0.4.14.3", &target));
     std::fs::write(target.join("extension.yaml"), "Version: 0.5.0").unwrap();
     std::fs::remove_file(target.join("SunshinePlaynite.psm1")).unwrap();
+    // Library connectors advertise sync through the manifest without the launcher script.
+    assert_eq!(version(&target).as_deref(), Some("0.5.0"));
+    assert!(!plugin_present(&target));
     assert!(!needs_update("0.4.14", &target));
     std::fs::remove_dir_all(target).unwrap();
 }

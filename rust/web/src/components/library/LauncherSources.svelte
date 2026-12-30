@@ -250,13 +250,14 @@
    *  shown too, beside the other sources' result, since this is its only sync. */
   async function syncAll(announce = true): Promise<boolean> {
     syncing = true;
-    const playniteRun = playnite?.active && playnite.enabled && playnite.installed ? api.playnite.sync().then(
+    const playniteRun = playnite?.active && playnite.enabled ? api.playnite.sync().then(
       (result) => ({ result, error: null as unknown }),
       (error: unknown) => ({ result: null, error }),
     ) : Promise.resolve(null);
     const reportPlaynite = async () => {
       const run = await playniteRun;
-      if (run?.error) failed('Syncing Playnite failed', run.error);
+      if (run?.error && playnite?.installed) failed('Syncing Playnite failed', run.error);
+      else if (run?.error && announce) notify('Install the plugin to add individual games from Playnite.');
       return run?.result ?? null;
     };
     let steamError: unknown = null;

@@ -91,7 +91,7 @@ test('Playnite shows once, in the launcher list, and keeps its plugin, options a
   assert.match(source, /\{@render options\('playnite', 'Playnite'\)\}/);
   assert.match(source, /plugin \$\{playnite\.installed_version\}/);
   // The panel's Sync now still syncs Playnite while it runs.
-  assert.match(source, /playnite\?\.active && playnite\.enabled && playnite\.installed \? api\.playnite\.sync\(\)/);
+  assert.match(source, /playnite\?\.active && playnite\.enabled \? api\.playnite\.sync\(\)/);
 });
 
 test('the panel links to Settings › Games, not the old tab names', () => {

@@ -173,14 +173,18 @@ impl Connector {
 
 /// Install missing files or an upgrade before Playnite starts. An existing
 /// process keeps its loaded plugin until the user restarts Playnite.
-pub(super) fn update_plugin(h: &Shared) -> Connector {
+pub(super) fn update_plugin(h: &Shared, install_missing: bool) -> Connector {
     let Some(target) = installed_plugin(h) else {
         tracing::warn!("Playnite plugin folder could not be resolved for the signed-in user");
         return Connector::Missing;
     };
+    let installed = version(&target);
+    // Opening the menu may upgrade an installed connector, never opt someone in.
+    if !install_missing && installed.is_none() {
+        return Connector::Missing;
+    }
     let source = packaged_plugin(h);
     let present = plugin_present(&target);
-    let installed = version(&target);
     let packaged = packaged_version(&source);
     let running = butterpollo_win_io::playnite::running().is_some();
     tracing::debug!(folder = %target.display(), ?installed, ?packaged, present, running, "Playnite plugin check");

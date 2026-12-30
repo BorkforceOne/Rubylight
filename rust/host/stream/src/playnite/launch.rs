@@ -1,7 +1,7 @@
 //! Playnite game and fullscreen launcher worker, pipe monitoring, and window focus.
 
 use super::launch_state::{ExitGrace, GameWatch, LaunchState, Phase, START_TIMEOUT};
-use super::plugin::{Connector, installed_plugin, plugin_present, update_plugin};
+use super::plugin::{Connector, update_plugin};
 use crate::state::Shared;
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::game_settings::Watched;
@@ -55,15 +55,7 @@ impl Launch {
             .context("Playnite launch failed: no Desktop or Fullscreen executable found; open Playnite once or repair its installation")?;
         tracing::info!(id, fullscreen, executable = %program.display(), running = butterpollo_win_io::playnite::running().is_some(), "Playnite launch prepared");
         // The menu works on its own. Never install a plugin to open it.
-        let connector = if fullscreen {
-            if installed_plugin(h).is_some_and(|path| plugin_present(&path)) {
-                Connector::Script
-            } else {
-                Connector::Missing
-            }
-        } else {
-            update_plugin(h)
-        };
+        let connector = update_plugin(h, !fullscreen);
         let mut settings = Settings::from_config(&h.config.read().unwrap());
         if background {
             settings.focus_attempts = 0;
