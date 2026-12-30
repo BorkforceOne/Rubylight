@@ -335,7 +335,10 @@ fn persistent_removal_ends_clients_even_when_the_gpu_worker_does_not_return() ->
     assert!(stream.session.failed());
     assert!(stream.session.stopping());
     assert!(other.session.failed());
-    assert!(latest.check().unwrap_err().to_string().contains("Code 31"));
+    let reason = latest.check().unwrap_err().to_string();
+    assert!(reason.contains("The stream has ended"));
+    // Only Windows has a Device Manager to look into.
+    assert_eq!(reason.contains("Code 31"), cfg!(windows));
     assert!(
         warnings
             .snapshot()
