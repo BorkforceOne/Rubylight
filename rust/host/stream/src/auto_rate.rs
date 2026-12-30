@@ -79,8 +79,14 @@ struct State {
 
 impl State {
     fn cancel(&mut self) {
-        if let Some(job) = self.job.take() {
-            job.live.store(false, Ordering::Release);
+        if let Some(job) = self.job.take()
+            && job.live.swap(false, Ordering::AcqRel)
+        {
+            tracing::info!(
+                during_launch = job.session.is_some(),
+                started = job.started.is_some(),
+                "Auto rate check cancelled or inconclusive"
+            );
         }
     }
 
@@ -133,6 +139,11 @@ impl State {
         limit
             .admit(&route.device, offer.packets() * wire::WIRE, now)
             .ok()?;
+        tracing::info!(
+            tested = kbps,
+            during_launch = session.is_some(),
+            "Auto rate check offered"
+        );
         self.job = Some(Job {
             route,
             connection: connection.clone(),
@@ -306,7 +317,8 @@ pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -
     {
         tracing::info!(
             wanted,
-            measured = a.delivered,
+            limit = if a.delivered == 0 { "none" } else { "measured" },
+            measured = (a.delivered != 0).then_some(a.delivered),
             "using fresh page rate check"
         );
         if a.delivered != 0 {
@@ -388,8 +400,13 @@ pub(crate) fn receive(
                 .name("auto-rate".into())
                 .spawn(move || {
                     socket.answer_from(peer, local);
-                    if send(&h, session.as_deref(), &socket, peer, &offer, token, &live).is_none() {
-                        live.store(false, Ordering::Release);
+                    if send(&h, session.as_deref(), &socket, peer, &offer, token, &live).is_none()
+                        && live.swap(false, Ordering::AcqRel)
+                    {
+                        tracing::info!(
+                            during_launch = session.is_some(),
+                            "Auto rate check inconclusive, sender stopped early"
+                        );
                     }
                     socket.forget(peer);
                 })
@@ -418,7 +435,8 @@ pub(crate) fn receive(
             job.live.store(false, Ordering::Release);
             tracing::info!(
                 tested = job.offer.kbps,
-                delivered,
+                limit = if delivered == 0 { "none" } else { "measured" },
+                delivered = (delivered != 0).then_some(delivered),
                 during_launch = job.session.is_some(),
                 "Auto rate check complete"
             );
