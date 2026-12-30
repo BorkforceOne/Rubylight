@@ -354,7 +354,7 @@ impl Session {
     fn order_runs_out(&self) -> bool {
         self.coded.codec == 1
             && self.frame_index.saturating_sub(self.last_idr_frame)
-                >= butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES
+                >= butterpollo_media_policy::ltr::hevc_rollover_frames(self.repeat)
     }
 
     /// Why its pictures go through main memory, if they do.

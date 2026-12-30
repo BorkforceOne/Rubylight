@@ -536,9 +536,7 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         bail!("amd_preanalysis must be true or false");
     }
     check_tristate("amd_vbaq")?;
-    if changed("amd_enforce_hrd") && parse_boolean(&next.values["amd_enforce_hrd"]).is_none() {
-        bail!("amd_enforce_hrd must be true or false");
-    }
+    check_tristate("amd_enforce_hrd")?;
     if changed("amd_ltr_frames")
         && !parse_integer(&next.values["amd_ltr_frames"]).is_some_and(|n| (0..=4).contains(&n))
     {

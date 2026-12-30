@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "強度為關閉，因此此應用程式不會執行 RTX Video 增強。",
 "Strict (symmetric): direct connections may fail": "嚴格（對稱型）：直接連線可能失敗",
 "Strict buffer limits (HRD)": "嚴格緩衝區限制（HRD）",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "嚴格執行解碼器緩衝區模型，以壓低位元速率尖峰。在部分 GPU 上可能降低畫質。",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "預設只在固定位元率模式下限制位元率峰值。這可能會降低動態場景的畫質。",
 "Stylus barrel roll": "觸控筆旋轉",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "掃描時要略過的「遊戲資料夾」中的子資料夾，以名稱或完整路徑指定。",
 "Suggested a settings change": "建議變更一項設定",

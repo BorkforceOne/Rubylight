@@ -124,7 +124,7 @@ impl VideoPacketizer {
         let slice = self.packet_size + 16 - 32;
         let mut header = [0u8; 16];
         header[0] = 1;
-        header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header[1..3].copy_from_slice(&crate::packet::latency_tenths(latency_us).to_le_bytes());
         header[3] = 1;
         // The last payload length is not known yet. Receivers read it only
         // for codecs other than H.264 and HEVC; every shard is full.

@@ -74,7 +74,7 @@ fn conventional_whole_and_early_slabs_match_the_scalar_path() {
                         prepared.idr,
                         prepared.after_invalidation,
                         prepared.timestamp,
-                        prepared.processing,
+                        0, // These fixtures have no capture stamp.
                         &plan,
                         options,
                     )
@@ -143,7 +143,7 @@ fn gf16_whole_frame_slabs_match_the_scalar_path() {
             prepared.idr,
             prepared.after_invalidation,
             prepared.timestamp,
-            prepared.processing,
+            0, // These fixtures have no capture stamp.
             fec,
             options,
         )

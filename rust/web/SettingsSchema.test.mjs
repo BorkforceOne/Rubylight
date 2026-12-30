@@ -144,6 +144,8 @@ test('spellings the host reads as an option show as that option', () => {
   const shown = (key, stored) => values.normalise(settings.get(key), stored);
   for (const [key, stored, option] of [
     // encoder_policy.rs tristate; the fallback console writes true and false.
+    ['amd_enforce_hrd', true, 'enabled'],
+    ['amd_enforce_hrd', 'false', 'disabled'],
     ['amd_vbaq', true, 'enabled'],
     ['amd_vbaq', 'false', 'disabled'],
     ['amd_vbaq', ' ON ', 'enabled'],
@@ -226,6 +228,9 @@ test('spellings the host reads as an option show as that option', () => {
     assert.equal(shown(key, stored), stored, `${key} = ${stored}`);
   }
   assert.equal(shown('amd_vbaq', ''), '');
+  const hrd = settings.get('amd_enforce_hrd');
+  assert.equal(hrd.default, 'auto');
+  assert.deepEqual(hrd.control.options.map(option => option.value), ['auto', 'enabled', 'disabled']);
 });
 
 test('every alias names one of its setting\'s options', () => {

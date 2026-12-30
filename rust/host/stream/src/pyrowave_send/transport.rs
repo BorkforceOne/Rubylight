@@ -347,8 +347,11 @@ pub(super) fn run(
                 },
                 sent as u64,
             );
-            if let Some(stamps) = &stamps {
-                performance.record_stages(stamps, frame.processing);
+            if let (Some(stamps), Some(claim)) = (&stamps, frame.claim) {
+                performance.record_stages(
+                    stamps,
+                    crate::video_send::moonlight_us(Some(claim.key), frame.packetized),
+                );
             }
         }
         if let Some(stamps) = &stamps {

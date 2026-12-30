@@ -362,14 +362,14 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     ] {
         let idr = references.plan(1, true);
         references.accepted(1, &idr);
-        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
-        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES + 10_000));
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, false));
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES + 10_000, false));
     }
 
     // Before any IDR is accepted, no rollover is requested.
     let mut references = References::new(4, Counter::PictureOrder);
-    assert!(!references.needs_idr_rollover(1));
-    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES + 10));
+    assert!(!references.needs_idr_rollover(1, false));
+    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES + 10, false));
 
     // After IDR at frame 1, rollover fires at frame 1 + HEVC_POC_ROLLOVER_FRAMES (well before 2^15).
     const {
@@ -377,8 +377,8 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     }
     let idr = references.plan(1, true);
     references.accepted(1, &idr);
-    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES));
-    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES, false));
+    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, false));
 
     // Even if an LTR invalidation is pending right at the rollover boundary,
     // forcing the IDR clears it and resets the counter for the next window.
@@ -386,7 +386,7 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     references.accepted(HEVC_POC_ROLLOVER_FRAMES, &pre);
     assert!(references.invalidate(HEVC_POC_ROLLOVER_FRAMES, HEVC_POC_ROLLOVER_FRAMES));
     assert!(references.invalidation_pending());
-    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, false));
 
     let rollover_frame = 1 + HEVC_POC_ROLLOVER_FRAMES;
     let rollover = references.plan(rollover_frame, true);
@@ -400,9 +400,9 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     );
     references.accepted(rollover_frame, &rollover);
     assert!(!references.invalidation_pending());
-    assert!(!references.needs_idr_rollover(rollover_frame + 1));
-    assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1));
-    assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES));
+    assert!(!references.needs_idr_rollover(rollover_frame + 1, false));
+    assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1, false));
+    assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES, false));
 }
 
 #[test]
@@ -414,18 +414,20 @@ fn hevc_non_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
         r
     }] {
         assert!(!references.enabled());
-        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, false));
         let idr = references.plan(1, true);
         references.accepted(1, &idr);
-        assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES));
-        assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+        assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES, false));
+        assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, false));
 
         let rollover_frame = 1 + HEVC_POC_ROLLOVER_FRAMES;
         let rollover = references.plan(rollover_frame, true);
         assert_eq!((rollover.mark, rollover.reference), (None, None));
         references.accepted(rollover_frame, &rollover);
-        assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1));
-        assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES));
+        assert!(
+            !references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1, false)
+        );
+        assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES, false));
     }
 
     // Disabling LTR mid-stream preserves Counter::PictureOrder for future IDRs.
@@ -436,8 +438,8 @@ fn hevc_non_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     assert!(!references.enabled());
     let next_idr = references.plan(10, true);
     references.accepted(10, &next_idr);
-    assert!(!references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES - 1));
-    assert!(references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES));
+    assert!(!references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES - 1, false));
+    assert!(references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES, false));
 }
 
 /// Frames 1..=20 with marks every fourth frame: slots `[1, 16, 20, 12]`.
@@ -689,4 +691,19 @@ fn a_device_that_shows_nothing_asks_for_keyframes_and_reports_no_loss() {
     asked(&mut unseen, &[31, 61, 91]);
     unseen.lost_some();
     assert!(!asked(&mut unseen, &[121, 151, 181, 211]).contains(&true));
+}
+
+#[test]
+fn hevc_rollover_prefers_a_repeat_only_near_the_deadline() {
+    for slots in [0, 4] {
+        let mut r = References::new(slots, Counter::PictureOrder);
+        r.accepted(1, &r.plan(1, true));
+        let early = 1 + HEVC_POC_ROLLOVER_FRAMES - 600;
+        assert!(!r.needs_idr_rollover(early - 1, true));
+        assert!(!r.needs_idr_rollover(early, false));
+        assert!(r.needs_idr_rollover(early, true));
+        r.accepted(early, &r.plan(early, true));
+        assert!(!r.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES, true));
+        assert!(r.needs_idr_rollover(early + HEVC_POC_ROLLOVER_FRAMES, false));
+    }
 }

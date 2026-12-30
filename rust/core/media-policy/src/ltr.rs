@@ -214,6 +214,14 @@ const MAX_MARK_EVERY: u64 = 32;
 /// and negligible bitrate overhead, whether or not long-term references are
 /// active.
 pub const HEVC_POC_ROLLOVER_FRAMES: u64 = 30_000;
+
+/// Prefer an unchanged picture in the last 600 frames (10 s at 60 fps).
+/// The refresh can then take longer to send without delaying motion. A
+/// continuously changing stream still resets at the original hard limit.
+pub const fn hevc_rollover_frames(repeat: bool) -> u64 {
+    HEVC_POC_ROLLOVER_FRAMES - if repeat { 600 } else { 0 }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub mark: Option<usize>,
@@ -304,10 +312,10 @@ impl References {
     ///
     /// Returns `false` for codecs whose counter does not depend on HEVC POC
     /// ([`Counter::Explicit`]), or before the first IDR has been accepted.
-    pub fn needs_idr_rollover(&self, frame: u64) -> bool {
+    pub fn needs_idr_rollover(&self, frame: u64, repeat: bool) -> bool {
         self.counter == Counter::PictureOrder
             && self.last_idr > 0
-            && frame.saturating_sub(self.last_idr) >= HEVC_POC_ROLLOVER_FRAMES
+            && frame.saturating_sub(self.last_idr) >= hevc_rollover_frames(repeat)
     }
     pub fn disable(&mut self) {
         let counter = self.counter;

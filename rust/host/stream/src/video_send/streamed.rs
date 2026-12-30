@@ -111,12 +111,6 @@ impl Streams {
         self.spare = pieces;
     }
 
-    pub(super) fn set_presentation(&mut self, presentation: Option<Instant>) {
-        if let Some(open) = &mut self.open {
-            open.presentation = presentation;
-        }
-    }
-
     /// A new frame began while one was open: its last unit never came. The
     /// index it owes is consumed, so the client sees the gap, and a recovery
     /// frame is asked for.
@@ -146,13 +140,19 @@ impl Streams {
 
     /// Begin a streamed frame on its first unit. When it cannot be planned its
     /// index is consumed and its units are dropped.
-    pub fn begin(&mut self, s: &Session, packetizer: &mut VideoPacketizer, start: Start) {
+    pub fn begin(
+        &mut self,
+        s: &Session,
+        packetizer: &mut VideoPacketizer,
+        presentation: Option<Instant>,
+        start: Start,
+    ) {
         let wire = packetizer.clone();
         let cap = start.cap.unwrap_or(0) as usize;
         match packetizer.streamed_in_with_options(
             std::mem::take(&mut self.spare),
             start.timestamp,
-            start.processing,
+            super::moonlight_us(presentation, start.packetized),
             start.blocks,
             start.blocks.max(self.slices),
             cap,
@@ -167,7 +167,7 @@ impl Streams {
                     payload_bytes: 0,
                     failed: false,
                     start,
-                    presentation: None,
+                    presentation,
                     dvr_overflow: Vec::new(),
                 });
             }

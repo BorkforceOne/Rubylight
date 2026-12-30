@@ -3198,17 +3198,18 @@ validate = { kind = "tristate" }
 [[setting]]
 key = "amd_enforce_hrd"
 part = "video_encoders"
-type = "bool"
-default = false
+type = "enum"
+default = "auto"
 override_allowed = true
 category = "encoders"
 group = "AMD AMF"
 label = "Strict buffer limits (HRD)"
-description = "Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs."
+description = "Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes."
 inactive_hint = "Applies when encoding with AMD AMF."
-control = { kind = "toggle" }
+control = { kind = "select", options = [{ value = "auto", label = "Default" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
+aliases_ref = "switchWords"
 visible_when = { ref = "amf" }
-validate = { kind = "bool", error = "amd_enforce_hrd must be true or false" }
+validate = { kind = "tristate" }
 
 [[setting]]
 key = "amd_ltr_frames"

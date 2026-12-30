@@ -30,6 +30,7 @@ fn encoder_settings_validate_saves_and_overrides_with_the_same_bounds() {
         ("amd_ltr_frames", "0", "5"),
         ("amd_preanalysis", "enabled", "sometimes"),
         ("amd_vbaq", "auto", "default"),
+        ("amd_enforce_hrd", "auto", "sometimes"),
         ("amd_split_frame", "off", "force"),
         ("amd_av1_latency_mode", "lowest", "low"),
         ("nvenc_rate_control", "vbr", "qvbr"),

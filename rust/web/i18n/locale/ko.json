@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "강도가 꺼져 있으므로 이 앱에서는 RTX Video 향상이 실행되지 않습니다.",
 "Strict (symmetric): direct connections may fail": "엄격(대칭형): 직접 연결이 실패할 수 있음",
 "Strict buffer limits (HRD)": "엄격한 버퍼 제한(HRD)",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "비트레이트 급증을 줄이기 위해 디코더 버퍼 모델을 엄격하게 적용합니다. 일부 GPU에서는 화질이 떨어질 수 있습니다.",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "기본값은 고정 비트 전송률 모드에서만 비트 전송률의 급증을 제한합니다. 움직임이 많은 장면에서는 화질이 떨어질 수 있습니다.",
 "Stylus barrel roll": "스타일러스 배럴 롤",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "‘게임 폴더’ 안에서 검색할 때 건너뛸 하위 폴더입니다. 이름이나 전체 경로로 입력하세요.",
 "Suggested a settings change": "설정 변경을 제안함",

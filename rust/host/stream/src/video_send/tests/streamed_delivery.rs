@@ -788,6 +788,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
     streams.begin(
         &session,
         &mut wire,
+        None,
         streamed::Start {
             peer: peer(),
             claimed: now,
@@ -847,6 +848,7 @@ fn streamed_push_aborts_remaining_blocks_on_enqueue_failure_or_stop() {
     streams_stop.begin(
         &session,
         &mut wire_stop,
+        None,
         streamed::Start {
             peer: peer(),
             claimed: now,

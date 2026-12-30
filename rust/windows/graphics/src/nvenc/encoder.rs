@@ -826,6 +826,9 @@ impl Encoder {
             }
         }
         self.session.enforce_pending_bound()?;
+        // Decide before focus and either submission path. Pending keyframes
+        // count too, so another repeat cannot request a second rollover.
+        let idr = idr || (repeat && self.session.needs_idr_rollover(self.session.next, true));
         let conversion = self.session.conversion_config(&self.config);
         let hdr_max_nits =
             crate::gpu_color::source_max_nits(conversion.sdr_tone_map && !conversion.hdr, image);

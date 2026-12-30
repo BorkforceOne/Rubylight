@@ -576,7 +576,7 @@ impl VideoPacketizer {
         let packet_count: usize = blocks.iter().map(|b| b.data + b.parity).sum();
         let mut header_buf = [0u8; 16];
         header_buf[0] = 1;
-        header_buf[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header_buf[1..3].copy_from_slice(&crate::packet::latency_tenths(latency_us).to_le_bytes());
         header_buf[3] = if idr {
             2
         } else if after_invalidation {
@@ -865,7 +865,7 @@ impl VideoPacketizer {
         let packet_count: usize = blocks.iter().map(|b| b.data + b.parity).sum();
         let mut header_buf = [0u8; 16];
         header_buf[0] = 1;
-        header_buf[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header_buf[1..3].copy_from_slice(&crate::packet::latency_tenths(latency_us).to_le_bytes());
         header_buf[3] = if idr {
             2
         } else if after_invalidation {

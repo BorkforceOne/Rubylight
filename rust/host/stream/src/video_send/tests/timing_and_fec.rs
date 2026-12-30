@@ -94,7 +94,7 @@ fn moonlight_timing_stops_at_packetization_before_a_blocked_sender() {
         };
         assert_eq!(
             u16::from_le_bytes(packet[33..35].try_into().unwrap()),
-            (processing / 100).min(65535) as u16
+            ((processing + 15_000 + 50) / 100).min(65535) as u16
         );
         let performance = &session.info()["performance"];
         assert_eq!(performance["encode_mean_ms"], 12.);
@@ -394,10 +394,11 @@ fn the_sender_thread_records_where_a_new_pictures_time_went() {
         .sum();
     assert!((parts - ms("present_to_sent")).abs() < 0.01);
     assert!(ms("present_to_sent") >= 6.);
-    // The tick is exactly 6 ms after presentation. Everything after entry
-    // into packetization remains in the full path, outside Moonlight's field.
+    // The picture was presented 6 ms before the output tick. Moonlight
+    // includes that time, but excludes all work after packetization starts.
+    assert!(ms("moonlight_host") >= 6.);
     let gap = ms("present_to_sent") - ms("moonlight_host");
-    let excluded = 6. + ms("packetize") + ms("send_queue") + ms("send");
+    let excluded = ms("packetize") + ms("send_queue") + ms("send");
     assert!((gap - excluded).abs() < 0.01, "{gap} != {excluded}");
     // The client that asked hears the whole span for the new picture alone,
     // numbered as its packets are, with the same stages.
