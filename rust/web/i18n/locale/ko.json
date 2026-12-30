@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "가림 여부 미확인",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "모니터가 3초 동안 가려지지 않으면 스트리밍을 종료합니다. PC에서 가림을 해제해도 계속 플레이하려면 꺼 두세요.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "가려진 모니터 {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "모든 모니터 가리기 필수",
 "\n\nOther saved permissions include ": "저장된 다른 권한:",
 " Restored devices need new approval for Work access.": "복원된 기기의 업무 접근 권한은 새로 승인해야 합니다.",
 " of {value}": "({value})",

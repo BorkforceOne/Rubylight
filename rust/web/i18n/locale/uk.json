@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "Приховання не підтверджено",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "Завершує трансляцію, якщо будь-який монітор видно три секунди поспіль. Залиште вимкненим, щоб грати далі, коли хтось прибере завісу на ПК.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "Приховано моніторів {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "Вимагати приховання всіх моніторів",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for Work access.": " Відновлені пристрої потребують нового дозволу на доступ до розділу «Робота».",
 " of {value}": " «{value}»",

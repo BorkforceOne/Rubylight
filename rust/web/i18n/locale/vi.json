@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "Chưa xác nhận che phủ",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "Dừng phát nếu có màn hình không được che trong ba giây. Tắt để tiếp tục chơi khi ai đó bỏ che trên PC.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "Màn hình đã che {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "Yêu cầu che tất cả màn hình",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
 " of {value}": " {value}",

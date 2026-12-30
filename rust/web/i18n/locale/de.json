@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "Abdeckung unbestätigt",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "Beendet den Stream, wenn ein Monitor drei Sekunden lang ungeschützt bleibt. Lass dies aus, um weiterzuspielen, wenn jemand den Sichtschutz am PC aufhebt.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "Abgedeckte Monitore {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "Alle Monitore abdecken",
 "\n\nOther saved permissions include ": "\n\nWeitere gespeicherte Berechtigungen: ",
 " Restored devices need new approval for Work access.": " Wiederhergestellte Geräte müssen für „Arbeit“ neu zugelassen werden.",
 " of {value}": " von {value}",

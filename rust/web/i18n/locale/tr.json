@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "Örtü doğrulanamadı",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "Bir monitör üç saniye açıkta kalırsa yayını sonlandırır. Bilgisayarda biri perdeyi kaldırdığında oynamaya devam etmek için kapalı bırakın.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "Örtülen monitörler {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "Tüm monitörlerin örtülmesini zorunlu tut",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",
 " of {value}": " ({value})",

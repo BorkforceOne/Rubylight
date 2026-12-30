@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "Masquage non confirmé",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "Arrête la diffusion si un écran reste visible pendant trois secondes. Laissez cette option désactivée pour continuer à jouer si quelqu’un retire le masque sur le PC.",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "Écrans masqués {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "Exiger le masquage de tous les écrans",
 "\n\nOther saved permissions include ": "\n\nAutres autorisations enregistrées : ",
 " Restored devices need new approval for Work access.": " Les appareils restaurés ont besoin d’une nouvelle approbation pour l’accès à Travail.",
 " of {value}": " de {value}",

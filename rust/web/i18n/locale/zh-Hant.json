@@ -1,4 +1,8 @@
 {
+"Coverage unconfirmed": "尚未確認遮蔽",
+"End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.": "有顯示器連續三秒未被遮蔽時結束串流。如需在有人從電腦端移除遮罩後繼續遊戲，請保持關閉。",
+"Monitors covered {monitorsCovered}/{monitorsTotal}": "已遮蔽的顯示器 {monitorsCovered}/{monitorsTotal}",
+"Require full monitor coverage": "要求遮蔽所有顯示器",
 "\n\nOther saved permissions include ": "\n\n其他已儲存的權限包括",
 " Restored devices need new approval for Work access.": "還原的裝置需要重新核准才能存取工作。",
 " of {value}": "（{value}）",

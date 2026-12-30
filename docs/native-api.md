@@ -925,12 +925,12 @@ Listed while the host's `launch_curtain` is on (off by default). A launch that s
 
 Listed for devices with View or Launch. Reads and toggles the host's physical monitor privacy curtain (`off`, `blank`, or `poster`), which covers physical monitors with a topmost `WDA_EXCLUDEFROMCAPTURE` window hidden from stream capture.
 
-- `GET /session/privacy-curtain` returns `mode` (`off`, `blank`, `poster`), `active`, `emergency_dismissed`, `can_toggle`, and `monitors_covered`.
+- `GET /session/privacy-curtain` returns `mode` (`off`, `blank`, `poster`), `active`, `emergency_dismissed`, `can_toggle`, `monitors_covered`, `monitors_total`, and `coverage_complete`. The total counts physical monitors including those excluded to protect capture. A zero total means no verified physical targets. Only a nonzero, fully covered set makes both `active` and `coverage_complete` true. A requested mode may remain set during partial coverage. Older hosts omit both new fields and their `active` only indicates some coverage.
 - `POST /session/privacy-curtain` with `{"mode": "off" | "blank" | "poster"}` (strict request schema, unknown fields return `400 invalid_request`; requires Launch permission) updates the active session's curtain mode live and returns the updated `PrivacyCurtainStatus`.
 
 ```json
 { "mode": "off", "active": false, "emergency_dismissed": false,
-  "can_toggle": false, "monitors_covered": 0 }
+  "can_toggle": false, "monitors_covered": 0, "monitors_total": 0, "coverage_complete": false }
 ```
 
 ## Monitors for a launch (`session.launch_monitor`)

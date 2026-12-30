@@ -4,7 +4,9 @@
   export function confirmedMode(status: PrivacyCurtainStatus | null): PrivacyCurtainMode | null {
     if (!status) return null;
     if (status.mode === 'off') return status.active ? null : 'off';
-    return status.active && status.monitors_covered > 0 ? status.mode : null;
+    const legacy = status.monitors_total === undefined && status.coverage_complete === undefined;
+    const complete = status.coverage_complete && status.monitors_total === status.monitors_covered;
+    return status.active && status.monitors_covered > 0 && (legacy || complete) ? status.mode : null;
   }
 </script>
 
@@ -79,7 +81,15 @@
   <div class="curtain-bar" role="group" aria-label="Privacy curtain">
     <span class="curtain-title">
       <span class="curtain-label">Privacy curtain</span>
-      {#if shown.active && shown.monitors_covered > 0}
+      {#if shown.mode !== 'off' && shown.monitors_total !== undefined}
+        <span class="curtain-meta" class:incomplete={!selected}>
+          {#if shown.monitors_total > 0}
+            Monitors covered {shown.monitors_covered}/{shown.monitors_total}
+          {:else}
+            Coverage unconfirmed
+          {/if}
+        </span>
+      {:else if shown.active && shown.monitors_covered > 0}
         <span class="curtain-meta">
           {shown.monitors_covered} {shown.monitors_covered === 1 ? 'display' : 'displays'}
         </span>
@@ -102,7 +112,7 @@
           </button>
         {/each}
       </div>
-      {#if shown.active}
+      {#if shown.active || shown.monitors_covered > 0}
         <button
           type="button"
           class="curtain-pill dismiss"
@@ -117,6 +127,7 @@
 {/if}
 
 <style>
+  .curtain-meta.incomplete { color: var(--danger); }
   .curtain-bar {
     display: flex;
     flex-wrap: wrap;
