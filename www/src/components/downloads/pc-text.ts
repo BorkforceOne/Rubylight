@@ -23,9 +23,9 @@ export const glance = {
 }
 
 const en = {
-  title: 'Rubylight for Windows, Mac and Linux',
+  title: 'Rubylight for Windows, Mac and Linux: games on every screen',
   description: 'Get Rubylight free for Windows, Mac and Linux and play your games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
-  heading: 'Your games on every screen.',
+  heading: 'The computer your whole house plays on.',
   lead: 'Install Rubylight once, and your games are on every screen: smooth and with little delay, in up to 8K and HDR, with the controller you already have.',
   picture: 'A paper house, cut open. The PC glows in the attic, and somebody plays in every room.',
 
@@ -51,7 +51,7 @@ const en = {
     share: 'Open this on the PC or Mac with your games.',
     two: 'On this device: Nightjar',
     twoApple: 'On this device: Moonlight',
-    already: 'Pair Nightjar with your PC or Mac to start playing.',
+    already: 'Sunshine, Apollo or Vibepollo already running on your PC? Nightjar works with them, too.',
     next: 'What comes next',
   },
   linux: {
@@ -66,7 +66,7 @@ const en = {
     needs: 'Rubylight goes on the computer with your games, on Windows, macOS or Linux.',
     arm: 'Rubylight goes on a PC with an Intel or AMD processor.',
     there: 'Open rubylight.de/pc there.',
-    mac: 'Stream games or your desktop from this Mac.',
+    mac: 'Stream from this Mac with Rubylight, or play on it with Nightjar.',
     deck: 'And you can play on this Steam Deck, with Nightjar.',
     steamos: 'Rubylight installs on SteamOS 3.8 or newer, too, and streams its games to your other screens.',
     line: 'The line for it',
@@ -236,10 +236,10 @@ const en = {
 export type PcText = typeof en
 
 const de: PcText = {
-  title: 'Rubylight für Windows, Mac und Linux',
+  title: 'Rubylight für Windows, Mac und Linux: Spiele im ganzen Haus',
   description:
     'Rubylight kostenlos für Windows, Mac und Linux. Spiel deine Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
-  heading: 'Deine Spiele auf jedem Bildschirm.',
+  heading: 'Der Rechner, auf dem das ganze Haus spielt.',
   lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: flüssig und mit wenig Verzögerung, in bis zu 8K und HDR, mit dem Controller, den du hast.',
   picture: 'Ein aufgeschnittenes Papierhaus. Unter dem Dach leuchtet der PC, und in jedem Zimmer spielt jemand.',
 
@@ -264,7 +264,7 @@ const de: PcText = {
     share: 'Auf dem PC oder Mac mit deinen Spielen öffnen.',
     two: 'Auf diesem Gerät: Nightjar',
     twoApple: 'Auf diesem Gerät: Moonlight',
-    already: 'Kopple Nightjar mit deinem PC oder Mac und spiel los.',
+    already: 'Läuft auf deinem PC schon Sunshine, Apollo oder Vibepollo? Damit funktioniert Nightjar auch.',
     next: 'So geht’s weiter',
   },
   linux: {
@@ -279,7 +279,7 @@ const de: PcText = {
     needs: 'Rubylight kommt auf den Rechner mit deinen Spielen, mit Windows, macOS oder Linux.',
     arm: 'Rubylight kommt auf einen PC mit einem Prozessor von Intel oder AMD.',
     there: 'Öffne dort rubylight.de/pc.',
-    mac: 'Streame Spiele oder deinen Desktop von diesem Mac.',
+    mac: 'Streame mit Rubylight von diesem Mac, oder spiel darauf mit Nightjar.',
     deck: 'Und auf diesem Steam Deck kannst du spielen, mit Nightjar.',
     steamos: 'Rubylight gibt es auch für SteamOS ab 3.8. Dann streamst du die Spiele von dort auf deine anderen Bildschirme.',
     line: 'Zur Zeile',

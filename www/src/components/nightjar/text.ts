@@ -22,7 +22,7 @@ export interface Opening {
 const en = {
   title: 'Nightjar: PC games on your TV, phone or handheld',
   description:
-    'Play games from your PC or Mac on TV, phone, handheld or laptop. One library, HDR, gyro and touch controls. Free on GitHub.',
+    'Play your PC games on TV, phone, handheld or laptop: all your PCs in one library, HDR, gyro and touch controls. Free on GitHub, for Rubylight and Sunshine.',
   pictures: {
     home: `Nightjar ${checked.version} with a sample library.`,
     game: `Nightjar ${checked.version} with a sample game. The readings are simulated.`,
@@ -31,7 +31,7 @@ const en = {
 
   head: {
     title: 'Nightjar, for the screen you play on.',
-    lead: 'Your PC or Mac runs the game. Nightjar brings it to your TV, phone, handheld or laptop at your screen’s own resolution and refresh rate.',
+    lead: 'Your PC or Mac runs the game, and Nightjar brings it to you: on the TV, phone, handheld or laptop, at your screen’s own resolution and refresh rate. It works with Rubylight, Sunshine, Apollo and Vibepollo.',
     pad: 'Try your controller',
   },
 
@@ -43,7 +43,7 @@ const en = {
 
   center: {
     title: ['The menu stays low.', 'The game plays on.'],
-    lead: 'Choose up to seven actions for the first page of the Control Center or switch to a compact panel. Open “More → Quick → Edit Control Center” while you play.',
+    lead: 'The Control Center is one row along the bottom of your running game, with “Return to stream” in the middle. You choose which actions it shows. Under “Picture” you change things like bitrate or frame generation and see it in the game at once. “Undo” takes it all back, and “More” has everything else.',
     /** What each area of the menu is good for, in the order of center/app.ts. */
     sections: [
       'Mouse, overlay, your own shortcuts and macros',
@@ -89,7 +89,7 @@ const en = {
   screen: {
     title: 'It adapts to your screen.',
     lead: 'Nightjar checks what your screen and device can show. When it has a connection measurement, Auto uses it to choose the starting bitrate.',
-    more: 'On Windows 11 and Apple silicon Macs, Rubylight can create a display in exactly this size, ultrawide included.',
+    more: 'With Rubylight, Apollo or Vibepollo on Windows 11, the PC even makes a display in exactly this size, ultrawide included. Rubylight does it on Macs with Apple silicon, too.',
     yours: 'The screen you’re reading this on',
     size: 'pixels',
     rate: 'refresh rate in this browser',
@@ -209,9 +209,9 @@ const en = {
   wall: { title: 'The little things add up.', lead: 'Eight of {n} features that make an evening easier.' },
 
   works: {
-    title: 'Play from your PC or Mac.',
+    title: 'It works with the PC or Mac you have.',
     any: 'On every PC',
-    anyNames: 'With Rubylight or any program that streams to Moonlight.',
+    anyNames: 'With Rubylight, Sunshine, Apollo, Vibepollo and whatever else works with Moonlight.',
     anyList: [
       'All your PCs in one library',
       'One press wakes a sleeping PC',
@@ -278,7 +278,7 @@ const en = {
 const de: typeof en = {
   title: 'Nightjar: PC-Spiele auf TV und Handy streamen',
   description:
-    'Spiel vom PC oder Mac auf Fernseher, Handy, Handheld oder Laptop. Eine Bibliothek, HDR, Gyro und Bildschirmtasten. Kostenlos auf GitHub.',
+    'PC-Spiele auf Fernseher, Handy, Handheld oder Laptop: alle PCs in einer Bibliothek, mit HDR, Gyro und Bildschirmtasten. Kostenlos, für Rubylight und Sunshine.',
   pictures: {
     home: `Nightjar ${checked.version} mit einer Beispielbibliothek.`,
     game: `Nightjar ${checked.version} mit einem Beispielspiel. Die Messwerte sind simuliert.`,
@@ -287,7 +287,7 @@ const de: typeof en = {
 
   head: {
     title: 'Nightjar, für den Bildschirm, auf dem du spielst.',
-    lead: 'Dein Spiel läuft auf dem PC oder Mac. Nightjar bringt es auf Fernseher, Handy, Handheld oder Laptop, in der Auflösung und Bildwiederholrate deines Bildschirms.',
+    lead: 'Dein PC oder Mac rechnet, und Nightjar bringt dir das Spiel: auf Fernseher, Handy, Handheld oder Laptop, in der Auflösung und Bildwiederholrate deines Bildschirms. Es funktioniert mit Rubylight, Sunshine, Apollo und Vibepollo.',
     pad: 'Controller ausprobieren',
   },
 
@@ -299,7 +299,7 @@ const de: typeof en = {
 
   center: {
     title: ['Das Menü bleibt unten.', 'Dein Spiel läuft weiter.'],
-    lead: 'Wähl bis zu sieben Aktionen für die erste Seite des Kontrollzentrums oder wechsle zur kompakten Ansicht. Öffne beim Spielen „Mehr → Schnell → Kontrollzentrum bearbeiten“.',
+    lead: 'Das Kontrollzentrum ist eine Reihe am unteren Rand deines laufenden Spiels, mit „Zurück zum Stream“ in der Mitte. Welche Aktionen dort stehen, bestimmst du. Unter „Bild“ änderst du zum Beispiel Bitrate oder Bildgenerierung und siehst es sofort im Spiel. „Rückgängig“ nimmt alles zurück, und unter „Mehr“ steht der Rest.',
     sections: [
       'Maus, Overlay, eigene Kürzel und Makros',
       'Bitrate, Videoausgabe, Zoom und ein Check für deinen Stream',
@@ -344,7 +344,7 @@ const de: typeof en = {
   screen: {
     title: 'Es richtet sich nach deinem Bildschirm.',
     lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Liegt ein Messwert für die Verbindung vor, berücksichtigt „Auto“ ihn bei der Wahl der Startbitrate.',
-    more: 'Unter Windows 11 und auf Macs mit Apple-Chip legt Rubylight ein Display in genau dieser Größe an, auch in Ultrabreit.',
+    more: 'Mit Rubylight, Apollo oder Vibepollo unter Windows 11 legt der PC sogar ein Display in genau dieser Größe an, auch in Ultrabreit. Rubylight kann das auch auf Macs mit Apple-Chip.',
     yours: 'Der Bildschirm, auf dem du das hier liest',
     size: 'Pixel',
     rate: 'Bildwiederholrate in diesem Browser',
@@ -467,9 +467,9 @@ const de: typeof en = {
   wall: { title: 'Auch die kleinen Dinge zählen.', lead: 'Acht von {n} Funktionen, die dir den Abend leichter machen.' },
 
   works: {
-    title: 'Spiel von deinem PC oder Mac.',
+    title: 'Es passt zu dem PC oder Mac, den du hast.',
     any: 'An jedem PC',
-    anyNames: 'Mit Rubylight oder jedem Programm, das zu Moonlight streamt.',
+    anyNames: 'Mit Rubylight, Sunshine, Apollo, Vibepollo und allem, was sonst mit Moonlight funktioniert.',
     anyList: [
       'Alle deine PCs in einer Bibliothek',
       'Ein Knopfdruck weckt den schlafenden PC',

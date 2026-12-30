@@ -7,7 +7,7 @@ const en = {
   /** The title in the browser's tab and in search results: it names what one finds here. */
   tab: 'Devices: graphics cards, TVs, phones, handhelds',
   description:
-    'Stream games from Windows, Mac or Linux to your TV, phone, handheld or laptop. Pick your devices to see how to set them up.',
+    'Stream games from Radeon, GeForce, Intel or a Mac to Google TV, Fire TV, LG, Samsung, Steam Deck, phone or laptop: what you get, and how to get there.',
   below: 'Below, you’ll see what every graphics card and every screen can do, and how to set it up step by step.',
   card: 'The graphics card or system of the PC with your games',
   screen: 'The device you play on',
@@ -47,7 +47,7 @@ const de: typeof en = {
   title: 'Dein\u00a0PC. Dein\u00a0Bildschirm. Deine\u00a0Schritte.',
   tab: 'Geräte: Grafikkarte, Fernseher, Handy, Handheld',
   description:
-    'Streame Spiele von Windows, Mac oder Linux auf Fernseher, Handy, Handheld oder Laptop. Wähl deine Geräte und sieh, wie du sie einrichtest.',
+    'Spiele streamen mit Radeon, GeForce, Intel oder Mac, auf Google TV, Fire TV, LG, Samsung, Steam Deck, Handy oder Laptop: was du bekommst und wie du hinkommst.',
   below: 'Weiter unten steht, was jede Grafikkarte und jeder Bildschirm kann und wie du alles Schritt für Schritt einrichtest.',
   card: 'Grafikkarte oder System des PCs mit deinen Spielen',
   screen: 'Gerät, auf dem du spielst',

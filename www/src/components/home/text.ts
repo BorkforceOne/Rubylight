@@ -18,7 +18,7 @@ interface StopText {
 }
 
 export const meta = {
-  title: { en: 'Rubylight: stream games from your PC or Mac', de: 'Rubylight: Spiele vom PC oder Mac streamen' },
+  title: { en: 'Rubylight: stream PC and Mac games to TV, phone or handheld', de: 'Rubylight: PC- und Mac-Spiele auf TV und Handy streamen' },
   description: {
     en: 'Stream games from Windows, Mac or Linux to your TV, phone, Steam Deck or laptop. Play in up to 8K and HDR with low delay. Free and open source.',
     de: 'Streame Spiele von Windows, Mac oder Linux auf TV, Handy, Steam Deck oder Laptop. Spiel mit wenig Verzögerung in bis zu 8K und HDR. Kostenlos und quelloffen.',
@@ -29,8 +29,8 @@ export const hero = {
   /** Its two halves: the line breaks between them wherever there is room for that. */
   title: { en: ['Play your games', 'in any room.'], de: ['Deine Spiele', 'in jedem Zimmer.'] },
   lead: {
-    en: 'Rubylight streams your games from Windows, Linux and now Mac. Play with Nightjar on your TV, phone, handheld or laptop.',
-    de: 'Rubylight streamt deine Spiele von Windows, Linux und jetzt auch vom Mac. Mit Nightjar spielst du auf Fernseher, Handy, Handheld oder Laptop.',
+    en: 'Rubylight streams them from your Windows PC, Linux PC or Mac. Nightjar shows them on your TV, phone, handheld or laptop, and the game comes along.',
+    de: 'Rubylight streamt sie von deinem Windows-PC, Linux-PC oder Mac. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel kommt mit.',
   },
   pc: { en: 'Get Rubylight', de: 'Rubylight holen' },
   nightjar: { en: 'Get Nightjar', de: 'Nightjar holen' },
