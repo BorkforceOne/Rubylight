@@ -745,9 +745,15 @@ impl Stream {
         let latched = failed
             .then(|| host.loss.unrecoverable(status.frame, last, period, at))
             .flatten();
+        // Match Session::link_status_parsed even during the first keyframe's grace period.
+        let startup_loss = failed && !network && host.loss.startup_window(at);
         host.link.rate.on_status(status, at);
-        if network && host.link.rate.frame_lost(status) {
-            host.link.rate.on_unrecoverable(status.frame, keyframe, at);
+        if (network || startup_loss) && host.link.rate.frame_lost(status) {
+            if startup_loss {
+                host.link.rate.on_startup_loss(status, at);
+            } else {
+                host.link.rate.on_unrecoverable(status.frame, keyframe, at);
+            }
         }
         if let Some(latched) = latched {
             self.latched(latched, at);
