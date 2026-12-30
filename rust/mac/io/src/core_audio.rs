@@ -48,7 +48,7 @@ pub(crate) trait Outputs: Send + Sync {
 }
 
 /// How long a new default output gets to show.
-const DEFAULT_WAIT: Duration = Duration::from_millis(500);
+pub(crate) const DEFAULT_WAIT: Duration = Duration::from_millis(500);
 
 pub(crate) struct CoreAudio;
 impl Outputs for CoreAudio {

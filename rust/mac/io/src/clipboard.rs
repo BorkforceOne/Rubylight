@@ -16,6 +16,7 @@ unsafe extern "C" {}
 
 const TEXT: &str = "public.utf8-plain-text";
 const PNG: &str = "public.png";
+const TIFF: &str = "public.tiff";
 const FILE: &str = "public.file-url";
 const MAX_BYTES: usize = 1024 * 1024;
 type Item = Retained<AnyObject>;
@@ -144,7 +145,10 @@ fn publish(items: &[Item]) -> Result<()> {
 }
 
 fn normalized(png: &[u8], max: usize) -> Result<Vec<u8>> {
-    let png = clipboard_image::encode_png(&clipboard_image::decode_png(png)?)?;
+    encode(&clipboard_image::decode_png(png)?, max)
+}
+fn encode(image: &clipboard_image::Image, max: usize) -> Result<Vec<u8>> {
+    let png = clipboard_image::encode_png(image)?;
     ensure!(
         png.len() <= max,
         ImageError::TooManyBytes {
@@ -155,25 +159,73 @@ fn normalized(png: &[u8], max: usize) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-pub fn read_png(max_bytes: usize) -> Result<Option<Vec<u8>>> {
-    snapshot(|items| {
-        for item in items {
+/// Treat TIFF as a local bitmap, like DIB on Windows. The configured
+/// limit applies to the normalized PNG we send. Bound the raw representation,
+/// dimensions and decoded pixel allocation before decoding the first page.
+fn tiff_png(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
+    use clipboard_image::{MAX_PIXELS, MAX_SIDE};
+    use image::{DynamicImage, ImageDecoder, Limits, codecs::tiff::TiffDecoder};
+    fn invalid(error: image::ImageError) -> ImageError {
+        match error {
+            image::ImageError::Limits(_) => ImageError::TooLarge,
+            _ => ImageError::Malformed(format!("TIFF: {error}")),
+        }
+    }
+    let mut decoder = TiffDecoder::new(std::io::Cursor::new(bytes)).map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    ensure!(
+        width <= MAX_SIDE
+            && height <= MAX_SIDE
+            && u64::from(width) * u64::from(height) <= MAX_PIXELS
+            && decoder.total_bytes() <= MAX_PIXELS * 4,
+        ImageError::TooLarge
+    );
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_PIXELS * 4 + (16 << 20));
+    decoder.set_limits(limits).map_err(invalid)?;
+    let orientation = decoder.orientation().map_err(invalid)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(invalid)?;
+    image.apply_orientation(orientation);
+    let pixels = image.into_rgba8();
+    encode(
+        &clipboard_image::Image {
+            width: pixels.width(),
+            height: pixels.height(),
+            rgba: pixels.into_raw(),
+        },
+        max,
+    )
+}
+fn picture(items: &[Item], max: usize) -> Result<Option<Vec<u8>>> {
+    for item in items {
+        for kind in [PNG, TIFF] {
             // SAFETY: NSPasteboardItem.dataForType: returns nullable NSData.
             let data: Option<Retained<NSData>> =
-                unsafe { msg_send![&**item, dataForType:&*NSString::from_str(PNG)] };
-            if let Some(data) = data {
+                unsafe { msg_send![&**item,dataForType:&*NSString::from_str(kind)] };
+            let Some(data) = data else { continue };
+            if kind == TIFF {
                 ensure!(
-                    data.length() <= max_bytes,
-                    ImageError::TooManyBytes {
-                        bytes: data.length(),
-                        max: max_bytes
-                    }
+                    data.length() <= clipboard_image::MAX_DIB_BYTES,
+                    ImageError::TooLarge
                 );
-                return normalized(&data.to_vec(), max_bytes).map(Some);
+                return tiff_png(&data.to_vec(), max).map(Some);
             }
+            ensure!(
+                data.length() <= max,
+                ImageError::TooManyBytes {
+                    bytes: data.length(),
+                    max
+                }
+            );
+            return normalized(&data.to_vec(), max).map(Some);
         }
-        Ok(None)
-    })
+    }
+    Ok(None)
+}
+pub fn read_png(max_bytes: usize) -> Result<Option<Vec<u8>>> {
+    snapshot(|items| picture(items, max_bytes))
 }
 fn put(text: Option<&str>, png: Option<&[u8]>) -> Result<()> {
     let _guard = BOARD.lock().unwrap_or_else(|e| e.into_inner());
@@ -315,6 +367,52 @@ mod tests {
             assert!(paths(&[item]).is_err());
         }
     }
+    #[test]
+    fn tiff_only_item_uses_the_same_png_budget() -> Result<()> {
+        let rgba = [10, 20, 30, 255, 42, 99, 50, 128];
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::codecs::tiff::TiffEncoder::new(&mut bytes).encode(
+            &rgba,
+            2,
+            1,
+            image::ExtendedColorType::Rgba8,
+        )?;
+        let item = new_item();
+        let data = NSData::with_bytes(bytes.get_ref());
+        // SAFETY: the item is private to the test and copies the TIFF bytes.
+        let ok: bool =
+            unsafe { msg_send![&*item,setData:&*data,forType:&*NSString::from_str(TIFF)] };
+        assert!(ok);
+        let items = [item];
+        let png = picture(&items, 1024)?.unwrap();
+        assert_eq!(clipboard_image::decode_png(&png)?.rgba, rgba);
+        assert!(
+            picture(&items, png.len() - 1)
+                .unwrap_err()
+                .downcast_ref::<ImageError>()
+                .unwrap()
+                .too_large()
+        );
+        assert_eq!(picture(&items, png.len())?.unwrap(), png);
+        assert!(tiff_png(b"bad TIFF", 1024).is_err());
+        let width = clipboard_image::MAX_SIDE + 1;
+        let mut wide = std::io::Cursor::new(Vec::new());
+        image::codecs::tiff::TiffEncoder::new(&mut wide).encode(
+            &vec![0; width as usize],
+            width,
+            1,
+            image::ExtendedColorType::L8,
+        )?;
+        assert!(
+            tiff_png(wide.get_ref(), usize::MAX)
+                .unwrap_err()
+                .downcast_ref::<ImageError>()
+                .unwrap()
+                .too_large()
+        );
+        Ok(())
+    }
+
     #[test]
     fn rejects_invalid_image_before_publish() {
         assert!(normalized(b"junk", usize::MAX).is_err());

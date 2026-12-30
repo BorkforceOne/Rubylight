@@ -106,7 +106,7 @@ a mirrored copy, or system screens such as the login window.
 
 Allow clipboard sharing only for trusted devices. macOS can ask for pasteboard access the first
 time. For automatic sharing, allow access in System Settings. If access is set to Ask or Deny,
-Rubylight skips background reads. A Mac can share plain text, PNG images and local files. Images
+Rubylight skips background reads. A Mac can share plain text, PNG or TIFF images and local files. Images
 and files also need their own settings and permissions. Items marked as concealed or transient by
 a password manager are skipped. Unmarked passwords look like ordinary text.
 
