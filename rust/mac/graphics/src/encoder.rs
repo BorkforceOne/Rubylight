@@ -371,8 +371,19 @@ impl Encoder {
         Some(&self.adapter)
     }
 
-    pub fn capability(&self, _name: &str) -> Option<i64> {
-        None
+    pub fn capability(&self, name: &str) -> Option<i64> {
+        // record_throughput reads this once per codec at startup. In the release
+        // measure_motion run both encoders on M5 delivered at least 359 pictures
+        // in three seconds at 2560x1440, at both 10 and 80 Mbps. Budget 100 fps
+        // at that size, leaving headroom for capture and other GPU work.
+        match (self.plan.codec, name) {
+            (plan::Codec::H264, "MaxThroughput") | (plan::Codec::Hevc, "HevcMaxThroughput")
+                if crate::host_diag::chip().as_deref() == Some("Apple M5") =>
+            {
+                Some(160 * 90 * 100)
+            }
+            _ => None,
+        }
     }
 
     pub fn backend(&self) -> &'static str {

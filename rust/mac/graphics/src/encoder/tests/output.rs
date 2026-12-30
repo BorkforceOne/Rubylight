@@ -307,3 +307,15 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
     assert_eq!(control(2560, 1440, 120), Control::Streaming);
     assert_eq!(control(3840, 2160, 60), Control::Streaming);
 }
+
+#[test]
+fn throughput_only_applies_to_the_measured_chip_and_codec() {
+    let _alone = alone();
+    let image = upload(&bars(640, 480));
+    let measured = (crate::host_diag::chip().as_deref() == Some("Apple M5")).then_some(1_440_000);
+    for (codec, name) in [(0, "MaxThroughput"), (1, "HevcMaxThroughput")] {
+        let encoder = Encoder::new_gpu(&stream(codec, 640, 480), &image).unwrap();
+        assert_eq!(encoder.capability(name), measured);
+        assert_eq!(encoder.capability("Av1CapMaxThroughput"), None);
+    }
+}
