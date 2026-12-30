@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "Cường độ đang Tắt nên tính năng cải thiện RTX Video sẽ không chạy cho ứng dụng này.",
 "Strict (symmetric): direct connections may fail": "Nghiêm ngặt (đối xứng): kết nối trực tiếp có thể thất bại",
 "Strict buffer limits (HRD)": "Giới hạn bộ đệm nghiêm ngặt (HRD)",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "Tuân thủ chặt mô hình bộ đệm của bộ giải mã để giảm các đợt tăng vọt tốc độ bit. Có thể giảm chất lượng hình ảnh trên một số GPU.",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "Theo mặc định, chỉ giới hạn các đợt tăng đột biến ở chế độ tốc độ bit không đổi. Điều này có thể làm giảm chất lượng hình ảnh trong cảnh có nhiều chuyển động.",
 "Stylus barrel roll": "Xoay thân bút",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "Các thư mục con trong “Thư mục trò chơi” cần bỏ qua khi quét, theo tên hoặc đường dẫn đầy đủ.",
 "Suggested a settings change": "Đã đề xuất đổi một cài đặt",

@@ -353,6 +353,8 @@ The [current default-quality results](../rust/PERFORMANCE_WORK.md#current-amf-de
 
 **Rate control.** The default `amd_rc = vbr_latency` favors low latency. Quality VBR, High quality VBR and High quality CBR need pre-analysis. HDR and 10-bit SDR use peak VBR for those modes and skip pre-analysis. For 8-bit SDR you can also turn on `amd_preanalysis` independently. This adds a frame of lookahead.
 
+**Strict buffer limits.** With `amd_enforce_hrd = auto`, Rubylight asks AMD to keep constant bitrate and high quality constant bitrate within budget. A driver that refuses this request can still stream. Other modes keep strict limits off. Setting On or Off overrides this choice, including older `true` and `false` values.
+
 **Recovery and frame limits.** Automatic `amd_max_frame_size` follows packet pacing. A fixed value gives every frame that many frames’ worth of bits and `0` leaves the limit to AMF. Peak bitrate and the VBV buffer use driver defaults unless you set `amd_peak_bitrate_ratio` or `amd_vbv_buffer_frames`. The `AMF encoder settings` log line shows the initial values. Each recovery picture reports its submitted cap after runtime adjustments.
 
 **Long-term reference frames.** AMF can keep up to four frames for recovery, subject to the decoder's reference budget. Intel Quick Sync keeps up to three for HEVC, and the same setting counts for it. If one device freezes after packet loss, choose **Off** in its **Encoder overrides** to set `amd_ltr_frames = 0` for that device alone. Active intra refresh takes precedence over long-term references.
@@ -1487,7 +1489,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | AMD AMF: Quality VBR target | `amd_qvbr_quality_level` | `0` | Target quality level for Quality VBR from 1 (lowest) to 51 (highest). Set to 0 for driver default. |
 | AMD AMF: Pre-analysis | `amd_preanalysis` | `false` | Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams. |
 | AMD AMF: Adaptive quantization (VBAQ) | `amd_vbaq` | empty (Default (HEVC/AV1 on, H.264 off)) | Gives smooth areas more bits to reduce blocking. Default enables it for HEVC/AV1 and disables it for H.264. |
-| AMD AMF: Strict buffer limits (HRD) | `amd_enforce_hrd` | `false` | Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs. |
+| AMD AMF: Strict buffer limits (HRD) | `amd_enforce_hrd` | `auto` (Default) | Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes. |
 | AMD AMF: Long-term reference frames | `amd_ltr_frames` | `4` frames | Keep older frames to recover from packet loss with less data. Set this to 0 if a device freezes during recovery. |
 | AMD AMF: High-motion quality boost | `amd_high_motion_quality_boost` | `auto` (Driver default) | Asks the AMD driver to improve detail during fast motion where supported. |
 | AMD AMF: SmartAccess Video | `amd_smart_access_video` | `auto` (Driver default) | Forcing this on can prevent streaming on unsupported systems. Compatible AMD GPUs can share the encoding work. |

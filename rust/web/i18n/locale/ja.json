@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "強度がオフのため、このアプリでは RTX Video 補正は実行されません。",
 "Strict (symmetric): direct connections may fail": "厳格（対称型）: 直接接続できない場合があります",
 "Strict buffer limits (HRD)": "厳密なバッファー制限（HRD）",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "デコーダーのバッファーモデルを厳密に適用し、ビットレートの急増を抑えます。一部の GPU では画質が下がる場合があります。",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "既定では固定ビットレートのモードでのみビットレートの急上昇を抑えます。動きの激しい場面では画質が下がることがあります。",
 "Stylus barrel roll": "スタイラスの軸回転",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "「ゲームフォルダー」のスキャンで除外するサブフォルダーです。名前または完全なパスで指定します。",
 "Suggested a settings change": "設定の変更を提案しました",

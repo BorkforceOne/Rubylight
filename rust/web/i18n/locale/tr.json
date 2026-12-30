@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "Güç Kapalı olduğu için bu uygulamada RTX Video iyileştirmesi çalışmaz.",
 "Strict (symmetric): direct connections may fail": "Katı (simetrik): doğrudan bağlantılar başarısız olabilir",
 "Strict buffer limits (HRD)": "Sıkı arabellek sınırları (HRD)",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "Bit hızı sıçramalarını düzleştirmek için kod çözücü arabellek modelini sıkı uygular. Bazı GPU’larda görüntü kalitesini düşürebilir.",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "Varsayılan ayar, yalnızca sabit bit hızı modlarında ani bit hızı artışlarını sınırlar. Bu, hareketli sahnelerde görüntü kalitesini düşürebilir.",
 "Stylus barrel roll": "Kalem dönme açısı",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "“Oyun klasörleri” içinde tarama sırasında atlanacak alt klasörler; adla veya tam yolla.",
 "Suggested a settings change": "Bir ayar değişikliği önerdi",

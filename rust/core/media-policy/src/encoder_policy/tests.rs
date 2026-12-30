@@ -327,6 +327,55 @@ fn amf_preanalysis_and_quality_rc_require_eight_bit_sdr() {
     }
 }
 #[test]
+fn amf_hrd_follows_effective_constant_bitrate_unless_explicit() {
+    for codec in 0..=2 {
+        for (rc, hdr, default) in [
+            ("cbr", false, true),
+            ("hqcbr", false, true),
+            ("hqcbr", true, false),
+            ("vbr_latency", false, false),
+            ("vbr_peak", false, false),
+            ("cqp", false, false),
+            ("auto", false, false),
+        ] {
+            let stream = Negotiated {
+                codec,
+                hdr,
+                ..Default::default()
+            };
+            for (setting, explicit) in [
+                ("", None),
+                ("auto", None),
+                ("true", Some(true)),
+                ("false", Some(false)),
+                ("enabled", Some(true)),
+                ("disabled", Some(false)),
+            ] {
+                let mut text = format!("amd_rc={rc}");
+                if !setting.is_empty() {
+                    text.push_str(&format!("\namd_enforce_hrd={setting}"));
+                }
+                let config = Config::parse(&text).unwrap();
+                let hrd = amf(&config, &stream)
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.name.ends_with("EnforceHRD"))
+                    .unwrap();
+                assert_eq!(
+                    hrd.value,
+                    Value::Boolean(explicit.unwrap_or(default)),
+                    "{text}"
+                );
+                assert_eq!(
+                    hrd.apply_amf(|_| bail!("read-only")).is_err(),
+                    explicit.is_some()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn amf_refused_vbaq_only_blocks_an_explicit_opt_in() {
     for (codec, name) in [(0, "EnableVBAQ"), (1, "HevcEnableVBAQ"), (2, "Av1AQMode")] {
         let stream = Negotiated {

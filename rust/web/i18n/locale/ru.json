@@ -4844,7 +4844,7 @@
 "Strength is Off, so RTX Video enhancement will not run for this app.": "Интенсивность выключена, поэтому улучшение RTX Video не будет работать для этого приложения.",
 "Strict (symmetric): direct connections may fail": "Строгий (симметричный): прямые подключения могут не работать",
 "Strict buffer limits (HRD)": "Строгие пределы буфера (HRD)",
-"Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "Строго соблюдает модель буфера декодера, чтобы сгладить скачки битрейта. На некоторых GPU качество изображения может снизиться.",
+"Default limits bitrate spikes in constant bitrate modes only. This can reduce picture quality in busy scenes.": "По умолчанию скачки битрейта ограничены только в режимах с постоянным битрейтом. В динамичных сценах это может снизить качество изображения.",
 "Stylus barrel roll": "Вращение стилуса вокруг оси",
 "Subfolders inside your Game folders to skip during scanning, by name or full path.": "Подпапки внутри ваших папок с играми, которые нужно пропускать при поиске: имя или полный путь.",
 "Suggested a settings change": "Предложил изменить настройку",
