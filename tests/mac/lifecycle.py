@@ -26,7 +26,12 @@ def verify_clip(web, session, profile, codec, mode):
     codecs = {s['codec_name'] for s in streams}
     assert any((s.get('width'), s.get('height')) == mode[:2] for s in streams), mode
     assert {codec, 'opus'} <= codecs, codecs
-    subprocess.run(['ffmpeg', '-xerror', '-v', 'error', '-i', path, '-fps_mode', 'passthrough', '-f', 'null', '-'], check=True, timeout=10)
+    # Preserve the video track's own time base. Rounding variable packet durations
+    # to the average frame rate can manufacture duplicate timestamps on output.
+    result = subprocess.run(['ffmpeg', '-xerror', '-v', 'error', '-i', path, '-enc_time_base:v', 'demux',
+                             '-fps_mode', 'passthrough', '-f', 'null', '-'], check=True, timeout=10,
+                            stderr=subprocess.PIPE)
+    assert not result.stderr, result.stderr.decode(errors='replace')
     print(f'PASS replay decoded {codec} + opus', flush=True)
 
 
