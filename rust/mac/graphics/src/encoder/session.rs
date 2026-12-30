@@ -10,9 +10,7 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow};
 use block2::RcBlock;
-use objc2_core_foundation::{
-    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
-};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_media::{
     CMSampleBuffer, CMTime, kCMTimeInvalid, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
@@ -20,8 +18,8 @@ use objc2_core_video::CVPixelBuffer;
 use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AverageBitRate,
-    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_DataRateLimits,
-    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_ExpectedFrameRate,
+    kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_MinAllowedFrameQP, kVTCompressionPropertyKey_ProfileLevel,
     kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_ReferenceBufferCount,
@@ -221,19 +219,6 @@ impl Session {
             let bits = CFNumber::new_i64(i64::from(kbps) * 1000);
             // SAFETY: The key is a constant string of VideoToolbox, for a number of bits.
             unsafe { self.set(kVTCompressionPropertyKey_AverageBitRate, &bits)? };
-            if self.control == Control::Streaming && self.codec == Codec::Hevc {
-                // Limit a sliding second to 120% of target. Otherwise the encoder
-                // spends the unused bits of a still desktop when motion resumes.
-                let limit = CFArray::from_objects(&[
-                    &*CFNumber::new_i64(i64::from(kbps) * 150),
-                    &*CFNumber::new_f64(1.),
-                ]);
-                // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
-                let result = unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) };
-                if let Err(error) = result {
-                    tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
-                }
-            }
             self.kbps = kbps;
         }
         Ok(())
@@ -259,9 +244,12 @@ impl Session {
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
     ) -> Result<()> {
-        // The rate control counts by these times, so a source below the stream's rate gets the
-        // bits its missing pictures left, up to `LONGEST_GAP`. They must rise with every picture.
-        self.stamp += step(self.control, at.saturating_duration_since(self.last));
+        // Only VideoToolbox sees this clock. Capture, pacing and RTP keep their original times.
+        self.stamp += step(
+            self.codec,
+            self.control,
+            at.saturating_duration_since(self.last),
+        );
         self.last = at;
         let options = keyframe.then(|| {
             // SAFETY: This is a constant string of VideoToolbox.
@@ -305,9 +293,16 @@ impl Session {
 }
 
 /// How much later than the last a picture is for VideoToolbox, in microseconds.
-fn step(control: Control, gap: Duration) -> i64 {
+fn step(codec: Codec, control: Control, gap: Duration) -> i64 {
     let gap = match control {
         Control::Bounded => gap,
+        // At two desktop refreshes a second, even a 50 ms credit per picture
+        // lets HEVC spend twice the target when motion resumes. Keep stamps
+        // strictly increasing without banking that idle time. Normal motion,
+        // including film, still earns the bits for its actual frame interval.
+        Control::Streaming if codec == Codec::Hevc && gap >= Duration::from_millis(250) => {
+            return 1;
+        }
         Control::Streaming => gap.min(LONGEST_GAP),
     };
     (gap.as_micros() as i64).max(1)
@@ -347,12 +342,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hevc_does_not_accumulate_bits_during_desktop_keepalives() {
+        let step_at = |ms| step(Codec::Hevc, Control::Streaming, Duration::from_millis(ms));
+        assert_eq!(step_at(42), 42_000);
+        assert_eq!(step_at(100), 50_000);
+        assert_eq!(step_at(249), 50_000);
+        assert_eq!(step_at(250), 1);
+        assert_eq!(step_at(500), 1);
+        assert_eq!(
+            step(Codec::Hevc, Control::Bounded, Duration::from_millis(500)),
+            500_000
+        );
+    }
+
+    #[test]
     fn gaps_are_shortened_only_below_20_pictures_a_second() {
-        let micros = Duration::from_micros;
-        assert_eq!(step(Control::Streaming, micros(8_333)), 8_333);
-        assert_eq!(step(Control::Streaming, micros(41_667)), 41_667);
-        assert_eq!(step(Control::Streaming, micros(500_000)), 50_000);
-        assert_eq!(step(Control::Bounded, micros(500_000)), 500_000);
-        assert_eq!(step(Control::Streaming, Duration::ZERO), 1);
+        let h264 = |control, us| step(Codec::H264, control, Duration::from_micros(us));
+        assert_eq!(h264(Control::Streaming, 8_333), 8_333);
+        assert_eq!(h264(Control::Streaming, 41_667), 41_667);
+        assert_eq!(h264(Control::Streaming, 500_000), 50_000);
+        assert_eq!(h264(Control::Bounded, 500_000), 500_000);
+        assert_eq!(h264(Control::Streaming, 0), 1);
     }
 }
