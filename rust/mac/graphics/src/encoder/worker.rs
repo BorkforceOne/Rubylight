@@ -464,14 +464,13 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         bounded(
                             &mut session,
                             &mut limit,
-                            &picture,
+                            Converted { picture, loan },
                             keyframe,
                             asked,
                             cut,
                             shared,
                         )
                     });
-                    drop(loan);
                     let failed = made.is_err();
                     shared.end(made);
                     if failed {
@@ -498,7 +497,7 @@ fn keyframe_kbps(kbps: u32, cap: Option<u64>, fps: f64) -> u32 {
 fn bounded(
     session: &mut Session,
     limit: &mut Limit,
-    picture: &objc2_core_video::CVPixelBuffer,
+    input: Converted,
     mut keyframe: bool,
     asked: Asked,
     cut: u64,
@@ -511,9 +510,12 @@ fn bounded(
     loop {
         session.set_floor(floor)?;
         let (send, answers) = mpsc::channel();
-        session.encode(picture, keyframe, asked.submitted, move |answer| {
-            let _ = send.send(answer);
-        })?;
+        session.encode(
+            &input.picture,
+            keyframe,
+            asked.submitted,
+            bounded_callback(send, input.loan.clone()),
+        )?;
         let Some(made) = wait(&answers, deadline, || shared.stopped())? else {
             // Also when it only became one here: the picture it replaces was never sent.
             if keyframe {
@@ -536,6 +538,15 @@ fn bounded(
         }
         limit.sent(made.keyframe, floor, bytes, asked.cap);
         return Ok(Some(asked.output(made, attempt > 0, shared)));
+    }
+}
+
+// A timeout ends the wait, but VideoToolbox can still own the picture.
+// Keep a separate reference for each attempt, including coarser retries.
+fn bounded_callback(send: mpsc::Sender<Answer>, loan: Option<Arc<Loan>>) -> impl Fn(Answer) {
+    move |answer| {
+        let _keep_alive = &loan;
+        let _ = send.send(answer);
     }
 }
 
@@ -583,7 +594,10 @@ mod tests {
 
     #[test]
     fn retained_callback_times_out_but_shutdown_is_quiet() {
-        let (_retained, answers) = mpsc::channel();
+        let gpu = crate::capture::Device::none();
+        let held = [gpu.surfaces.lend().unwrap(), gpu.surfaces.lend().unwrap()];
+        let (send, answers) = mpsc::channel();
+        let retained = bounded_callback(send, gpu.surfaces.lend());
         let error = wait(&answers, Instant::now() + Duration::from_millis(5), || {
             false
         })
@@ -594,6 +608,10 @@ mod tests {
             std::io::ErrorKind::TimedOut
         );
         assert!(wait(&answers, Instant::now(), || true).unwrap().is_none());
+        assert!(gpu.surfaces.lend().is_none());
+        drop(retained);
+        assert!(gpu.surfaces.lend().is_some());
+        drop(held);
     }
 
     #[test]

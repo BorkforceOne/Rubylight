@@ -162,10 +162,19 @@ fn start_compatible<T>(
     mut attempt: impl FnMut(&Device, Instant) -> Result<T>,
     can_retry: impl FnOnce(&Device) -> bool,
 ) -> Result<T> {
+    // A replacement stream owns a separate pool even on the same display.
+    // Publish its budget only once the output has delivered a picture.
+    let mut start = |gpu: &mut Device, until| {
+        let mut next = gpu.clone();
+        next.surfaces = Default::default();
+        let stream = attempt(&next, until)?;
+        *gpu = next;
+        Ok::<_, anyhow::Error>(stream)
+    };
     if gpu.yuv.is_some() {
         let native_end = deadline - (WGC_START_TIMEOUT - Duration::from_secs(3));
         let result = if Instant::now() < native_end {
-            attempt(gpu, native_end)
+            start(gpu, native_end)
         } else {
             Err(anyhow!("No time left for a native capture attempt"))
         };
@@ -183,7 +192,7 @@ fn start_compatible<T>(
             }
         }
     }
-    attempt(gpu, deadline)
+    start(gpu, deadline)
 }
 
 impl Stream {
@@ -350,6 +359,26 @@ mod tests {
             assert_eq!(attempts.get(1).copied(), (access && present).then_some(end));
             assert_eq!(gpu.request.available(), !(access && present));
         }
+    }
+
+    #[test]
+    fn replacement_output_and_capture_share_a_fresh_pool() {
+        let mut gpu = Device::none();
+        let old = gpu.clone();
+        old.surfaces.lend().unwrap().finish(true);
+        assert!(gpu.surfaces.lend().is_none());
+        let output = start_compatible(
+            &mut gpu,
+            Instant::now() + WGC_START_TIMEOUT,
+            |next, _| Ok(next.clone()),
+            |_| true,
+        )
+        .unwrap();
+        let held = std::array::from_fn::<_, 3, _>(|_| output.surfaces.lend().unwrap());
+        assert!(gpu.surfaces.lend().is_none());
+        drop(held);
+        assert!(gpu.surfaces.lend().is_some());
+        assert!(old.surfaces.lend().is_none());
     }
 
     #[test]
