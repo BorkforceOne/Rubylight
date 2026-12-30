@@ -262,6 +262,10 @@ Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
   hardware buffers with a target time, an approach taken from
   clients/android/native/src/pyro/asc.rs. No code was copied.
 
+On 2026-12-30 RamazanKara/Rubylight updated ten-bit output dithering in
+client/protocol/desktop-media/src/pyrowave.hlsl, pyrowave-planes.spv and
+metal/pyrowave-planes.metal (PyroWave, Hans-Kristian Arntzen, MIT).
+
 On 2026-12-27 RamazanKara/Rubylight adapted the following changes to
 PyroWave, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
 - client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch
@@ -308,6 +312,12 @@ formerly Butterpollo) removed the unused capture-latency counters in this GPL-3.
 port. This changes VulkanRendererBridge.java and the renderer's vulkan_bridge.cpp,
 vulkan_renderer.h, vulkan_renderer_frame.cpp and vulkan_renderer_loop.cpp, and
 updates the comment in fixed_rings.h. Frame presentation reports remain in use.
+
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) corrected padding in Nightjar's video path based on Moonlight
+Android by Cameron Gutman and contributors (GPL-3.0). Under client/app/src/main,
+this changes java/com/limelight/binding/video/{GlesUpscaler,MediaCodecVulkanHelper,
+UpscalingPolicy}.java and assets/shaders/{bilinear,warp}.frag.
 
 Nightjar motion cover changes, 2026-12-30
 
