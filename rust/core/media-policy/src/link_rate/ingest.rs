@@ -486,6 +486,9 @@ impl LinkRate {
     pub fn on_ping(&mut self, now: Instant, payload: &[u8]) {
         if crate::network_pacing::is_periodic_ping(payload) {
             self.last_ping = Some(now);
+            if self.progress.is_some() {
+                self.record_progress(now, rubylight_protocol::control::ping_frame(payload));
+            }
         }
     }
 

@@ -165,10 +165,11 @@ pub(super) fn send_clipboard_and_focus_updates(
             &frame,
         ) {
             Ok(message) => {
-                if let Err(e) = host
-                    .peer_mut(peer_id)
-                    .send(0, &Packet::new(message, PacketKind::Reliable))
-                {
+                let peer = host.peer_mut(peer_id);
+                if let Err(e) = peer.send(
+                    peer.bulk_channel(),
+                    &Packet::new(message, PacketKind::Reliable),
+                ) {
                     tracing::warn!(error = %e, "clipboard sync frame not sent");
                 }
             }

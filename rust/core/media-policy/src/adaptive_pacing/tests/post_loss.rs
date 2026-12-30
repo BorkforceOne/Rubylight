@@ -197,3 +197,83 @@ fn one_repaired_packet_during_wired_recovery_allows_only_one_clean_retry() {
         );
     }
 }
+
+#[test]
+fn a_wired_limit_allows_one_small_step_after_increasing_clean_intervals() {
+    let mut stream = wired_recovery_probe();
+    for minutes in [5, 15, 30, 60, 60] {
+        let frame = stream.last + 1;
+        stream.report(frame, frame, Block::Recovered { lost: 2, data: 100 });
+        assert_eq!(stream.healthy(), Some((210_000_000, 200_000_000)));
+        // A pause mid-hold starts the clean interval over.
+        for _ in 0..200 {
+            assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+            assert_eq!(stream.healthy(), None);
+        }
+        stream.step(Some(&PING), 0, 0, Duration::from_millis(2));
+        for _ in 0..minutes * 120 {
+            assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+            assert_eq!(stream.healthy(), None);
+        }
+        for _ in 0..3 {
+            stream.pacing.rate(FAST, DEMAND, 40_000);
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.current(), 210_000_000);
+    }
+    // With no further loss it can reach the original failed-rate bound again.
+    for _ in 0..240 {
+        assert!(stream.pacing.rate(FAST, DEMAND, 40_000) <= 400_000_000);
+        stream.healthy();
+    }
+    assert_eq!(stream.pacing.current(), 400_000_000);
+}
+
+#[test]
+fn wired_startup_finishes_even_when_the_seed_reaches_the_port_limit() {
+    let mut stream = Stream::fresh(true);
+    stream.pacing = AdaptivePacing::new_after_loss(Some(0), Some(80_000_000));
+    for _ in 0..4 {
+        assert_eq!(stream.pacing.rate(SEED, DEMAND, 40_000), SEED);
+        stream.healthy();
+    }
+    assert!(!stream.pacing.startup);
+}
+
+#[test]
+fn later_loss_above_a_released_wired_limit_restores_the_original_limit() {
+    let mut stream = wired_recovery_probe();
+    let frame = stream.last + 1;
+    let repaired = Block::Recovered { lost: 2, data: 100 };
+    stream.report(frame, frame, repaired);
+    assert_eq!(stream.healthy(), Some((210_000_000, 200_000_000)));
+    for _ in 0..720 {
+        stream.pacing.rate(FAST, DEMAND, 40_000);
+        stream.healthy();
+    }
+    assert_eq!(stream.pacing.current(), 400_000_000);
+    assert!(stream.pacing.probe.is_none());
+    let frame = stream.last + 1;
+    stream.report(frame, frame, repaired);
+    assert_eq!(stream.healthy(), Some((400_000_000, 200_000_000)));
+    assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+}
+
+#[test]
+fn the_wired_limit_retreat_is_bounded_and_can_retry_at_the_wire_floor() {
+    let mut limit = PostLoss::new(None, PostLossConfig::DEFAULT);
+    limit.on_probe_loss(128_000_000, false);
+    let start = Instant::now();
+    for second in 1..=12 {
+        let now = start + Duration::from_secs(second);
+        let current = limit.learned_ceiling().unwrap();
+        limit.limit_failed(now, current, true, true);
+    }
+    let learned = limit.learned_ceiling().unwrap();
+    assert!((96_000_000..128_000_000).contains(&learned));
+    let floor = 120_000_000;
+    assert_eq!(limit.cap_ceiling(FAST, floor), floor);
+    let interval = Duration::from_secs(300);
+    limit.retry_after_clean(floor, start + Duration::from_secs(12) + interval, interval);
+    assert_eq!(limit.learned_ceiling(), None);
+}

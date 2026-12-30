@@ -175,14 +175,21 @@ fn a_deep_buffer_path_settles_under_its_edge_without_a_sawtooth() {
 /// that stands on after a loss cut is the stream's own.
 #[test]
 fn a_queue_left_standing_after_a_loss_cut_is_cut_too() {
-    let mut link = Link::constant(50.);
-    link.queue_ms = 400.;
-    let mut sim = Sim::new(link, 75_000, 20.);
-    sim.run(120.);
-    let r = sim.report(30., 120.);
-    assert!(r.p95_queue_ms < 100., "{r:?}");
-    assert!(r.over_link < 0.2, "{r:?}");
-    assert!(r.frame_loss < 0.005, "{r:?}");
+    for progress in [false, true] {
+        let mut link = Link::constant(50.);
+        link.queue_ms = 400.;
+        let mut sim = Sim::new(link, 75_000, 20.);
+        sim.progress_pings = progress;
+        sim.run(120.);
+        let r = sim.report(30., 120.);
+        assert!(r.p95_queue_ms < 100., "{r:?}");
+        assert!(r.over_link < 0.2, "{r:?}");
+        assert!(r.frame_loss < 0.005, "{r:?}");
+        // The new client warns of the growing queue before loss arrives.
+        // The old one still sends its heartbeat and cuts on actual loss.
+        let first = &sim.changes.first().expect("overload needs a cut").1;
+        assert_eq!(first.reason == "queue", progress, "{first:?}");
+    }
 }
 
 /// Review 2026-11-17: refusals while a queue stands in the path are the

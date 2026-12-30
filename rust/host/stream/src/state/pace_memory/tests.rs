@@ -80,7 +80,7 @@ fn stream(f: &Fixture, client: &Client, address: &str, now: u64, seconds: u64) -
     play(&s, start, 1_460..=seconds * 1_000, 500);
     let token = guard.token.take().unwrap();
     f.host
-        .save_wifi_pace(token, s.carried_pace().unwrap(), now)
+        .save_wifi_pace(token, s.carried_pace().unwrap(), || now)
         .unwrap();
     pace
 }
@@ -182,7 +182,7 @@ fn a_short_or_roamed_stream_changes_nothing_and_a_reset_or_unpairing_forgets() {
     f.host.reset_keyframe_loss(&c.uuid).unwrap();
     let token = guard.token.take().unwrap();
     f.host
-        .save_wifi_pace(token, old.carried_pace().unwrap(), NOW + 1)
+        .save_wifi_pace(token, old.carried_pace().unwrap(), || NOW + 1)
         .unwrap();
     assert_eq!(stream(&f, &c, "192.168.7.20", NOW + 2, 30), ORDINARY);
     f.host.unpair_with_network_history(Some(&c.uuid)).unwrap();

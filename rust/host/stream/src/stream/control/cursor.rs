@@ -13,7 +13,7 @@ use butterpollo_input_policy::client_cursor::{
     CURSOR_SHAPE_REQUEST_MESSAGE_TYPE, OsCursor,
 };
 
-/// How a cursor message goes on channel 0.
+/// How a cursor message travels.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Delivery {
     Reliable,
@@ -118,7 +118,7 @@ pub(super) fn send_cursor_updates(
     }
 }
 
-/// Sends one cursor message of `kind` on channel 0.
+/// Position and mode changes keep channel zero while a large shape is in flight.
 fn send(
     host: &mut Host<ControlSocket>,
     peer_id: PeerID,
@@ -139,10 +139,13 @@ fn send(
         Delivery::Reliable => PacketKind::Reliable,
         Delivery::Unreliable => PacketKind::AlwaysUnreliable { sequenced: false },
     };
-    if let Err(e) = host
-        .peer_mut(peer_id)
-        .send(0, &Packet::new(message, packet))
-    {
+    let peer = host.peer_mut(peer_id);
+    let channel = if kind == SHAPE {
+        peer.bulk_channel()
+    } else {
+        0
+    };
+    if let Err(e) = peer.send(channel, &Packet::new(message, packet)) {
         // A lost unreliable copy is replaced by the next message.
         if delivery == Delivery::Reliable {
             tracing::warn!(kind, error = %e, "cursor message not sent");

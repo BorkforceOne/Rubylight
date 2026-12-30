@@ -207,6 +207,18 @@ ownership.
 
 By default (`bitrate_adaptation`, [configuration](configuration.md#lower-bitrate-when-the-link-cannot-carry-it)) the host also lowers the bitrate when the network cannot carry the stream. It reads the same validated `0x5502` reports (frames the client could not rebuild, and the share of packets reported missing), and the standard `0x0200` periodic pings (8-byte payload beginning with little-endian 4) for freshness. The keyframe request `0x0302` and reference invalidation count as network evidence only from a client that sends no `0x5502` at all, and only when the host or the client's decode queue did not cause them. A `/bitrate` request from the client turns it off for that session.
 
+### Video progress in the periodic ping
+
+When Nightjar asks for `rlRateChange=1` and the ordinary automatic bitrate controller is active, Rubylight can advertise `a=x-rl-video.progressPing:1` in DESCRIBE. This is a separate offer from the packet timestamps used by the delay controller. Nightjar uses it only on a wireless H.264, HEVC or AV1 stream with encrypted Sunshine control. The reliable channel, 100 ms timer and eight-byte length of `0x0200` stay the same.
+
+| Offset | Width | Meaning |
+| --- | --- | --- |
+| 0 | 2 | Little-endian type 4 |
+| 2 | 4 | Latest wire frame seen by the video receiver, little-endian. A partial picture counts. Zero means unknown. |
+| 6 | 2 | Bytes `52 01` in hex for a version 1 progress sample |
+
+Without an offer or before the first frame, Nightjar uses `04 00 00 00 00 00 00 00`. Legacy clients can keep doing that. Missing or unknown markers and frame zero still refresh the control heartbeat and supply no progress evidence. The host compares the arrival times of regular pings with its own frame send times. No synchronized clock or acknowledgment of display is implied.
+
 ## Long-term reference acknowledgements
 
 The host reads Sunshine's `SS_LTR_FRAME_ACK` (`0x0350`, a 4-byte little-endian wire frame index) from any client: it says the client decoded that long-term reference frame. For ten seconds after a reference invalidation, an AMF repair anchors on a reference the client confirmed when one is older than the loss, and otherwise on the newest reference, as without acknowledgements. When a client opts into `rlLtrAck=1` on `/launch` (advertised by `LtrAckVersion=1` in `/serverinfo`), the host sets `extra_flags` bit `0x1` (video header byte 25) on marked LTR frames while `AckedRefs` is engaged after loss, prompting the client to send `0x0350`. Stock clients that do not opt in see byte 25 unchanged (`0`).

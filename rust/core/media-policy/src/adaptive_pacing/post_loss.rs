@@ -125,10 +125,16 @@ pub(super) struct PostLoss {
     pub(super) inherited: bool,
     pub(super) failed_bps: Option<u64>,
     learned_ceiling: Option<u64>,
-    /// Only a small recovery probe that met a single repair gets a retry.
+    /// A single repair on a recovery step earns the first, shorter wait.
     /// Startup probes can already lose packets at the port's hard limit.
     retry_repair: bool,
-    retried: bool,
+    retries: u8,
+    /// Rate proven before a long recheck, until the next quiet interval ends.
+    released: Option<(u64, std::time::Instant)>,
+    /// A single outage says nothing about port speed. Even repeated losses
+    /// after a probe can lower its limit by only two eighth-steps.
+    last_failure: Option<std::time::Instant>,
+    retreats: u8,
     fec_percent: usize,
     keyframe_failed: bool,
 }
@@ -141,7 +147,10 @@ impl PostLoss {
             failed_bps: failed_bps.filter(|&bps| bps > 0),
             learned_ceiling: None,
             retry_repair: false,
-            retried: false,
+            retries: 0,
+            released: None,
+            last_failure: None,
+            retreats: 0,
             fec_percent: 20,
             keyframe_failed: false,
         }
@@ -187,25 +196,87 @@ impl PostLoss {
 
     pub(super) fn on_probe_loss(&mut self, stable: u64, single_repair: bool) {
         if self.config.lock_on_probe_loss {
-            self.retry_repair = single_repair && !self.retried && self.learned_ceiling.is_none();
+            self.retry_repair =
+                single_repair && self.retries == 0 && self.learned_ceiling.is_none();
+            let stable = self
+                .released
+                .take()
+                .map_or(stable, |(cap, _)| stable.min(cap));
             self.learned_ceiling = Some(self.learned_ceiling.map_or(stable, |c| c.min(stable)));
         }
     }
 
-    /// The sender recomputes the original route and failed-rate bounds on
-    /// its next frame. Releasing this one bound never raises the rate itself.
-    pub(super) fn retry_after_clean(&mut self, current: u64) {
-        if self.retry_repair && self.learned_ceiling == Some(current) {
+    fn retry_interval(&self) -> std::time::Duration {
+        let minutes = match self.retries {
+            0 if self.retry_repair => 1,
+            0 => 5,
+            1 => 15,
+            2 => 30,
+            _ => 60,
+        };
+        std::time::Duration::from_secs(minutes * 60)
+    }
+
+    /// The next frame recomputes the original route and failed-rate bounds.
+    /// A step can pass on small pictures without proving a higher port speed.
+    pub(super) fn retry_after_clean(
+        &mut self,
+        current: u64,
+        now: std::time::Instant,
+        clean: std::time::Duration,
+    ) {
+        if self.at_learned_limit(current) && clean >= self.retry_interval() {
             self.learned_ceiling = None;
-            self.retried = true;
+            self.retries = self.retries.saturating_add(1);
             self.retry_repair = false;
+            self.released = Some((current, now + self.retry_interval()));
         }
+    }
+
+    /// The wire floor may have risen above the learned limit.
+    pub(super) fn at_learned_limit(&self, current: u64) -> bool {
+        self.learned_ceiling().is_some_and(|limit| current >= limit)
+    }
+
+    pub(super) fn limit_failed(
+        &mut self,
+        now: std::time::Instant,
+        current: u64,
+        loss: bool,
+        failed_picture: bool,
+    ) -> bool {
+        // A tiny picture can pass a probe that the next scene change
+        // overflows. Two failures within a minute warrant a smaller limit.
+        // Two 7/8 steps keep at least 49/64 of the original learned pace.
+        if failed_picture && self.learned_ceiling == Some(current) && self.retreats < 2 {
+            let recent = self.last_failure.replace(now).is_some_and(|at| {
+                now.saturating_duration_since(at) <= std::time::Duration::from_secs(60)
+            });
+            if recent {
+                self.retreats += 1;
+                self.learned_ceiling = Some(current - current / 8);
+                return true;
+            }
+        }
+        let Some((limit, until)) = self.released else {
+            return false;
+        };
+        if now >= until {
+            self.released = None;
+            self.retreats = 0;
+            self.last_failure = None;
+        } else if loss && current > limit {
+            self.learned_ceiling = Some(limit);
+            self.released = None;
+            return true;
+        }
+        false
     }
 
     pub(super) fn packet_loss_rate(&mut self, old: u64, floor: u64, ceiling: u64) -> u64 {
         self.retry_repair = false;
         let (num, den) = self.config.packet_loss_cut;
-        let next = (old.saturating_mul(num) / den).clamp(floor, ceiling);
+        let next = (old.saturating_mul(num) / den).clamp(floor, self.cap_ceiling(ceiling, floor));
         if self.config.lock_on_packet_loss {
             self.learned_ceiling = Some(self.learned_ceiling.map_or(next, |c| c.min(next)));
         }
@@ -216,7 +287,6 @@ impl PostLoss {
         self.fec_percent >= self.config.min_probe_fec_percent
     }
 
-    #[cfg(test)]
     pub(super) fn learned_ceiling(&self) -> Option<u64> {
         self.learned_ceiling
     }

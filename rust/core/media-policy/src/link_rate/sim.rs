@@ -138,6 +138,7 @@ pub struct Report {
 }
 
 enum Feedback {
+    Seen(u32),
     Status(Status),
 }
 
@@ -157,6 +158,8 @@ pub struct Sim {
     pub queue_log: Vec<(f64, f64)>,
     pub keyframe_requests: bool,
     pub client_pings: bool,
+    /// An older Wi-Fi client keeps the heartbeat but sends no frame number.
+    pub progress_pings: bool,
     /// The lowest bitrate the simulated encoder produces, however low it is
     /// asked (H.264 on AMD stops near 14 Mbps on noise).
     pub encoder_min_kbps: u32,
@@ -175,6 +178,7 @@ pub struct Sim {
     applied: [u32; 2],
     noise: Rng,
     inbox: Vec<(f64, Feedback)>,
+    latest: u32,
 }
 
 impl Sim {
@@ -182,6 +186,7 @@ impl Sim {
         let base = Instant::now();
         let stream = Negotiated {
             bitrate_kbps: negotiated_kbps,
+            client_wireless: true,
             ..Default::default()
         };
         Self {
@@ -196,6 +201,7 @@ impl Sim {
             queue_log: Vec::new(),
             keyframe_requests: false,
             client_pings: true,
+            progress_pings: true,
             encoder_min_kbps: 0,
             pyrowave: false,
             fill: (0.5, 0.2),
@@ -205,6 +211,7 @@ impl Sim {
             applied: [negotiated_kbps; 2],
             noise: Rng::new(99),
             inbox: Vec::new(),
+            latest: 0,
         }
     }
 
@@ -348,6 +355,7 @@ impl Sim {
             self.at(t),
         );
         let (mut n, mut last_arrival, mut complete) = (0usize, t, true);
+        let mut first_arrival = None;
         let mut arrived = 0u32;
         let blocks = layout.len() as u8;
         for (block, &(data, parity)) in layout.iter().enumerate() {
@@ -356,6 +364,7 @@ impl Sim {
                 let when = t + n as f64 / packets as f64 * self.spread * PERIOD.as_secs_f64();
                 n += 1;
                 if let Some(arrival) = self.link.offer(when, DATAGRAM as f64) {
+                    first_arrival.get_or_insert(arrival);
                     last_arrival = last_arrival.max(arrival);
                     if i < data {
                         got_data += 1;
@@ -391,6 +400,13 @@ impl Sim {
                 }
             }
         }
+        if self.progress_pings
+            && !self.pyrowave
+            && let Some(first) = first_arrival
+        {
+            self.inbox
+                .push((first + self.feedback, Feedback::Seen(index)));
+        }
         self.frames.push(Frame {
             at: t,
             kbps,
@@ -409,7 +425,13 @@ impl Sim {
                 i += 1;
                 continue;
             }
-            let (_, Feedback::Status(status)) = self.inbox.remove(i);
+            let status = match self.inbox.remove(i).1 {
+                Feedback::Seen(frame) => {
+                    self.latest = self.latest.max(frame);
+                    continue;
+                }
+                Feedback::Status(status) => status,
+            };
             self.lr.on_status(&status, now);
             if self.lr.frame_lost(&status) {
                 if self.keyframe_requests {
@@ -444,7 +466,10 @@ impl Sim {
                 self.queue_log.push((t, self.link.queue_delay(t) * 1000.));
             }
             if self.client_pings && k % 100 == 0 {
-                self.lr.on_ping(now, &[4, 0, 0, 0, 0, 0, 0, 0]);
+                self.lr.on_ping(
+                    now,
+                    &rubylight_protocol::control::progress_ping(self.latest),
+                );
             }
             if k % 8 == 0 {
                 if let Some(kbps) =

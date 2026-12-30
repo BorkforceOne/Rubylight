@@ -243,6 +243,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PyroWaveCriticalFecPercentage", Reading::Read),
     ("PyroWaveMinParityShards", Reading::Read),
     ("Packed444Modes", Reading::Read),
+    ("AutoRateCheckVersion", Reading::Read),
     ("MaxVideoPacket", Reading::Read),
     ("HdrFormats", Reading::Read),
     ("FecControlVersion", Reading::Read),
@@ -395,6 +396,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::SecondScreen => Supported,
         // `frame_warp` is on by default.
         Feature::FrameWarp => Supported,
+        // Offered while the host may lower the bitrate on a busy link, which is on by default.
+        Feature::AutoRateCheck => Supported,
         // Always listed; a stream gets it only when its launch asks (`rlMotionCover`).
         Feature::MotionCover => Supported,
         // Always listed; a stream gets it only when its launch asks (`rlInputRepeat`).

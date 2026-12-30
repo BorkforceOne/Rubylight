@@ -4,12 +4,12 @@
 //! client reports back, a periodic `tick` returns the encoder bitrate to use,
 //! and every instant is passed in, so tests are deterministic.
 //!
-//! It acts only on loss that FEC cannot absorb (see the `*_FRAMES`, `LOSS_*`
+//! It acts on loss that FEC cannot absorb (see the `*_FRAMES`, `LOSS_*`
 //! and `KEYFRAME_REQUESTS` constants). On a healthy link it never returns a
 //! target and never touches pacing, so the stream takes exactly the path it
-//! takes without it. The one delay signal, a standing queue (see
-//! [`QUEUE_MARGIN`]), is a lossless queue held for seconds, which no loss
-//! evidence can show. After a cut it ignores reports
+//! takes without it. A standing queue (see [`QUEUE_MARGIN`]) can precede
+//! loss by seconds. On Wi-Fi, a client that reports video progress in its
+//! pings lets us confirm a growing queue sooner. After a cut it ignores reports
 //! for frames sent before the cut took effect (the [`Fence`]); the opt-in
 //! `adaptive_bitrate` controller lacks this, and on the 2026-10-23 link-speed
 //! runs it cut once a second (179 to 24.7 Mbps in 9 s on a link that carries
@@ -111,6 +111,7 @@ use rubylight_wire::fec_status::Status;
 mod cut;
 mod ingest;
 mod probe;
+mod progress;
 mod signal;
 mod types;
 
@@ -240,6 +241,7 @@ pub struct LinkRate {
     /// request (see [`Self::on_invalidation`]).
     incident: Option<(u64, Instant)>,
     last_ping: Option<Instant>,
+    progress: Option<progress::Progress>,
     minimum_rtt: Option<Duration>,
     /// A small RTT shift that persists while the stream is held below its request.
     flat_rtt: Option<signal::FlatRtt>,
@@ -376,6 +378,7 @@ impl LinkRate {
             pyrowave_no_room: false,
             incident: None,
             last_ping: None,
+            progress: None,
             minimum_rtt: None,
             flat_rtt: None,
             rtt_floor: crate::rtt_floor::RttFloor::new(QUEUE_FLOOR_WINDOW, FLOOR_BUCKETS),
@@ -446,6 +449,9 @@ impl LinkRate {
         this.own_floor_kbps = this.floor_kbps;
         this.ceiling_kbps = ceiling;
         this.records = pyrowave && stream.pyrowave_records;
+        if stream.client_wireless && !pyrowave {
+            this.progress = Some(progress::Progress::default());
+        }
         // A client that announced FEC status reports every frame it lost, so
         // its keyframe requests are no loss evidence from the first frame on,
         // as `KeyframeLoss` already treats them (it calls such a client's
