@@ -371,17 +371,29 @@ export function withHostGates(values: Record<string, ConfigValue>, metadata: Met
   return values;
 }
 
+/** The PCI vendor of the card each maker's encoder runs on. */
+const ENCODER_CARD: Readonly<Record<string, number>> = { amf: 0x1002, nvenc: 0x10de, qsv: 0x8086 };
+
+/** Whether this PC may have the card `encoder` needs; so it may while the host lists no cards. */
+export function cardFor(encoder: 'amf' | 'nvenc' | 'qsv', metadata: Metadata | null | undefined): boolean {
+  return !metadata?.gpus?.length || metadata.gpus.some((gpu) => gpu.vendor === ENCODER_CARD[encoder]);
+}
+
 /**
  * The setting with only the choices this PC can run: Direct driver push needs a Windows that loads the
- * virtual display driver, AMD Direct Capture a Radeon. What is chosen stays listed, and so does
- * everything while the host does not say.
+ * virtual display driver, AMD Direct Capture a Radeon, and each maker's encoder a card of theirs. What
+ * is chosen stays listed, and so does everything while the host does not say.
  */
 export function offeredHere(setting: Setting, value: unknown, metadata: Metadata | null | undefined, linux = posixHost): Setting {
   const { control } = setting;
-  if (setting.key !== 'capture' || control.kind !== 'select' || linux) return setting;
+  if (control.kind !== 'select') return setting;
   const left: string[] = [];
-  if (metadata?.features?.virtual_display_os === false) left.push('idd-push');
-  if (metadata?.gpus?.length && !metadata.gpus.some((gpu) => gpu.vendor === 0x1002)) left.push('amd');
+  if (setting.key === 'encoder') {
+    for (const encoder of ['amf', 'nvenc', 'qsv'] as const) if (!cardFor(encoder, metadata)) left.push(encoder);
+  } else if (setting.key === 'capture' && !linux) {
+    if (metadata?.features?.virtual_display_os === false) left.push('idd-push');
+    if (!cardFor('amf', metadata)) left.push('amd');
+  }
   const options = control.options.filter((option) => !left.includes(option.value) || option.value === value);
   return options.length === control.options.length ? setting : { ...setting, control: { ...control, options } };
 }

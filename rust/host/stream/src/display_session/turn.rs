@@ -96,13 +96,36 @@ pub(super) fn adjust_physical(
 }
 
 /// How a stream's own display follows a stream that turns between portrait
-/// and landscape (`dd_rotation_option = auto`).
+/// and landscape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Follow {
-    /// Its virtual display changes shape.
+    /// Its virtual display changes shape (`dd_rotation_option = auto`).
     Virtual,
-    /// Its physical display turns.
+    /// Its virtual display leaves portrait when the stream turns to landscape, and never
+    /// goes back: a new shape can throw a running game out of full screen.
+    VirtualToLandscape,
+    /// Its physical display turns (`dd_rotation_option = auto`).
     Physical,
+}
+
+/// How a stream's display follows its turns under `option`: not at all where the stream is not
+/// `alone` on it. `free_virtual` tells whether only the device decides a virtual display's size.
+pub(super) fn plan_follow(
+    option: butterpollo_config::config::DisplayAdjust,
+    alone: bool,
+    virtual_mode: bool,
+    free_virtual: impl FnOnce() -> bool,
+) -> Option<Follow> {
+    use butterpollo_config::config::DisplayAdjust;
+    match option {
+        _ if !alone => None,
+        DisplayAdjust::Auto if virtual_mode => Some(Follow::Virtual),
+        DisplayAdjust::Auto => Some(Follow::Physical),
+        DisplayAdjust::Disabled if virtual_mode && free_virtual() => {
+            Some(Follow::VirtualToLandscape)
+        }
+        DisplayAdjust::Disabled | DisplayAdjust::Manual => None,
+    }
 }
 
 /// What following a turned stream needs of the display lease, so tests can
@@ -148,6 +171,17 @@ pub(super) fn follow_turn(
             }
             lease.reshape_virtual(shaped.0, shaped.1)?;
             Ok(Some(shaped))
+        }
+        Follow::VirtualToLandscape => {
+            // A display that is shared by now, or not at the stream's size, keeps its shape.
+            let Some((width, height)) = lease.virtual_size() else {
+                return Ok(None);
+            };
+            if to.0 <= to.1 || width >= height {
+                return Ok(None);
+            }
+            lease.reshape_virtual(height, width)?;
+            Ok(Some((height, width)))
         }
         Follow::Physical => {
             let (current, desktop) =

@@ -10,8 +10,8 @@ use super::scale::{
     holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, render_scales,
     scale_setup, set_up_scale, stream_profile, virtual_display_size,
 };
-use super::screen_change::admitted;
-use super::turn::{Follow, PhysicalTurn, adjust_physical, plan_physical_turn};
+use super::screen_change::{admitted, free_size};
+use super::turn::{PhysicalTurn, adjust_physical, plan_follow, plan_physical_turn};
 use super::virtual_dd::{
     VirtualSelection, acquire_and_verify_layout, display_output_override, remembered_resolution,
     resolve_virtual_identity, select_virtual_mode, should_skip_hotplug_settle,
@@ -475,16 +475,11 @@ impl Prepared {
             None
         };
         let physical = !virtual_mode && retained.is_none();
-        let follow = (config.dd_rotation_option()
-            == butterpollo_config::config::DisplayAdjust::Auto
-            && retained.is_none()
-            && !joined_any
-            && !keeps_physical)
-            .then_some(if virtual_mode {
-                Follow::Virtual
-            } else {
-                Follow::Physical
-            });
+        let alone = retained.is_none() && !joined_any && !keeps_physical;
+        let follow = plan_follow(config.dd_rotation_option(), alone, virtual_mode, || {
+            // A foldable's two screens have a path of their own.
+            !shares && screens.is_none() && free_size(launch, app.as_ref(), config, (width, height))
+        });
         let turn = if physical && !keeps_physical {
             plan_physical_turn(
                 config,
@@ -762,6 +757,7 @@ impl Prepared {
                 in_force,
             ),
             client_display,
+            launch_options: super::lifecycle::display_options(launch),
             virtual_layout: virtual_layout.then(|| layout.selection.to_owned()),
             inherited_layout: virtual_layout
                 .then(|| inherited_layout(config, app.as_ref()).to_owned()),

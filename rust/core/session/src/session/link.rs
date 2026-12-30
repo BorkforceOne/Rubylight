@@ -146,6 +146,32 @@ impl<P, A> Session<P, A> {
         self.tick_link_rate(Instant::now(), Duration::ZERO);
     }
 
+    /// The host's limit moved during the stream. One above the bitrate in use
+    /// only moves the ceiling: what the controllers learned about the network
+    /// still holds, and a stream they hold lower goes on from there. False,
+    /// with nothing changed, for a lower limit or none, which start the
+    /// controllers again ([`Self::rebuild_link_rate`]).
+    pub fn move_bitrate_ceiling(&self, stream: &Negotiated, maximum_kbps: u32) -> bool {
+        let mut link = self.link_rate.lock().unwrap();
+        let mut congestion = self.congestion.lock().unwrap();
+        if maximum_kbps <= self.bitrate.load(Ordering::Acquire) {
+            return false;
+        }
+        self.bitrate.set_maximum(maximum_kbps);
+        let full = self.bitrate.full();
+        link.rate
+            .move_ceiling(stream, maximum_kbps, self.fec_percent());
+        link.restore = link.restore.map(|_| full);
+        congestion.move_ceiling(stream, maximum_kbps, full);
+        if self.fec_split_full.load(Ordering::Acquire) != 0 {
+            self.fec_split_full.store(full, Ordering::Release);
+        }
+        if link.restore.is_none() && congestion.limited_from().is_none() {
+            self.link_notices.note_full(full);
+        }
+        true
+    }
+
     fn reset_link_rate(
         &self,
         stream: &Negotiated,
@@ -154,18 +180,19 @@ impl<P, A> Session<P, A> {
         same_path: bool,
     ) {
         let mut link = self.link_rate.lock().unwrap();
+        let moved_cap = self.bitrate.set_maximum(maximum_kbps);
         // Before the bitrate from before the cut: see `store_limited`.
         self.fec_split_full.store(0, Ordering::Release);
-        if let Some(kbps) = link.restore.take() {
-            self.bitrate.store(kbps, Ordering::Release);
-        }
+        let mut limited = link.restore.take().is_some();
         {
             // Congestion control's limit goes too; `rebuild_congestion` starts it again.
             let mut congestion = self.congestion.lock().unwrap();
-            if let Some(kbps) = congestion.take_restore() {
-                self.bitrate.store(kbps, Ordering::Release);
-            }
+            limited |= congestion.take_restore().is_some();
             congestion.link_wanted = None;
+        }
+        // Not the bitrate from before the cut: under a cap that was the cap's.
+        if limited || moved_cap {
+            self.bitrate.lift_limit();
         }
         self.rate_changes.forget_lowest();
         // Mode changes and rollbacks can still carry the original ANNOUNCE hint.

@@ -429,10 +429,9 @@ fn a_saved_phone_display_never_owns_a_second_game_on_the_pc() {
     assert!(h.session_facts().retained.is_empty());
     assert!(h.with_session(|machine, _, _| machine.owner().is_none()));
     h.stop_app(AppStop::WebUi);
-    assert_eq!(
-        h.session_facts().retained,
-        std::collections::BTreeSet::from(["phone".into()])
-    );
+    // A normal return remains paused. Reconnecting prepares a fresh display.
+    assert!(h.session_facts().retained.is_empty());
+    assert!(h.quick_suspend.suspended());
     resume_for(h, "test cleanup");
 }
 
@@ -862,6 +861,45 @@ fn an_unanswered_or_failed_offer_restores_the_original_pause() {
     }
 }
 
+/// The second game ran but its stream never came. The first one goes on with the
+/// sound route it had, and gets none if it played on the PC.
+#[test]
+fn a_late_failure_leaves_the_first_games_sound_where_it_was() {
+    use butterpollo_win_io::audio_route::Route;
+    use std::sync::Arc;
+    for (routed, quit) in [(true, false), (true, true), (false, false)] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let _turn = h.transition().unwrap();
+        let original = initially_paused(&f);
+        let route = || Some(Arc::new(Route::detached(&h.directory)));
+        if routed {
+            *h.app_audio.lock().unwrap() = route();
+        }
+        let launch = tentative_game(&f, &original);
+        if !routed {
+            // The second launch made one.
+            *h.app_audio.lock().unwrap() = route();
+        }
+        let cancelled = h.sessions.lock().unwrap().request_stop(Some(&launch.id));
+        assert_eq!(cancelled.len(), 1);
+        if quit {
+            h.stop_app(AppStop::WebUi);
+        } else {
+            assert!(rollback_unconnected(h));
+        }
+        assert_eq!(
+            h.current_app.lock().unwrap().as_ref().unwrap().generation,
+            original
+        );
+        assert_eq!(h.app_audio.lock().unwrap().is_some(), routed);
+        // An ordinary end of the first game still gives the sound back.
+        resume_for(h, "test cleanup");
+        h.stop_app(AppStop::WebUi);
+        assert!(h.app_audio.lock().unwrap().is_none());
+    }
+}
+
 #[test]
 fn a_delivered_or_superseded_offer_can_never_roll_back_a_new_game() {
     for how in ["picture sent", "superseded", "replaced"] {
@@ -905,6 +943,129 @@ fn a_delivered_or_superseded_offer_can_never_roll_back_a_new_game() {
             h.current_app.lock().unwrap().as_ref().unwrap().generation,
             original
         );
+        resume_for(h, "test cleanup");
+    }
+}
+
+#[test]
+fn local_commit_releases_the_paused_games_speakers_and_layout() {
+    use butterpollo_win_io::audio_route::Route;
+    use std::sync::Arc;
+    let f = Fixture::new();
+    let h = &f.host;
+    let generation = initially_paused(&f);
+    let _turn = h.transition().unwrap();
+    let display = crate::display_session::tests::retained_display(h, &h.config.read().unwrap());
+    let old = Arc::downgrade(&display);
+    h.app_display
+        .lock()
+        .unwrap()
+        .insert("phone".into(), (display, None));
+    *h.app_audio.lock().unwrap() = Some(Arc::new(Route::detached(&h.directory)));
+    // A failed console launch returns the exact same leases.
+    drop(Switch::park(h, &generation, "the console".into()).unwrap());
+    assert!(h.app_audio.lock().unwrap().is_some());
+    assert!(Arc::ptr_eq(
+        &old.upgrade().unwrap(),
+        &h.app_display.lock().unwrap()["phone"].0
+    ));
+    let switch = Switch::park(h, &generation, "the console".into()).unwrap();
+    *h.current_app.lock().unwrap() =
+        Some(RunningApp::with_environment(&App::desktop(), Default::default()).unwrap());
+    switch.commit();
+    assert!(h.app_audio.lock().unwrap().is_none());
+    assert!(old.upgrade().is_none());
+    h.stop_app(AppStop::WebUi);
+    resume_for(h, "test cleanup");
+}
+
+#[test]
+fn same_device_can_own_a_new_display_before_the_next_stream_starts() {
+    use std::sync::Arc;
+    let f = Fixture::new();
+    let h = &f.host;
+    let generation = initially_paused(&f);
+    let _turn = h.transition().unwrap();
+    let display = crate::display_session::tests::retained_display(h, &h.config.read().unwrap());
+    let old = Arc::downgrade(&display);
+    h.app_display
+        .lock()
+        .unwrap()
+        .insert("phone".into(), (display, None));
+    let attempt = Switch::park(h, &generation, "Phone".into()).unwrap();
+    attempt.prepare_stream(h);
+    assert!(
+        old.upgrade().is_none(),
+        "the second game would join the old screen"
+    );
+    drop(attempt);
+    assert_eq!(
+        h.current_app.lock().unwrap().as_ref().unwrap().generation,
+        generation
+    );
+    assert!(h.quick_suspend.suspended());
+    resume_for(h, "test cleanup");
+}
+
+/// Windows moves a window off a monitor that goes, and the display's own
+/// teardown no longer finds the paused game. The place is saved before that,
+/// for a streamed and a local second game.
+#[cfg(windows)]
+#[test]
+fn the_first_games_window_place_is_saved_before_its_display_goes() {
+    use butterpollo_win_io::window_placement::Displaced;
+    use std::sync::Arc;
+    for streamed in [true, false] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let generation = initially_paused(&f);
+        let _turn = h.transition().unwrap();
+        let me = std::process::id();
+        let started = butterpollo_win_io::process::usage(me).unwrap().started;
+        {
+            let mut current = h.current_app.lock().unwrap();
+            let game = current.as_mut().unwrap();
+            game.set_game_for_test([(me, started)].into());
+            game.display = Some("phone's display".into());
+        }
+        let display = crate::display_session::test_support::retained_virtual(
+            h,
+            &h.config.read().unwrap(),
+            "phone's display",
+        );
+        let alive = Arc::downgrade(&display);
+        h.app_display
+            .lock()
+            .unwrap()
+            .insert("phone".into(), (display, None));
+        let attempt = Switch::park(h, &generation, "Phone".into()).unwrap();
+        let host = h.clone();
+        let seen = alive.clone();
+        crate::display_session::game_windows::CAPTURE.set(Some(Box::new(move |pids, output| {
+            assert!(pids.contains(&me));
+            assert_eq!(output, "output of phone's display");
+            assert!(seen.upgrade().is_some(), "Windows already moved the window");
+            assert!(host.quick_suspend.parked.try_lock().is_ok());
+            Some(Displaced::default())
+        })));
+        if streamed {
+            attempt.prepare_stream(h);
+            drop(attempt);
+        } else {
+            *h.current_app.lock().unwrap() =
+                Some(RunningApp::with_environment(&App::desktop(), Default::default()).unwrap());
+            attempt.commit();
+            h.stop_app(AppStop::WebUi);
+        }
+        assert!(alive.upgrade().is_none());
+        let mut current = h.current_app.lock().unwrap();
+        let game = current.as_mut().unwrap();
+        assert_eq!(game.generation, generation);
+        let (identity, _) = game.displaced.take().expect("the place was not saved");
+        assert_eq!(identity, "phone's display");
+        // The test's own process must not be closed with the game.
+        game.set_game_for_test(Default::default());
+        drop(current);
         resume_for(h, "test cleanup");
     }
 }

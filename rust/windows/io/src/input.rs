@@ -355,9 +355,20 @@ impl Injector {
         }
         Dispatch(self).release_keyboard_mouse()
     }
+    /// Let go of everything held. A paste still being typed finishes first.
     pub fn release_all(&mut self) {
         if let Some(worker) = &self.desktop {
             worker.update(Injector::release_keyboard_mouse);
+            self.input.release_gamepads();
+            return;
+        }
+        Dispatch(self).release_all()
+    }
+    /// [`Self::release_all`] for a device that may not control the PC any more,
+    /// or a paused game: what still waits is dropped too.
+    pub fn revoke_all(&mut self) {
+        if self.desktop.is_some() {
+            self.release_for_handoff(true);
             self.input.release_gamepads();
             return;
         }
@@ -438,7 +449,8 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         if self.desktop.is_some() {
-            // The sender closes on drop. This half never held a desktop control.
+            // A disconnect can give another peer the very next click.
+            self.release_for_handoff(true);
             return;
         }
         if let Err(error) = Dispatch(&mut *self).release_pointers() {

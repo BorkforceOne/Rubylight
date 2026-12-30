@@ -154,6 +154,8 @@ impl ExecutionGuard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitrateFaultSnapshot {
     pub bitrate_kbps: u32,
+    /// What the stream was asked to run at, where a controller held it lower.
+    pub requested_kbps: u32,
     pub applied_cap_kbps: u32,
     pub fec_split_launch: u32,
     pub fec_split_full: u32,
@@ -6381,6 +6383,7 @@ mod tests {
         );
         let sample_snap = BitrateFaultSnapshot {
             bitrate_kbps: 20_000,
+            requested_kbps: 20_000,
             applied_cap_kbps: 8_000,
             fec_split_launch: 20,
             fec_split_full: 0,

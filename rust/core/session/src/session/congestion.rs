@@ -3,6 +3,69 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, Weak};
 
+/// The host ceiling applies even when the device, WebRTC or a diagnostic
+/// owns bitrate. What was asked for is kept apart from what a controller
+/// holds the stream at, so lifting a cap gives the full rate back even after
+/// a network dip under it.
+pub struct Bitrate {
+    requested: AtomicU32,
+    target: AtomicU32,
+    ceiling: AtomicU32,
+}
+
+/// What Stream Doctor's step-down left, for its undo: also the rates a host
+/// ceiling hid, which lifting it brings back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftBitrate {
+    pub target_kbps: u32,
+    pub requested_kbps: u32,
+    /// The launch's FEC share inside them.
+    pub launch_share: u32,
+}
+
+impl Bitrate {
+    pub(super) fn new(target: u32) -> Self {
+        Self {
+            requested: AtomicU32::new(target),
+            target: AtomicU32::new(target),
+            ceiling: AtomicU32::new(u32::MAX),
+        }
+    }
+
+    /// Whether the ceiling changed.
+    pub(super) fn set_maximum(&self, kbps: u32) -> bool {
+        let ceiling = if kbps == 0 { u32::MAX } else { kbps };
+        self.ceiling.swap(ceiling, Ordering::AcqRel) != ceiling
+    }
+
+    pub fn load(&self, order: Ordering) -> u32 {
+        self.target.load(order).min(self.ceiling.load(order))
+    }
+
+    /// The bitrate the stream is asked to run at.
+    pub fn store(&self, kbps: u32, order: Ordering) {
+        self.requested.store(kbps, order);
+        self.target.store(kbps, order);
+    }
+
+    /// What was asked for, under the ceiling.
+    pub(super) fn full(&self) -> u32 {
+        self.requested
+            .load(Ordering::Acquire)
+            .min(self.ceiling.load(Ordering::Acquire))
+    }
+
+    /// A controller's bitrate: what was asked for stays known.
+    pub(super) fn limit(&self, kbps: u32) {
+        self.target.store(kbps, Ordering::Release);
+    }
+
+    /// Back to what was asked for.
+    pub(super) fn lift_limit(&self) {
+        self.limit(self.requested.load(Ordering::Acquire));
+    }
+}
+
 type ClientBitrateRevMap =
     HashMap<usize, (Weak<butterpollo_input_policy::couch_menu::Shared>, u64)>;
 
@@ -58,6 +121,20 @@ impl<P, A> Session<P, A> {
     pub fn set_client_bitrate_from(&self, expected: u32, kbps: u32, launch_share: u32) -> bool {
         self.take_client_bitrate_if(Some(expected), kbps, launch_share)
     }
+    /// What a step-down is about to leave, for [`Self::undo_client_bitrate_from`].
+    pub fn left_bitrate(&self) -> LeftBitrate {
+        let _link = self.link_rate.lock().unwrap();
+        LeftBitrate {
+            target_kbps: self.bitrate.target.load(Ordering::Acquire),
+            requested_kbps: self.bitrate.requested.load(Ordering::Acquire),
+            launch_share: self.fec_split_launch.load(Ordering::Acquire),
+        }
+    }
+    /// The undo of [`Self::set_client_bitrate_from`]: back to `left`, under
+    /// the same check.
+    pub fn undo_client_bitrate_from(&self, expected: u32, left: LeftBitrate) -> bool {
+        self.take_bitrate_if(Some(expected), left)
+    }
     /// `launch_share` is the FEC share of the launch's that is inside `kbps`.
     fn take_client_bitrate(&self, kbps: u32, launch_share: u32) {
         self.take_client_bitrate_if(None, kbps, launch_share);
@@ -92,6 +169,17 @@ impl<P, A> Session<P, A> {
     }
 
     fn take_client_bitrate_if(&self, expected: Option<u32>, kbps: u32, launch_share: u32) -> bool {
+        self.take_bitrate_if(
+            expected,
+            LeftBitrate {
+                target_kbps: kbps,
+                requested_kbps: kbps,
+                launch_share,
+            },
+        )
+    }
+
+    fn take_bitrate_if(&self, expected: Option<u32>, to: LeftBitrate) -> bool {
         {
             // The link controller's own writes take this lock too, so none
             // lands after the client's value.
@@ -112,14 +200,19 @@ impl<P, A> Session<P, A> {
             // gets too little: never a cut's bitrate unsplit, nor (with its second look at
             // the share) a bitrate with a share put back that is not inside it.
             self.fec_split_full.store(0, Ordering::Release);
-            if launch_share == 0 {
+            if to.launch_share == 0 {
                 self.fec_split_launch.store(0, Ordering::Release);
             }
-            self.bitrate.store(kbps, Ordering::Release);
-            self.fec_split_launch.store(launch_share, Ordering::Release);
+            self.bitrate.limit(to.target_kbps);
+            self.bitrate
+                .requested
+                .store(to.requested_kbps, Ordering::Release);
+            self.fec_split_launch
+                .store(to.launch_share, Ordering::Release);
         }
         self.launch.warnings.clear(LINK_WARNING);
-        self.link_notices.note_full(kbps);
+        self.link_notices
+            .note_full(self.bitrate.load(Ordering::Acquire));
         true
     }
     /// Applies a temporary diagnostic bandwidth cap (`dev_fault_inject`) without
@@ -134,7 +227,8 @@ impl<P, A> Session<P, A> {
         let _link = self.link_rate.lock().unwrap();
         let congestion = self.congestion.lock().unwrap();
         let snapshot = crate::mcp_bridge::BitrateFaultSnapshot {
-            bitrate_kbps: self.bitrate.load(Ordering::Acquire),
+            bitrate_kbps: self.bitrate.target.load(Ordering::Acquire),
+            requested_kbps: self.bitrate.requested.load(Ordering::Acquire),
             applied_cap_kbps: cap_kbps,
             fec_split_launch: self.fec_split_launch.load(Ordering::Acquire),
             fec_split_full: self.fec_split_full.load(Ordering::Acquire),
@@ -165,13 +259,14 @@ impl<P, A> Session<P, A> {
         let congestion = self.congestion.lock().unwrap();
         let current_rev = self.client_bitrate_rev();
         let still_ours = current_rev == snapshot.client_bitrate_rev
-            && self.bitrate.load(Ordering::Acquire) == snapshot.applied_cap_kbps
+            && self.bitrate.target.load(Ordering::Acquire) == snapshot.applied_cap_kbps
             && self.fec_split_launch.load(Ordering::Acquire) == 0
             && self.fec_split_full.load(Ordering::Acquire) == 0
             && (!snapshot.congestion_active || congestion.active());
         if !still_ours {
             *snapshot = crate::mcp_bridge::BitrateFaultSnapshot {
-                bitrate_kbps: self.bitrate.load(Ordering::Acquire),
+                bitrate_kbps: self.bitrate.target.load(Ordering::Acquire),
+                requested_kbps: self.bitrate.requested.load(Ordering::Acquire),
                 applied_cap_kbps: cap_kbps,
                 fec_split_launch: self.fec_split_launch.load(Ordering::Acquire),
                 fec_split_full: self.fec_split_full.load(Ordering::Acquire),
@@ -206,7 +301,7 @@ impl<P, A> Session<P, A> {
         let _link = self.link_rate.lock().unwrap();
         let congestion = self.congestion.lock().unwrap();
         if self.client_bitrate_rev() != snapshot.client_bitrate_rev
-            || self.bitrate.load(Ordering::Acquire) != snapshot.applied_cap_kbps
+            || self.bitrate.target.load(Ordering::Acquire) != snapshot.applied_cap_kbps
             || self.fec_split_launch.load(Ordering::Acquire) != 0
             || self.fec_split_full.load(Ordering::Acquire) != 0
             || (snapshot.congestion_active && !congestion.active())
@@ -219,7 +314,9 @@ impl<P, A> Session<P, A> {
         if snapshot.fec_split_launch == 0 {
             self.fec_split_launch.store(0, Ordering::Release);
         }
-        self.bitrate.store(snapshot.bitrate_kbps, Ordering::Release);
+        self.bitrate
+            .store(snapshot.requested_kbps, Ordering::Release);
+        self.bitrate.limit(snapshot.bitrate_kbps);
         self.fec_split_launch
             .store(snapshot.fec_split_launch, Ordering::Release);
         self.fec_split_full
@@ -245,8 +342,10 @@ impl<P, A> Session<P, A> {
         } else {
             target_kbps
         };
-        let previous = self.bitrate.swap(capped, Ordering::AcqRel);
-        (previous != capped).then_some((previous, capped))
+        let previous = self.bitrate.load(Ordering::Acquire);
+        self.bitrate.store(capped, Ordering::Release);
+        let applied = self.bitrate.load(Ordering::Acquire);
+        (previous != applied).then_some((previous, applied))
     }
     /// The bitrate pictures are paced for: the stream's, or the encoder's lowest where that is more.
     pub fn paced_bitrate(&self) -> u32 {

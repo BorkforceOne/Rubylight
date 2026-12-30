@@ -3300,7 +3300,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Вы на другом устройстве? Откройте эту страницу на самом ПК: первую учётную запись можно создать только там.",
 "On arrival (lowest latency)": "По поступлении (минимальная задержка)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "«По поступлении» кодирует каждый кадр сразу, с минимальной задержкой. «Фиксированная сетка» кодирует по таймеру, что добавляет задержку.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "«По поступлении» всё равно ограничивает кодирование частотой кадров трансляции. Не действует в трансляциях с переменной частотой обновления (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "«По поступлении» всё равно ограничивает кодирование частотой кадров трансляции. Не действует в трансляциях с переменной частотой обновления (VRR). Применяется после переподключения.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "«Вкл.» закрывает игру, когда отключается последнее устройство (несохранённый прогресс может пропасть). «Выкл.» оставляет её запущенной, чтобы продолжить позже. Настройка хоста: <a>«Настройки › Игры»</a>.",
 "On device disconnect": "При отключении устройства",
 "On disconnect": "При отключении",

@@ -3300,7 +3300,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Używasz innego urządzenia? Otwórz tę stronę na samym komputerze: tylko tam można utworzyć pierwsze konto.",
 "On arrival (lowest latency)": "Od razu (najniższe opóźnienie)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "„Od razu” koduje każdą klatkę natychmiast, aby opóźnienie było najniższe. „Stały rytm” koduje według stałego zegara, co zwiększa opóźnienie.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "„Od razu” i tak ogranicza kodowanie do liczby klatek strumienia. Pomijane w strumieniach ze zmienną częstotliwością odświeżania (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "„Od razu” i tak ogranicza kodowanie do liczby klatek strumienia. Pomijane w strumieniach ze zmienną częstotliwością odświeżania (VRR). Aby zastosować, połącz się ponownie.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "„Wł.” zamyka tę grę, gdy rozłączy się ostatnie urządzenie (niezapisany postęp może przepaść). „Wył.” pozostawia ją uruchomioną, aby można było ją wznowić. Ustawienie komputera: <a>Ustawienia › Gry</a>.",
 "On device disconnect": "Po rozłączeniu urządzenia",
 "On disconnect": "Po rozłączeniu",

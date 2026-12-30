@@ -71,8 +71,8 @@ impl Desktop {
 }
 
 impl Injector {
-    /// Called only when another player takes the pointer or a guest loses
-    /// permission. Shared keyboard state survives a pointer-only transfer.
+    /// Revoke pending input before releasing held controls. Shared keyboard
+    /// state survives a pointer-only transfer.
     pub fn release_for_handoff(&mut self, keyboard: bool) {
         let release = if keyboard {
             Self::release_keyboard_mouse

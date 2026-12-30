@@ -882,6 +882,112 @@ fn recovery_tick(
     s.tick_link_rate(now, Duration::from_millis(rtt_ms))
 }
 
+/// Under a host cap of 5 Mbps the network dips once. Removing the cap while the
+/// stream is still held lower, after it recovered, or after Stream Doctor's step
+/// and its undo gives back the 20 Mbps the stream was asked for.
+#[test]
+fn lifting_a_host_cap_gives_the_full_bitrate_back_after_a_dip_under_it() {
+    let cap = |s: &Session, kbps, congestion| {
+        s.rebuild_link_rate(&s.config, true, kbps);
+        s.rebuild_congestion(&s.config, congestion, kbps, false);
+    };
+    for congestion in [false, true] {
+        for recovered in [false, true] {
+            for doctor in [false, true] {
+                let case = format!("congestion {congestion} recovered {recovered} doctor {doctor}");
+                let s = Session::new(
+                    launch("capped-dip", Role::Stream),
+                    Negotiated {
+                        bitrate_kbps: 20_000,
+                        configured_bitrate_kbps: 20_000,
+                        ..Default::default()
+                    },
+                );
+                let live = || s.bitrate.load(Ordering::Acquire);
+                s.configure_link_rate(true, 0);
+                s.configure_congestion(congestion, 0, false);
+                cap(&s, 5_000, congestion);
+                assert_eq!(live(), 5_000, "{case}");
+                let start = Instant::now();
+                s.record_control_ping(start, &[4, 0, 0, 0, 0, 0, 0, 0]);
+                for _ in 0..3 {
+                    s.link_request();
+                }
+                let (from, cut) = s.tick_link_rate(start, Duration::from_millis(3)).unwrap();
+                assert!(from == 5_000 && cut < 5_000, "{case}: {from} to {cut}");
+                if recovered {
+                    (8..120_000)
+                        .step_by(8)
+                        .find(|&ms| {
+                            recovery_tick(&s, start, ms, 3, true);
+                            live() == 5_000
+                        })
+                        .unwrap_or_else(|| panic!("{case}: no recovery"));
+                }
+                if doctor {
+                    let (before, left) = (live(), s.left_bitrate());
+                    assert!(s.set_client_bitrate_from(before, before * 4 / 5, 0));
+                    assert_eq!(live(), before * 4 / 5, "{case}");
+                    assert!(s.undo_client_bitrate_from(before * 4 / 5, left));
+                    assert_eq!(live(), before, "{case}");
+                }
+                cap(&s, 0, congestion);
+                assert_eq!(live(), 20_000, "{case}");
+            }
+        }
+    }
+}
+
+/// Weak Wi-Fi holds the stream lower. Another host limit above that must not send
+/// it back to the full rate, only to find the network's limit again.
+#[test]
+fn moving_a_host_cap_above_the_bitrate_in_use_keeps_what_was_learned() {
+    for congestion in [false, true] {
+        let s = Session::new(
+            launch("moved-cap", Role::Stream),
+            Negotiated {
+                bitrate_kbps: 100_000,
+                configured_bitrate_kbps: 100_000,
+                ..Default::default()
+            },
+        );
+        let live = || s.bitrate.load(Ordering::Acquire);
+        s.configure_link_rate(true, 95_000);
+        s.configure_congestion(congestion, 95_000, false);
+        assert_eq!(live(), 95_000);
+        let start = Instant::now();
+        s.record_control_ping(start, &[4, 0, 0, 0, 0, 0, 0, 0]);
+        for _ in 0..3 {
+            s.link_request();
+        }
+        let (_, cut) = s.tick_link_rate(start, Duration::from_millis(3)).unwrap();
+        assert!(cut < 90_000, "{cut}");
+        // At or below the bitrate in use, or without one, the controllers start again.
+        assert!(!s.move_bitrate_ceiling(&s.config, cut));
+        assert!(!s.move_bitrate_ceiling(&s.config, 0));
+        let learned = |s: &Session| {
+            let state = s.link_rate_snapshot();
+            (state["state"].clone(), state["steps_down"].clone())
+        };
+        let before = learned(&s);
+        assert!(s.move_bitrate_ceiling(&s.config, 90_000));
+        assert_eq!(live(), cut);
+        assert_eq!(learned(&s), before);
+        assert_eq!(s.link_rate_snapshot()["ceiling_kbps"], 90_000);
+        let mut highest = 0;
+        let full = (8..120_000).step_by(8).any(|ms| {
+            recovery_tick(&s, start, ms, 3, true);
+            highest = highest.max(live());
+            s.link_rate_snapshot()["state"] == "full"
+        });
+        assert!(full);
+        assert_eq!((highest, live()), (90_000, 90_000));
+        // Nothing holds it now: a higher limit counts at once.
+        assert!(s.move_bitrate_ceiling(&s.config, 98_000));
+        assert_eq!(live(), 98_000);
+    }
+}
+
 #[test]
 fn a_cap_on_the_final_probe_cannot_release_an_unsent_rate_when_feedback_expires() {
     use butterpollo_media_policy::congestion::ChangeKind;

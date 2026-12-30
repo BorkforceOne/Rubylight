@@ -4,6 +4,14 @@ use super::*;
 /// No `max_bitrate` and a codec that takes any rate.
 const OPEN: u32 = u32::MAX;
 
+fn left(kbps: u32, launch_share: u32) -> LeftBitrate {
+    LeftBitrate {
+        target_kbps: kbps,
+        requested_kbps: kbps,
+        launch_share,
+    }
+}
+
 fn encoder(live_bitrate_kbps: u32) -> EncoderFacts {
     EncoderFacts {
         backend: "amf".into(),
@@ -41,7 +49,7 @@ fn a_step_down_takes_a_fifth_off_and_undoes_to_the_rate_it_left() {
     let target = trials
         .check_apply(true, RemedyId::BitrateStepdown, 45_000, OPEN)
         .unwrap();
-    let id = trials.applied(45_000, 20, target);
+    let id = trials.applied(45_000, left(45_000, 20), target);
     let applied = snapshot(facts(true, 36_000), &trials);
     assert_eq!(applied.active_trials.len(), 1);
     assert!(applied.active_trials[0].can_undo);
@@ -52,7 +60,7 @@ fn a_step_down_takes_a_fifth_off_and_undoes_to_the_rate_it_left() {
     );
     assert_eq!(
         trials.begin_undo(true, RemedyId::BitrateStepdown, Some(&id), 36_000, OPEN),
-        Ok((45_000, 20)),
+        Ok((45_000, left(45_000, 20))),
         "the bitrate and the launch's FEC share inside it"
     );
     trials.undone();
@@ -66,7 +74,7 @@ fn a_step_down_takes_a_fifth_off_and_undoes_to_the_rate_it_left() {
 #[test]
 fn a_change_since_the_trial_wins_over_its_undo() {
     let mut trials = Trials::default();
-    let id = trials.applied(20_000, 0, 16_000);
+    let id = trials.applied(20_000, left(20_000, 0), 16_000);
     // The player moved the bitrate slider to 12 Mbps.
     let replaced = snapshot(facts(true, 12_000), &trials);
     assert!(!replaced.active_trials[0].can_undo);
@@ -108,7 +116,7 @@ fn the_pcs_limit_caps_the_step_and_holds_an_undo_it_would_break() {
         Some(30_000)
     );
     // An undo above the limit is refused, and the trial stays to undo later.
-    let id = trials.applied(45_000, 20, 36_000);
+    let id = trials.applied(45_000, left(45_000, 20), 36_000);
     assert_eq!(
         trials.begin_undo(true, RemedyId::BitrateStepdown, Some(&id), 36_000, 40_000),
         Err(Refusal::Capped)
@@ -116,7 +124,7 @@ fn the_pcs_limit_caps_the_step_and_holds_an_undo_it_would_break() {
     assert_eq!(Refusal::Capped.code(), ErrorCode::NotWritable);
     assert_eq!(
         trials.begin_undo(true, RemedyId::BitrateStepdown, Some(&id), 36_000, OPEN),
-        Ok((45_000, 20))
+        Ok((45_000, left(45_000, 20)))
     );
 }
 
@@ -155,7 +163,7 @@ fn guests_floors_and_unknown_rates_are_refused_with_their_reason() {
     assert_eq!(remedy.reason.as_deref(), Some("permission_required"));
     assert_eq!(Refusal::NoPermission.code(), ErrorCode::PermissionRequired);
     let mut other = Trials::default();
-    let id = other.applied(20_000, 0, 16_000);
+    let id = other.applied(20_000, left(20_000, 0), 16_000);
     assert_eq!(
         other.begin_undo(true, RemedyId::BitrateStepdown, Some("t-9"), 16_000, OPEN),
         Err(Refusal::NoTrial)
@@ -169,7 +177,7 @@ fn guests_floors_and_unknown_rates_are_refused_with_their_reason() {
 #[test]
 fn without_a_stream_nothing_is_offered() {
     let mut trials = Trials::default();
-    trials.applied(20_000, 0, 16_000);
+    trials.applied(20_000, left(20_000, 0), 16_000);
     let idle = snapshot(
         Facts {
             session_active: false,

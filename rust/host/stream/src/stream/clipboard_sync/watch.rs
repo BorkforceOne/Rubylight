@@ -6,7 +6,7 @@ use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Result, bail};
 use axum::body::Bytes;
@@ -19,7 +19,7 @@ use rubylight_protocol::clipboard_sync::{
     content_hash_text,
 };
 
-use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, CopyProgress, StagingGuard};
+use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, ChunkWait, CopyProgress, StagingGuard};
 use super::{Allowed, Clipboard, Closed, ECHO, ECHO_TOKENS, Inbox, Item, Outbox, POLL, WARNING};
 
 /// Computes canonical pixel hash for PNG bytes (falling back to byte hash if decode fails).
@@ -197,7 +197,21 @@ impl<C: Clipboard> Watch<C> {
             other => other,
         };
 
-        if self.last.as_ref() == Some(&resolved) {
+        // A queued copy may outlive its permission. Check actual blob bytes,
+        // even if the size in a device's reference was smaller.
+        let png_allowed = |png: &[u8]| self.allowed.png.is_some_and(|max| png.len() <= max);
+        let resolved = match resolved {
+            // Only the picture is refused: the text beside it still arrives.
+            Item::TextAndPng { text, png } if !png_allowed(&png) => Item::Text(text),
+            other => other,
+        };
+        let permitted = match &resolved {
+            Item::Png(png) | Item::TextAndPng { png, .. } => png_allowed(png),
+            Item::Files(_) => self.allowed.files_write,
+            Item::Text(_) => true,
+            Item::BlobRef { .. } => unreachable!(),
+        };
+        if !self.allowed.write || !permitted || self.last.as_ref() == Some(&resolved) {
             return Ok(());
         }
         match &resolved {
@@ -504,10 +518,6 @@ impl<C: Clipboard> Watch<C> {
     }
 }
 
-/// How long one file offer may take to arrive before it is dropped: at a drip
-/// rate a large offer would otherwise tie its thread up for hours.
-const MAX_MATERIALIZE_AGE: Duration = Duration::from_secs(300);
-
 /// Pulls all files in an inbound client [`FileOffer`] over `KIND_FILE_CHUNK_REQ` +
 /// `POST /api/v1/file-transfer/chunk/{ticket}` into a private [`StagingGuard`] directory.
 #[cfg(test)]
@@ -566,9 +576,6 @@ pub(super) fn materialize_client_offer_cancellable(
             if cancelled() {
                 bail!("clipboard sync session closed or offer superseded");
             }
-            if progress.elapsed_unpaced() > MAX_MATERIALIZE_AGE {
-                bail!("clipboard file download is taking too long; dropped");
-            }
             let remaining = entry.size - offset;
             let req_len = remaining.min(DEFAULT_FILE_CHUNK_BYTES as u64) as usize;
             let (ticket, rx) =
@@ -582,7 +589,7 @@ pub(super) fn materialize_client_offer_cancellable(
                 bail!("clipboard sync session closed or offer superseded");
             }
             let req = FileChunkRequest {
-                ticket,
+                ticket: ticket.clone(),
                 id: offer.id.clone(),
                 index: idx as u32,
                 offset,
@@ -598,12 +605,16 @@ pub(super) fn materialize_client_offer_cancellable(
                 payload,
             });
             let _ = wake.send(&[1]);
-            // 30 s base + time at 64 KiB/s for this chunk, matching Foundation Sunshine #1385.
-            let timeout = Duration::from_secs(30 + (req_len as u64).div_ceil(65_536));
-            let chunk = rx
-                .recv_timeout(timeout)
-                .map_err(|_| anyhow::anyhow!("timed out waiting for clipboard file chunk"))?
-                .map_err(|err| anyhow::anyhow!("client file chunk error: {err}"))?;
+            let chunk = ChunkWait::for_chunk(req_len)
+                .receive(&rx, &progress, cancelled)
+                .inspect_err(|error| {
+                    // An upload still running for it has nowhere to go any more.
+                    let _ = CLIPBOARD_BLOBS.complete_chunk_ticket(
+                        device_uuid,
+                        &ticket,
+                        Err(error.to_string()),
+                    );
+                })?;
             if chunk.len() != req_len {
                 bail!(
                     "clipboard file chunk length mismatch: expected {req_len}, got {}",
@@ -662,7 +673,14 @@ pub(super) fn run<C: Clipboard>(
     // Failures are warned about once until the clipboard works again.
     let (mut write_failed, mut read_failed) = (false, false);
     loop {
-        match items.take(POLL) {
+        let next = items.take(POLL);
+        if let Some(allowed) = *items.allowed.lock().unwrap() {
+            watch.allowed = allowed;
+        }
+        if !watch.allowed.files_write {
+            watch.cancel_pending_files();
+        }
+        match next {
             Ok(Some(item)) => match watch.write(item, Some(outbox.clone()), Some(wake.clone())) {
                 Ok(()) => write_failed = false,
                 Err(e) if !write_failed => {
