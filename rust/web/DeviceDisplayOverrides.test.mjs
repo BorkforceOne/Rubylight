@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
 const server = await createTestServer({ configFile: false });
-const { toDraft, changes, validDisplayMode, DISPLAY_OVERRIDE_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
+const { toDraft, changes, deviceLayer, validDisplayMode, DISPLAY_OVERRIDE_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
 const client = extra => ({ uuid: 'u', name: 'Phone', perm: 0x071f1f00, enabled: true, connected: false, ...extra });
 
 test('device display modes show readable dimensions and keep the original wire format', () => {
@@ -39,6 +39,24 @@ test('choosing a rotation and a scale keeps the device other overrides and prese
       stream_preset: 'balanced',
     },
   });
+});
+
+test('one control holds the virtual display of a device, wherever an earlier console saved it', () => {
+  for (const [stored, shown] of [[{ virtual_display_mode: 'disabled' }, 'disabled'], [{ dd_activate_virtual_display: true }, 'per_client']]) {
+    const before = toDraft(client({ config_overrides: { max_bitrate: 20000, ...stored } }));
+    assert.equal(before.virtual_display_mode, shown);
+    assert.deepEqual(before.other_overrides, { max_bitrate: 20000 });
+    // Untouched, it goes back as stored, also beside another change.
+    assert.deepEqual(changes(before, { ...before, name: 'Tablet' }), { name: 'Tablet' });
+    assert.deepEqual(changes(before, { ...before, other_overrides: { max_bitrate: 30000 } }), { config_overrides: { max_bitrate: 30000, ...stored } });
+    assert.deepEqual(changes(before, { ...before, virtual_display_mode: 'shared' }), { virtual_display_mode: 'shared', config_overrides: { max_bitrate: 20000 } });
+    assert.deepEqual(changes(before, { ...before, virtual_display_mode: '' }), { config_overrides: { max_bitrate: 20000 } });
+  }
+  // The host reads the device's own field first.
+  const own = client({ virtual_display_mode: 'shared', config_overrides: { virtual_display_mode: 'disabled' } });
+  assert.equal(toDraft(own).virtual_display_mode, 'shared');
+  assert.equal(deviceLayer(own).virtual_display_mode, 'shared');
+  assert.equal(deviceLayer(client({ virtual_display_mode: 'global' })).virtual_display_mode, undefined);
 });
 
 test('stored values are read back, and going back to the host setting removes them', () => {

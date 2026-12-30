@@ -148,6 +148,78 @@ fn virtual_display_mode_keeps_device_app_host_precedence_and_legacy_global_inher
 }
 
 #[test]
+fn a_games_virtual_display_choice_wins_over_the_devices_own() {
+    use serde_json::json;
+    let f = crate::state::test_support::Fixture::new();
+    let mut client = f.client(u32::MAX);
+    let mode = |client: &butterpollo_session::state::Client, extra: serde_json::Value| {
+        let extra: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(extra).unwrap();
+        f.host.apps.write().unwrap()[0].extra = extra;
+        let launch = f.launch(client.clone(), Role::Stream);
+        let config = crate::stream::effective_config(&f.host, &launch).unwrap();
+        let app = crate::stream::launch_app(&f.host, &launch);
+        virtual_display_mode(&config, client, app.as_ref(), true).to_owned()
+    };
+    // The game's block for the device, over the device's own mode and the game's.
+    client
+        .extra
+        .insert("virtual_display_mode".into(), "per_client".into());
+    let block = |config: serde_json::Value| json!({"parity-device": {"config-overrides": config}});
+    let off = json!({"virtual_display_mode": "disabled"});
+    assert_eq!(
+        mode(&client, json!({"device-overrides": block(off.clone())})),
+        "disabled"
+    );
+    assert_eq!(
+        mode(
+            &client,
+            json!({"virtual-display-mode": "shared", "device-overrides": block(off.clone())})
+        ),
+        "disabled"
+    );
+    // The game's override, which the console shows above the device's setting.
+    assert_eq!(mode(&client, json!({"config-overrides": off})), "disabled");
+    // A value the host cannot use, or none, leaves the device's choice.
+    for own in ["", "sometimes"] {
+        assert_eq!(
+            mode(
+                &client,
+                json!({"config-overrides": {"virtual_display_mode": own}})
+            ),
+            "per_client",
+            "{own}"
+        );
+    }
+
+    // The earlier force switch gave a game a virtual display on a device set to Off, and still does.
+    client
+        .extra
+        .insert("virtual_display_mode".into(), "disabled".into());
+    let force = json!({"dd_activate_virtual_display": true});
+    assert_eq!(
+        mode(&client, json!({"config-overrides": force})),
+        "per_client"
+    );
+    assert_eq!(
+        mode(&client, json!({"device-overrides": block(force.clone())})),
+        "per_client"
+    );
+    client
+        .extra
+        .insert("virtual_display_mode".into(), "shared".into());
+    assert_eq!(mode(&client, json!({"config-overrides": force})), "shared");
+    client.extra.remove("virtual_display_mode");
+    assert_eq!(
+        mode(
+            &client,
+            json!({"virtual-display-mode": "disabled", "device-overrides": block(force)})
+        ),
+        "per_client"
+    );
+}
+
+#[test]
 fn background_display_ignores_shared_and_app_identity_overrides() {
     let fixture = crate::state::test_support::Fixture::new();
     let mut config =

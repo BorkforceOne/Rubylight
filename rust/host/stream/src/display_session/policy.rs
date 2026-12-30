@@ -60,16 +60,34 @@ fn session_transport(transport: Transport) -> machine::SessionTransport {
     }
 }
 
+/// The virtual display mode of a stream. `config` is the stream's effective one, and `app` the one
+/// laid over with its block for the device.
+///
+/// What the game's `config-overrides` set wins over the device's own choice, as for every other
+/// setting. The device's choice wins over the app's `virtual-display-mode`.
 pub(crate) fn virtual_display_mode<'a>(
     config: &'a Config,
     client: &'a butterpollo_session::state::Client,
     app: Option<&'a butterpollo_session::state::App>,
     windows_11: bool,
 ) -> &'a str {
+    use butterpollo_config::config as settings;
     if butterpollo_session::background::enabled(config) {
         return "per_client";
     }
-    client
+    let configured = config.virtual_display_mode(windows_11);
+    let overrides = app
+        .and_then(|app| app.extra.get("config-overrides"))
+        .and_then(serde_json::Value::as_object);
+    // One the host could not use never reached `config`.
+    if overrides
+        .and_then(|own| own.get(settings::VIRTUAL_DISPLAY_MODE))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|own| own.trim().eq_ignore_ascii_case(configured))
+    {
+        return configured;
+    }
+    let chosen = client
         .extra
         .get("virtual_display_mode")
         .and_then(serde_json::Value::as_str)
@@ -79,8 +97,21 @@ pub(crate) fn virtual_display_mode<'a>(
             app.and_then(|app| app.extra.get("virtual-display-mode"))
                 .and_then(serde_json::Value::as_str)
                 .filter(|s| !s.is_empty())
-        })
-        .unwrap_or(config.virtual_display_mode(windows_11))
+        });
+    let Some(chosen) = chosen else {
+        return configured;
+    };
+    // The force switch of an earlier release, which a game still holds while its layer alone does
+    // not say which display it meant.
+    let forced = overrides
+        .and_then(|own| own.get(settings::DD_ACTIVATE_VIRTUAL_DISPLAY))
+        .map(|value| {
+            value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned)
+        });
+    settings::folded_activate_virtual_display_below(forced.as_deref(), Some(chosen), None)
+        .unwrap_or(chosen)
 }
 
 /// What deciding on a join needs of the stream ([`joined_display`]).

@@ -146,6 +146,36 @@ test('game and device previews resolve legacy aliases once, and Reset clears the
   assert.equal(draft.record()['rtx-hdr'], undefined);
 });
 
+test('the earlier switch that forced a virtual display shows as the choice it is, and a new choice replaces it', async () => {
+  const { gameLayer, gameOverrides, resetGameOverrides, setGameOverride } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
+  const forced = () => ({ dd_activate_virtual_display: true });
+  const game = () => new AppDraft(app({ 'config-overrides': forced() }));
+  const kept = game();
+  assert.equal(gameLayer(kept.app).virtual_display_mode, 'per_client');
+  assert.equal(kept.virtualDisplay(), 'per_client');
+  assert.equal(gameOverrides(kept.app).label, '1 custom setting');
+  assert.deepEqual(kept.record()['config-overrides'], forced(), 'untouched, it goes back as stored');
+
+  // The host reads a switch left beside Off as One per device.
+  const off = game();
+  off.setVirtualDisplay('disabled');
+  assert.equal(off.record()['virtual-display-mode'], 'disabled');
+  assert.equal(off.record()['config-overrides'], undefined);
+  const row = game();
+  setGameOverride(row.app, 'virtual_display_mode', 'disabled');
+  assert.deepEqual(row.record()['config-overrides'], { virtual_display_mode: 'disabled' });
+  for (const clear of [draft => setGameOverride(draft.app, 'virtual_display_mode', undefined), draft => draft.setVirtualDisplay(''), draft => resetGameOverrides(draft.app)]) {
+    const draft = game();
+    clear(draft);
+    assert.equal(draft.record()['config-overrides'], undefined);
+    assert.equal(gameOverrides(draft.app).count, 0);
+  }
+
+  const pair = new AppDraft(app({ 'device-overrides': { tv: { 'config-overrides': forced() } } }));
+  pair.setDeviceSetting('tv', 'virtual_display_mode', 'disabled');
+  assert.deepEqual(pair.record()['device-overrides'], { tv: { 'config-overrides': { virtual_display_mode: 'disabled' } } });
+});
+
 test('game controls read and replace imported overrides without changing a device profile', async () => {
   const { gameOverrides, setGameOverride } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
   const device = { tv: { 'config-overrides': { gamepad: 'vhf_ds4' } } };

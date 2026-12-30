@@ -3,6 +3,7 @@
 import type { App } from '../../lib/api';
 import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
 import { flagValue, gameConfigKey } from './draft.svelte';
+import { dropEarlier, layerValues } from './earlier-overrides';
 import { isSet } from './override-cascade';
 
 const allowed = new Set(OVERRIDE_ALLOWED);
@@ -10,7 +11,7 @@ const allowed = new Set(OVERRIDE_ALLOWED);
 // The game editor and the per-device preview must resolve the same stored
 // setting, including older apps that spell it out outside config-overrides.
 export function gameLayer(app: App) {
-  const values: Record<string, unknown> = { ...app['config-overrides'] };
+  const values = layerValues(app['config-overrides']);
   for (const [key, alias] of aliases) {
     if (!isSet(values[key]) && isSet(app[alias])) values[key] = app[alias];
   }
@@ -35,7 +36,7 @@ for (const field of streamFields) {
 const optIns = ['virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
 
 export function gameOverrides(app: App) {
-  const keys = Object.entries(app['config-overrides'] ?? {}).filter(([key, value]) => allowed.has(key) && isSet(value)).map(([key]) => key);
+  const keys = Object.entries(layerValues(app['config-overrides'])).filter(([key, value]) => allowed.has(key) && isSet(value)).map(([key]) => key);
   // Both windows need the display. Resetting stream preferences must keep that choice.
   const fields = streamFields.filter(key => isSet(app[key]) && !(app['split-games'] && key === 'capture-window'));
   for (const key of optIns) {
@@ -48,6 +49,7 @@ export function gameOverrides(app: App) {
 
 export function setGameOverride(app: App, key: string, value: string | number | boolean | undefined) {
   if (!allowed.has(key)) return;
+  dropEarlier(app['config-overrides'], key);
   const alias = aliases.get(key);
   if (alias && isSet(app[alias])) {
     if (value === undefined) delete app[alias];

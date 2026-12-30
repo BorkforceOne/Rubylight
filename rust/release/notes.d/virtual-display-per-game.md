@@ -1,0 +1,3 @@
+# Virtual display per game and device
+- **A game's virtual display choice works again on every device.** Since 8.2.0 a device with its own Virtual display setting ignored what you chose for one game, or for one game on that device. A game that an earlier version forced onto a virtual display showed the PC's monitor on a device set to Off. Both now do what the console says.
+- **An earlier "force virtual display" no longer works out of sight.** The console shows it as the game's or device's Virtual display setting, a new choice replaces it, and **Use default** clears it. Before, choosing Off could turn itself back into a virtual display. A device now has one Virtual display setting in the console instead of two that could disagree.
