@@ -150,16 +150,46 @@ pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
 pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.";
 /// Refuses a launch that would put new work on a graphics card that answers nothing, before it
 /// ends or prepares anything. The open query of a stream that was on it says so; its answer, or one
-/// on a new device, lets the next launch through. On a PC with several cards any of them refuses:
-/// a launch learns which one it streams on only with its display, further down.
+/// on a new device, lets the next launch through. Linux already knows the card
+/// from the settings. Other hosts learn it later, with the display.
 pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    if role != Role::InputOnly
-        && let Some(reason) = crate::win_bridge::encoder_stop_reason(&h.config.read().unwrap())
-    {
-        return Err(LaunchFailure(503, reason).into());
+    check_card(h, role, || {
+        #[cfg(target_os = "linux")]
+        {
+            let config = h.config.read().unwrap();
+            butterpollo_win_graphics::capture::stream_gpu(
+                config.get("output_name", ""),
+                config.get("adapter_name", ""),
+                config.get("adapter_pnp_id", ""),
+            )
+            .ok()
+            .map(|(_, gpu)| gpu)
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    })
+}
+
+fn check_card(h: &Shared, role: Role, selected: impl FnOnce() -> Option<(u32, i32)>) -> Result<()> {
+    if role == Role::InputOnly {
+        return Ok(());
     }
-    if role == Role::InputOnly || !h.cards.answers_nothing() {
+    #[cfg(target_os = "linux")]
+    {
+        let config = h.config.read().unwrap();
+        if let Some(reason) = crate::win_bridge::encoder_stop_reason(&config) {
+            return Err(LaunchFailure(503, reason).into());
+        }
+        if config.get("encoder", "auto") == "software" {
+            return Ok(());
+        }
+    }
+    // Avoid enumerating adapters on the common path.
+    if !h.cards.hung() {
+        return Ok(());
+    }
+    let gpu = selected();
+    if (cfg!(target_os = "linux") && gpu.is_none()) || !h.cards.answers_nothing_on(gpu) {
         return Ok(());
     }
     *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
@@ -1322,10 +1352,23 @@ mod launch_failure_text_tests {
 
 #[cfg(test)]
 mod hung_card_tests {
+    #[cfg(target_os = "linux")]
+    use super::check_card;
     use super::{CARD_HUNG, LaunchFailure, card_answers};
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
     use std::time::Duration;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_silent_card_does_not_block_a_launch_on_another_gpu() {
+        let f = Fixture::new();
+        let host = &f.host;
+        let _hung = host.cards.silent_card(Duration::from_secs(2));
+        assert!(check_card(host, Role::Stream, || Some((1, 0))).is_ok());
+        assert!(host.retry_until.lock().unwrap().is_none());
+        assert!(check_card(host, Role::Stream, || Some((0, 0))).is_err());
+    }
 
     #[test]
     fn a_hung_card_refuses_every_start_that_needs_it_and_no_other() {
@@ -1338,6 +1381,9 @@ mod hung_card_tests {
         assert!(host.retry_until.lock().unwrap().is_none());
         let hung = host.cards.silent_card(Duration::from_secs(2));
         for role in streams {
+            #[cfg(target_os = "linux")]
+            let refused = check_card(host, role, || Some((0, 0))).unwrap_err();
+            #[cfg(not(target_os = "linux"))]
             let refused = card_answers(host, role).unwrap_err();
             let LaunchFailure(status, words) = refused.downcast_ref().unwrap();
             assert_eq!((*status, *words), (503, CARD_HUNG));
