@@ -338,7 +338,7 @@ impl<T> Latest<T> {
             self.recovering.store(false, Ordering::Release);
             warnings.clear("gpu_recovery");
             if !woke {
-                warnings.event("gpu_reset", "The graphics device was reset. Capture and encoding have resumed with a keyframe. Check the graphics driver if this repeats.", butterpollo_session::session::EVENT_PERIOD);
+                warnings.event("gpu_reset", "The graphics device was reset; capture and encoding have resumed with a keyframe. Check the graphics driver if this repeats.", butterpollo_session::session::EVENT_PERIOD);
             }
             tracing::info!("GPU recovery completed; encoded output resumed");
         }

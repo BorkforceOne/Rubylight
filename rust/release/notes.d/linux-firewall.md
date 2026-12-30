@@ -1,1 +1,1 @@
-- On Linux, the console checks every streaming port at startup. If a port is closed, it shows the command to open the ports in ufw or the affected firewalld zones.
+- On Linux, the console checks every streaming port. If a port is closed, it shows the command to open the ports in ufw or the affected firewalld zones.

@@ -337,7 +337,7 @@ impl SessionThread<'_> {
             if let Some(sender) = inline_sender.video_sender.get() {
                 sender.backlog()?;
             }
-            if let Some(loss) = recovery.take_device_loss() {
+            recover_device(encoder, &mut recovery, |loss, epoch| {
                 #[cfg(target_os = "linux")]
                 if loss.fatal() {
                     let stopped =
@@ -351,15 +351,11 @@ impl SessionThread<'_> {
                 }
                 // A GPU reset or device loss is not the compute path's
                 // fault, so its failure event never counts against it.
-                counted_failures.device_loss(recovery.failure_epoch);
+                counted_failures.device_loss(epoch);
                 latest
                     .latest
-                    .device_lost(loss, &latest.warnings, Instant::now())?;
-                if let Some(active) = encoder.as_ref() {
-                    recovery.compute_fell_back |= active.compute_fell_back();
-                }
-                *encoder = None;
-            }
+                    .device_lost(loss, &latest.warnings, Instant::now())
+            })?;
             #[cfg(target_os = "linux")]
             crate::stream::client_refresh::steer(s, &stream);
             if Instant::now() >= live_at {
@@ -1305,6 +1301,29 @@ fn wait_for_capture_or_recovery<T, E: EncoderOutput>(
     }
 }
 
+/// An empty guest room or a missing peer can leave the encoder parked for
+/// hours. Check for sleep before either wait, even without pending output.
+fn recover_device<E: EncoderOutput>(
+    encoder: &mut Option<E>,
+    recovery: &mut EncoderRecovery,
+    report: impl FnOnce(DeviceLost, u64) -> Result<()>,
+) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if recovery.device_loss.is_none()
+        && encoder.as_ref().and_then(EncoderOutput::device_removed) == Some(DeviceLost::SLEEP)
+    {
+        recovery.device_loss = Some(DeviceLost::SLEEP);
+    }
+    if let Some(loss) = recovery.take_device_loss() {
+        report(loss, recovery.failure_epoch)?;
+        if let Some(active) = encoder.as_ref() {
+            recovery.compute_fell_back |= active.compute_fell_back();
+        }
+        *encoder = None;
+    }
+    Ok(())
+}
+
 /// Clears stale encoder stall timing and drains one batch of completed in-flight
 /// encoder outputs before parking a PC-owned guest room with zero viewers. The
 /// encoder's recovery budget goes too: nothing is asked of a parked encoder, and
@@ -1459,6 +1478,26 @@ mod tests {
             },
         )?;
         assert_eq!(sent, 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_parked_encoder_is_dropped_on_the_first_pass_after_sleep() -> Result<()> {
+        let mut encoder = Some(crate::stream::encoder_tests::MockEncoder::default());
+        let mut recovery = EncoderRecovery::default();
+        recover_device(&mut encoder, &mut recovery, |_, _| {
+            panic!("healthy encoder")
+        })?;
+        let parked = encoder.as_mut().unwrap();
+        assert!(!parked.pending());
+        parked.removed = Some(DeviceLost::SLEEP);
+        recover_device(&mut encoder, &mut recovery, |loss, _| {
+            assert_eq!(loss, DeviceLost::SLEEP);
+            Ok(())
+        })?;
+        assert!(encoder.is_none());
+        assert!(recovery.device_loss.is_none());
         Ok(())
     }
 

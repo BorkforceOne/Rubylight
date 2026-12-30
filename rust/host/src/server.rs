@@ -850,11 +850,6 @@ async fn run_logged(
                 &h.warnings,
                 || butterpollo_win_io::firewall::problems(&program, ports.http),
                 || {
-                    // Linux reads the local rules once at startup. Avoid
-                    // spawning firewall-cmd repeatedly while streaming.
-                    if cfg!(target_os = "linux") {
-                        return false;
-                    }
                     std::thread::sleep(Duration::from_secs(60));
                     !h.stop.load(Ordering::Acquire)
                 },
