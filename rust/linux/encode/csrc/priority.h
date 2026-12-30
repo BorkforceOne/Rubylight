@@ -1,4 +1,4 @@
-/* The cache owns the chosen AVHWDeviceContext for the lifetime of the host. */
+/* The cache owns the chosen AVHWDeviceContext while the device has users. */
 #ifndef RL_PRIORITY_H
 #define RL_PRIORITY_H
 #include <libavutil/hwcontext.h>

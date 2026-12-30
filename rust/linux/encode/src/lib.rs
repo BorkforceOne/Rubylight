@@ -328,14 +328,50 @@ unsafe extern "C" fn emit(context: *mut c_void, piece: *const ffi::Piece) {
 
 /// A native I/O failure is terminal for this render node until restart.
 /// The index is resolved once, before the worker starts.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Card(u32);
 
+impl Default for Card {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+/// Retains the shared device through rebuilds, even when no encoder is open.
+pub struct VideoSession(Card);
+impl Drop for VideoSession {
+    fn drop(&mut self) {
+        // SAFETY: exactly one matching start per session.
+        unsafe { ffi::rl_gpu_session(self.0.0, 0) }
+    }
+}
+
 impl Card {
+    pub fn set_idle(self, enable: bool) {
+        // SAFETY: this is a token from the native parser.
+        unsafe { ffi::rl_gpu_set_idle(self.0, enable.into()) }
+    }
+    pub fn follow(self, owner: &mut Option<VideoSession>) {
+        if owner.as_ref().is_some_and(|session| session.0 == self) {
+            return;
+        }
+        // SAFETY: the matching end is owned by VideoSession.
+        unsafe { ffi::rl_gpu_session(self.0, 1) }
+        *owner = Some(VideoSession(self));
+    }
     pub fn new(node: Option<&str>) -> Self {
         let path = node.and_then(|path| CString::new(path).ok());
         // SAFETY: the name remains valid while the native parser reads it.
         Self(unsafe { ffi::rl_gpu_node(path.as_ref().map_or(ptr::null(), |s| s.as_ptr())) })
+    }
+    /// Retire the devices owned by the previous login power cycle.
+    pub fn power_changed(preparing: bool) {
+        // SAFETY: updates only the atomic power state.
+        unsafe { ffi::rl_gpu_sleep(preparing.into()) };
+    }
+    pub fn stale(self) -> bool {
+        // SAFETY: the card token carries its opening generation.
+        unsafe { ffi::rl_gpu_stale(self.0) != 0 }
     }
     pub fn stop(self) {
         // SAFETY: only the native parser or the default slot can construct a card.
@@ -351,9 +387,8 @@ impl Card {
     }
 }
 
-/// Opens what NVENC needs to take GPU buffers from the render node `device`, and keeps it for the
-/// process. The first time takes about 0.3 s, which the first picture would take otherwise.
-pub fn prepare_nvenc(device: Option<&str>) -> Result<(), Error> {
+/// Prepare conversion before the first picture. Idle devices stay warm for quick reconnects.
+pub fn prepare_vulkan(device: Option<&str>) -> Result<(), Error> {
     let device = device
         .map(CString::new)
         .transpose()

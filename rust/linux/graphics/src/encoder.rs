@@ -54,8 +54,15 @@ pub(crate) fn software(config: &Config) -> bool {
 /// The optional probe owns its lease in the parent, including cancellation
 /// and reaping of the child. The child has a separate address space.
 pub struct ChildCheck(amd::Lease);
+
+pub(crate) fn after_wake() {
+    amd::after_wake();
+}
 pub use amd::CheckBusy;
 impl ChildCheck {
+    pub fn retired(&self) -> bool {
+        self.0.stale()
+    }
     pub fn pause(&self) {
         if let Some(record) = &self.0.recording {
             interrupted::child_failed(record);
@@ -176,19 +183,27 @@ fn takes_buffer(image: &GpuImage) -> bool {
         route::Maker::Display => route::import(image.gpu.key(), maker) != Import::Refused,
     })
 }
-/// Prepare only the backend selected by this launch. A failed preparation never changes it.
+/// Keep AMD's original preparation and device lifetime. On Intel warm up
+/// Vulkan for explicit DMA-BUF conversion alongside the launch's VA device.
 pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
+    use butterpollo_media_policy::encoder_gpu::{is_intel, is_nvidia};
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
     let node = device.render_node()?;
     crate::device_loss::DeviceLost::check(Some(node))?;
     let _launch = amd::enter(backend, Some(node), false)?;
+    native::Card::new(Some(node)).set_idle(is_intel(device.vendor) || is_nvidia(device.vendor));
     if backend == "nvenc" {
-        native::prepare_nvenc(Some(node))?;
-        Ok(None)
-    } else {
-        Ok(Some(native::Vaapi::open(node)?))
+        native::prepare_vulkan(Some(node))?;
+        return Ok(None);
     }
+    let vaapi = native::Vaapi::open(node)?;
+    if is_intel(device.vendor)
+        && let Err(error) = native::prepare_vulkan(Some(node))
+    {
+        tracing::debug!(%error, "could not prepare Vulkan conversion");
+    }
+    Ok(Some(vaapi))
 }
 /// Learn whether the encoder can use the compositor's buffer. On AMD,
 /// opening a small encoder and replacing it immediately can hang VCN.
@@ -376,8 +391,13 @@ fn open(
         warnings.set("encoder_memory", interrupted::messages::MEMORY);
     }
     // Here, as the stream takes a first picture that lasts this long for a stalled encoder.
+    if !in_software {
+        use butterpollo_media_policy::encoder_gpu::{is_intel, is_nvidia};
+        native::Card::new(settings.device.as_deref())
+            .set_idle(is_intel(device.vendor) || is_nvidia(device.vendor));
+    }
     let ready = if on_gpu && backend == "nvenc" {
-        native::prepare_nvenc(settings.device.as_deref())
+        native::prepare_vulkan(settings.device.as_deref())
     } else {
         Ok(())
     };
@@ -837,6 +857,12 @@ impl Encoder {
     pub fn take_dropped(&mut self) -> bool {
         std::mem::take(&mut self.budget_dropped)
     }
+    pub fn keep_device(&self, owner: &mut Option<native::VideoSession>) {
+        if self.backend != "software" {
+            self.worker.card().follow(owner);
+        }
+    }
+
     pub fn backlog(&self) -> usize {
         self.worker.backlog()
     }

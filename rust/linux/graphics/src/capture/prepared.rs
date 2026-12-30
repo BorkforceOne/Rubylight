@@ -67,14 +67,23 @@ pub fn prepare(
     Preparing(ready)
 }
 
-fn advance() -> u64 {
+fn retire() -> (u64, Option<Vaapi>) {
     let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
     state.0 = state.0.wrapping_add(1);
     let old = state.1.take();
     let generation = state.0;
     drop(state);
-    drop(old);
-    generation
+    (generation, old)
+}
+fn advance() -> u64 {
+    retire().0
+}
+
+/// Never hold up logind's wake signal inside a driver's destructor.
+pub(crate) fn power_change() {
+    if let (_, Some(old)) = retire() {
+        std::thread::spawn(move || drop(old));
+    }
 }
 
 pub fn release() {

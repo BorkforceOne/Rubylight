@@ -86,6 +86,15 @@ pub struct ResumeWatch {
 }
 /// Runs `on_resume` on its own thread each time the PC resumes from sleep.
 pub fn on_resume(on_resume: impl Fn() + Send + Sync + 'static) -> Result<ResumeWatch> {
+    on_sleep_change(move |sleeping| {
+        if !sleeping {
+            on_resume();
+        }
+    })
+}
+
+/// logind sends true before suspend and false after resume.
+pub fn on_sleep_change(changed: impl Fn(bool) + Send + Sync + 'static) -> Result<ResumeWatch> {
     let bus = crate::dbus::system()?;
     let proxy = zbus::blocking::Proxy::new(&bus, LOGIN, PATH, MANAGER)?;
     let signals = proxy
@@ -101,12 +110,8 @@ pub fn on_resume(on_resume: impl Fn() + Send + Sync + 'static) -> Result<ResumeW
                 if watched.upgrade().is_none() {
                     return;
                 }
-                if signal
-                    .body()
-                    .deserialize::<bool>()
-                    .is_ok_and(|sleeping| !sleeping)
-                {
-                    on_resume();
+                if let Ok(sleeping) = signal.body().deserialize::<bool>() {
+                    changed(sleeping);
                 }
             }
         })?;

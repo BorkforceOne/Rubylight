@@ -87,7 +87,7 @@ impl Encoder {
         // Vulkan's import context is the expensive part of NVENC's first launch.
         if encoder.backend == "nvenc" {
             let device = encoder.probe.as_ref().context("missing probe device")?;
-            rubylight_linux_encode::prepare_nvenc(Some(device.render_node()?))?;
+            rubylight_linux_encode::prepare_vulkan(Some(device.render_node()?))?;
         }
         if stop() {
             return Ok(None);

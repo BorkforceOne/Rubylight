@@ -376,6 +376,10 @@ pub(super) fn probe_packed_modes(
     probe: PackedProbe,
 ) -> Option<(u8, u8)> {
     let allowed = modes & packed_modes_offerable(config, codecs);
+    #[cfg(target_os = "linux")]
+    let slept = butterpollo_win_graphics::device_loss::DeviceLost::interrupted_by_sleep();
+    #[cfg(target_os = "linux")]
+    let busy = &|| busy() || slept();
     let mut packed_modes = 0;
     let mut waiting = 0;
     for (codec, ten_bit) in PACKED_MODES {

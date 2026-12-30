@@ -289,6 +289,41 @@ fn turning_codec_off_stops_its_running_probe() {
     assert_eq!(offered(&f), 0);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sleep_cancels_the_check_and_a_child_crash_never_starts_the_next_mode() {
+    use butterpollo_win_graphics::device_loss::DeviceLost;
+    if std::env::var_os("RUBYLIGHT_FAKE_PACKED_WAKE").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("RUBYLIGHT_FAKE_PACKED_WAKE", "1")
+            .arg("sleep_cancels_the_check")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+            "{run:?}"
+        );
+        return;
+    }
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, _: &Negotiated, stop: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        assert_eq!(CALLS.fetch_add(1, Ordering::AcqRel), 0);
+        assert!(!stop());
+        DeviceLost::power_changed(true);
+        assert!(stop());
+        DeviceLost::power_changed(false);
+        assert!(stop());
+        anyhow::bail!("child crashed while the PC woke up")
+    }
+    let f = off();
+    let config = packed_on(&f);
+    f.host.codecs.store(CODECS, Ordering::Release);
+    f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+    assert_eq!(CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(offered(&f), 0);
+    assert_ne!(f.host.packed_probe_pending.load(Ordering::Acquire), 0);
+}
+
 fn packed_on(f: &Fixture) -> Config {
     let mut config = f.host.config.write().unwrap();
     config.values.remove("hevc_mode");

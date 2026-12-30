@@ -9,6 +9,7 @@ pub mod gamescope;
 mod heads;
 mod kde;
 mod mutter;
+mod sockets;
 mod wayland;
 pub mod windows;
 mod wlr;
@@ -16,6 +17,7 @@ pub mod x11;
 
 pub use heads::{Change, Head, Mode, add_mode, apply, apply_checked, heads, nearest, sample_until};
 pub use kde::takes_modes as kwin_takes_modes;
+pub use sockets::compositor_ipc;
 pub use wayland::connect;
 pub use x11::read as x11_outputs;
 pub use {wayland_client, wayland_protocols, wayland_protocols_misc, wayland_protocols_wlr, x11rb};
@@ -252,9 +254,9 @@ pub fn bounds(outputs: &[Output]) -> RECT {
         bottom: a.bottom.max(b.bottom),
     })
 }
-/// Whether the desktop is a Wayland one this process can reach.
+/// Which session to use, including while its compositor restarts.
 pub fn is_wayland() -> bool {
-    wayland::display_socket().is_some()
+    wayland::session()
 }
 /// Desktop environments named by the session, lower case: `kde`, `gnome`, `sway`, ...
 pub fn desktop_names() -> Vec<String> {

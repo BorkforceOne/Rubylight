@@ -82,9 +82,28 @@ pub(super) struct Virtual {
     started: Instant,
     _queue: Mutex<EventQueue<State>>,
 }
+/// Interrupt both blocking registry round trips on timeout. Shutting down
+/// the duplicate descriptor also wakes the reader on the original one.
+fn handshake_timeout(
+    fd: std::os::fd::BorrowedFd<'_>,
+    limit: std::time::Duration,
+) -> Result<std::sync::mpsc::Sender<()>> {
+    let socket = std::os::unix::net::UnixStream::from(fd.try_clone_to_owned()?);
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("input handshake".into())
+        .spawn(move || {
+            if wait.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = socket.shutdown(std::net::Shutdown::Both);
+            }
+        })?;
+    Ok(done)
+}
+
 impl Virtual {
     pub(super) fn open() -> Result<Self> {
         let connection = rubylight_linux_desktop::connect()?;
+        let _deadline = handshake_timeout(connection.as_fd(), std::time::Duration::from_secs(5))?;
         let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
         let handle = queue.handle();
         let seat: WlSeat = globals.bind(&handle, 1..=1, ()).context("no seat")?;
@@ -133,6 +152,11 @@ impl Virtual {
         self.connection
             .flush()
             .context("the compositor's connection for input ended")
+    }
+    pub(super) fn disconnected(&self) -> bool {
+        // A full outgoing queue can also fail flush. Only a terminal
+        // connection error is remembered by the Wayland backend.
+        self.connection.backend().last_error().is_some()
     }
     pub(super) fn caps(&self) -> bool {
         self.held
@@ -266,4 +290,21 @@ pub(super) fn keymap() -> Result<Vec<u8>> {
     let mut keymap = vec![0; size as usize];
     std::fs::File::from(fd).read_exact_at(&mut keymap, 0)?;
     Ok(keymap)
+}
+
+#[test]
+fn stalled_input_handshake_is_closed_but_a_finished_one_survives() -> Result<()> {
+    use std::{io::Read, os::unix::net::UnixStream, time::Duration};
+    let (mut client, _silent) = UnixStream::pair()?;
+    client.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let _timeout = handshake_timeout(client.as_fd(), Duration::from_millis(10))?;
+    assert_eq!(client.read(&mut [0])?, 0);
+    let (mut client, mut desktop) = UnixStream::pair()?;
+    let done = handshake_timeout(client.as_fd(), Duration::from_secs(1))?;
+    drop(done);
+    desktop.write_all(b"x")?;
+    let mut reply = [0];
+    client.read_exact(&mut reply)?;
+    assert_eq!(reply, *b"x");
+    Ok(())
 }

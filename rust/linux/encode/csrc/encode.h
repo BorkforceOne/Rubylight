@@ -76,6 +76,10 @@ int rl_x264_invalidate(struct rl_x264 *e, int64_t from);
  * previous one even when an output callback re-enters the library. */
 unsigned rl_gpu_node(const char *node);
 int rl_gpu_failed(unsigned card);
+int rl_gpu_stale(unsigned card);
+void rl_gpu_sleep(int preparing);
+void rl_gpu_session(unsigned card, int open);
+void rl_gpu_set_idle(unsigned card, int enable);
 void rl_gpu_fail(unsigned card);
 int rl_gpu_any_failed(void);
 unsigned rl_gpu_current(void);

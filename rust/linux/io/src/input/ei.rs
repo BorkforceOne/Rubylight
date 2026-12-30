@@ -138,8 +138,7 @@ impl Ei {
 
     /// Game Mode's own Gamescope. On a real display it ignores the positions of virtual mice.
     pub(super) fn game_mode() -> Result<Self> {
-        let path = game_mode::input_socket().context("Game Mode's Gamescope isn't running")?;
-        let socket = UnixStream::connect(path).context("connecting to Gamescope's input socket")?;
+        let socket = game_mode::input_socket().context("Game Mode's Gamescope isn't running")?;
         Self::open(socket.into(), None)
     }
 
@@ -206,6 +205,11 @@ impl Ei {
                 }
             }
         }
+    }
+
+    /// A private game must stay bound to the peer authenticated by connect.
+    pub(super) fn game_mode_ended(&self) -> bool {
+        self.game.is_none() && self.disconnected
     }
 
     /// After setup, newly available devices never block the input thread.

@@ -271,7 +271,10 @@ impl<T> Latest<T> {
         let mut state = self.state.lock().unwrap();
         state.check()?;
         if state.recovery.lost(loss, now) {
-            warnings.set("gpu_recovery", format!("{loss}. Rebuilding capture and encoder; the picture may freeze for up to 30 seconds. If the adapter remains unavailable (Code 31), reboot Windows before reconnecting."));
+            warnings.set(
+                "gpu_recovery",
+                super::device_recovery::DeviceRecovery::warning(loss),
+            );
             // Vendor teardown can block inside a DLL. End the clients independently
             // of that worker; Windows cannot safely cancel an in-process driver call.
             let latest = Arc::downgrade(self);
@@ -330,10 +333,13 @@ impl<T> Latest<T> {
             return;
         }
         let mut state = self.state.lock().unwrap();
+        let woke = state.recovery.woke();
         if state.error.is_none() && state.recovery.output_ready(Instant::now()) {
             self.recovering.store(false, Ordering::Release);
             warnings.clear("gpu_recovery");
-            warnings.event("gpu_reset", "The graphics device was reset; capture and encoding have resumed with a keyframe. Check the graphics driver if this repeats.", butterpollo_session::session::EVENT_PERIOD);
+            if !woke {
+                warnings.event("gpu_reset", "The graphics device was reset; capture and encoding have resumed with a keyframe. Check the graphics driver if this repeats.", butterpollo_session::session::EVENT_PERIOD);
+            }
             tracing::info!("GPU recovery completed; encoded output resumed");
         }
     }

@@ -26,7 +26,35 @@ struct Told {
     full: bool,
     min: bool,
 }
-static TOLD: Mutex<Option<Snapshot>> = Mutex::new(None);
+#[derive(Default)]
+struct Reports {
+    kwin: Option<String>,
+    windows: Option<Snapshot>,
+}
+impl Reports {
+    fn replace(&mut self, kwin: Option<String>) -> bool {
+        if self.kwin == kwin {
+            return false;
+        }
+        self.kwin = kwin;
+        self.windows = None;
+        true
+    }
+    fn report(&mut self, sender: &str, windows: &str) {
+        if self.kwin.as_deref() != Some(sender) {
+            return;
+        }
+        let report = parse(windows);
+        if let Err(error) = &report {
+            tracing::debug!(%error, "KWin's window report cannot be read");
+        }
+        self.windows = report.ok().map(Snapshot::from);
+    }
+}
+static TOLD: Mutex<Reports> = Mutex::new(Reports {
+    kwin: None,
+    windows: None,
+});
 
 fn parse(report: &str) -> Result<Vec<Window>> {
     let told: Vec<Told> = serde_json::from_str(report)?;
@@ -55,25 +83,17 @@ fn parse(report: &str) -> Result<Vec<Window>> {
         .collect())
 }
 
-struct Object {
-    /// KWin's own bus name; no other program's reports are taken.
-    kwin: String,
-}
-// Keep the authenticated snapshots in bus order, including a late close or a bad report.
+struct Object;
+// Check the sender and publish under the same lock as owner changes. A
+// queued report from the previous KWin can never restore its window IDs.
 #[zbus::interface(name = "org.rubylight.Windows", spawn = false)]
 impl Object {
     fn report(&self, #[zbus(header)] header: zbus::message::Header<'_>, windows: String) {
-        if header
-            .sender()
-            .is_none_or(|sender| sender.as_str() != self.kwin)
-        {
-            return;
+        if let Some(sender) = header.sender() {
+            TOLD.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .report(sender.as_str(), &windows);
         }
-        let report = parse(&windows);
-        if let Err(error) = &report {
-            tracing::debug!(%error, "KWin's window report cannot be read");
-        }
-        *TOLD.lock().unwrap_or_else(PoisonError::into_inner) = report.ok().map(Snapshot::from);
     }
 }
 
@@ -121,7 +141,7 @@ for (const w of (workspace.stackingOrder || workspace.clientList()))
 "#;
 
 /// Runs a script under `name`, in the place of the last one of that name.
-fn run(bus: &Connection, name: &str, script: &str) -> Result<()> {
+fn run(bus: &Connection, destination: &str, name: &str, script: &str) -> Result<()> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     // The runtime directory is the user's alone, so nobody else can put another script there.
     let path = std::path::Path::new(&runtime).join(format!("{name}.js"));
@@ -129,9 +149,9 @@ fn run(bus: &Connection, name: &str, script: &str) -> Result<()> {
     let scripting = |method: &str, body: &[&str]| {
         let (at, on) = ("/Scripting", Some("org.kde.kwin.Scripting"));
         match body {
-            [one] => bus.call_method(Some(KWIN), at, on, method, &(one,)),
-            [one, two] => bus.call_method(Some(KWIN), at, on, method, &(one, two)),
-            _ => bus.call_method(Some(KWIN), at, on, method, &()),
+            [one] => bus.call_method(Some(destination), at, on, method, &(one,)),
+            [one, two] => bus.call_method(Some(destination), at, on, method, &(one, two)),
+            _ => bus.call_method(Some(destination), at, on, method, &()),
         }
     };
     let result = (|| {
@@ -149,42 +169,74 @@ fn run(bus: &Connection, name: &str, script: &str) -> Result<()> {
     result
 }
 fn start() -> Result<()> {
-    let bus = dbus::session()?;
+    follow(dbus::session()?, |bus, owner, script| {
+        run(bus, owner, "rubylight-windows", script)
+    })?;
+    windows::set_source(|| {
+        TOLD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .windows
+            .clone()
+    });
+    Ok(())
+}
+
+fn follow(
+    bus: Connection,
+    load: impl Fn(&Connection, &str, &str) -> Result<()> + Send + 'static,
+) -> Result<()> {
     let names = zbus::blocking::fdo::DBusProxy::new(&bus)?;
     let mut changes = names.receive_name_owner_changed_with_args(&[(0, KWIN)])?;
-    let kwin = names.get_name_owner(KWIN.try_into()?)?;
     let service = bus.unique_name().context("no name on the bus")?.to_string();
-    bus.object_server().at(
-        PATH,
-        Object {
-            kwin: kwin.to_string(),
-        },
-    )?;
+    bus.object_server().at(PATH, Object)?;
     let script = SCRIPT
         .replace("SERVICE", &service)
         .replace("PATH", PATH)
         .replace("INTERFACE", INTERFACE);
-    run(&bus, "rubylight-windows", &script)?;
-    // A replacement compositor has different window identities. Invalidate the cache
-    // on either a name change or a disconnected bus, without polling D-Bus per scan.
-    let owner = std::thread::Builder::new()
+    // Subscribe before the first lookup. Recheck the current owner after
+    // each change, including when several changes arrived during a reload.
+    let name: zbus::names::BusName<'static> = KWIN.try_into()?;
+    std::thread::Builder::new()
         .name("KWin owner".into())
         .spawn(move || {
-            let _ = changes.next();
+            loop {
+                let owner = names
+                    .get_name_owner(name.clone())
+                    .ok()
+                    .map(|n| n.to_string());
+                let changed = TOLD
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .replace(owner.clone());
+                if changed && let Some(owner) = owner {
+                    // KWin may own its name before it exports /Scripting.
+                    for delay in [0, 100, 250, 500] {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                        match load(&bus, &owner, &script) {
+                            Ok(()) => break,
+                            Err(error) if delay == 500 => {
+                                tracing::warn!(%error, "KWin does not report its windows")
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                }
+                if changes.next().is_none() {
+                    TOLD.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .replace(None);
+                    break;
+                }
+            }
         })?;
-    windows::set_source(move || {
-        if owner.is_finished() {
-            return None;
-        }
-        TOLD.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    });
     Ok(())
 }
 /// Starts the reports once, on a KDE desktop.
 pub(crate) fn watch() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        if rubylight_linux_desktop::is_wayland()
+        if (rubylight_linux_desktop::is_wayland()
+            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland")))
             && rubylight_linux_desktop::desktop_names()
                 .iter()
                 .any(|name| name == "kde")
@@ -199,23 +251,11 @@ pub fn activate(pid: u32) -> Result<()> {
     let bus = dbus::session()?;
     run(
         &bus,
+        KWIN,
         "rubylight-activate",
         &ACTIVATE.replace("PID", &pid.to_string()),
     )
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_report_becomes_windows() {
-        let windows = parse(
-            r#"[{"pid":5,"class":"steam_app_1","title":"Game","rect":[0,0,1536.4,864],"active":true,"full":true,"min":false}]"#,
-        )
-        .unwrap();
-        assert_eq!(windows[0].rect.right, 1536);
-        assert!(windows[0].focused && windows[0].fullscreen);
-        assert!(parse("{}").is_err());
-    }
-}
+mod tests;

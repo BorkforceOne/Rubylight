@@ -1,0 +1,1 @@
+- When a Linux compositor restarts, Rubylight finds the screen and windows again and reconnects desktop input. Private games keep their own controls.

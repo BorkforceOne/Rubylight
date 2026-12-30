@@ -4,7 +4,6 @@ use anyhow::{Context, Result, bail, ensure};
 use rubylight_linux_desktop as desktop;
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
     path::PathBuf,
     time::Duration,
 };
@@ -29,8 +28,8 @@ pub(crate) fn makes_displays() -> bool {
 const PATIENCE: Duration = Duration::from_secs(3);
 fn sway(command: &str) -> Result<()> {
     let path = std::env::var_os("SWAYSOCK").context("SWAYSOCK is not set")?;
-    let mut socket = UnixStream::connect(path).context("connecting to sway")?;
-    socket.set_read_timeout(Some(PATIENCE))?;
+    let mut socket = desktop::compositor_ipc(std::path::Path::new(&path), PATIENCE)
+        .context("connecting to sway")?;
     let mut message = b"i3-ipc".to_vec();
     message.extend_from_slice(&u32::try_from(command.len())?.to_ne_bytes());
     message.extend_from_slice(&0u32.to_ne_bytes());
@@ -59,8 +58,7 @@ fn hyprland(command: &str) -> Result<()> {
         .join("hypr")
         .join(signature)
         .join(".socket.sock");
-    let mut socket = UnixStream::connect(path).context("connecting to Hyprland")?;
-    socket.set_read_timeout(Some(PATIENCE))?;
+    let mut socket = desktop::compositor_ipc(&path, PATIENCE).context("connecting to Hyprland")?;
     socket.write_all(command.as_bytes())?;
     let mut answer = String::new();
     socket.read_to_string(&mut answer)?;

@@ -71,6 +71,12 @@ impl CodecRetry {
         self.next
             .is_some_and(|next| now >= next || (requested && now >= self.on_demand))
     }
+    // Sleep may interrupt the very first pass, before completed() sets a
+    // deadline. Even an outstanding client request must wait for the GPU.
+    fn after_sleep(&mut self, now: Instant) {
+        self.on_demand = now + CODEC_RETRY_MIN;
+        self.next = Some(self.on_demand);
+    }
     pub(super) fn warn(&mut self, now: Instant) -> bool {
         if self.warning.is_some_and(|next| now < next) {
             return false;
@@ -399,21 +405,35 @@ impl Host {
                 config.values.remove("amd_ltr_frames");
                 // Nor may a codec depend on the map; the focus check asks for it by itself.
                 config.values.remove("encoder_focus");
+                #[cfg(target_os = "linux")]
+                let slept =
+                    butterpollo_win_graphics::device_loss::DeviceLost::interrupted_by_sleep();
+                #[cfg(not(target_os = "linux"))]
+                let slept = || false;
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
-                    h.probe_codecs_once(&config, retrying, retry.partial != 0)
+                    h.probe_codecs_once(
+                        &config,
+                        || slept() || (retrying && h.launching_or_streaming()),
+                        retry.partial != 0,
+                    )
                 });
                 retrying = true;
                 crate::idle_memory::release();
                 let Some((mut flags, error, retry_pyrowave)) =
                     result.unwrap_or_else(|error| Some((0, Some(format!("{error:#}")), None)))
                 else {
-                    // A stream is starting: leave the encoder to it and probe
-                    // again once it has ended, without judging this attempt.
+                    // A stream or sleep interrupted this pass. It tells us
+                    // nothing about the codecs the card supports.
                     h.probing_codecs.store(false, Ordering::Release);
                     h.startup_codecs.send_replace(true);
                     h.startup_packed.send_replace(true);
                     h.metadata.lock().unwrap().take();
-                    tracing::debug!("encoder capability probe paused for a stream");
+                    if slept() {
+                        retry.after_sleep(Instant::now());
+                        tracing::debug!("encoder capability probe paused for sleep");
+                    } else {
+                        tracing::debug!("encoder capability probe paused for a stream");
+                    }
                     if !h.wait_for_codec_retry(&retry) {
                         return;
                     }
@@ -747,20 +767,19 @@ impl Host {
         self.encoder_mb_rates[codec as usize].store(rate, std::sync::atomic::Ordering::Release);
     }
 
-    /// One pass over every codec. A retry (`yield_to_streams`) stops before
-    /// opening another encoder once a launch or stream appears, returning
-    /// None: a probe must not compete with a stream for the encoder. Once the
+    /// One pass over every codec. Sleep interrupts any pass, and a launch
+    /// or stream interrupts a retry. Return None before opening another
+    /// encoder so the interrupted pass can try again later. Once the
     /// standard codecs are probed, it completes instead and leaves the
     /// optional probes for after the stream.
     fn probe_codecs_once(
         &self,
         config: &Config,
-        yield_to_streams: bool,
+        busy: impl Fn() -> bool,
         partial: bool,
     ) -> Result<Option<ProbePass>> {
         self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
-        let busy = || yield_to_streams && self.launching_or_streaming();
         // Until this pass publishes its result, keep advertising what the
         // separate PyroWave probe found last time.
         let pyrowave = self.codecs.load(std::sync::atomic::Ordering::Acquire) & PYROWAVE_CODECS;
@@ -1328,6 +1347,19 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    fn sleep_reschedules_the_first_codec_pass_and_delays_an_overdue_retry() {
+        let now = Instant::now();
+        let mut retry = CodecRetry::new(now);
+        assert!(!retry.due(now, true));
+        for interrupted in [now, now + CODEC_RETRY_MAX] {
+            retry.after_sleep(interrupted);
+            let deadline = interrupted + CODEC_RETRY_MIN;
+            assert!(!retry.due(deadline - Duration::from_nanos(1), true));
+            assert!(retry.due(deadline, false));
+        }
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

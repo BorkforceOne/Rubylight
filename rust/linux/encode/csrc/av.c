@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <drm_fourcc.h>
 #include <libavcodec/avcodec.h>
@@ -59,6 +60,7 @@ struct rl_av {
 	AVFilterGraph *graph;
 	AVFilterContext *source, *sink;    /* VA-API */
 	AVBufferRef *vulkan, *vulkan_frames;
+	struct shared_device *shared;
 	struct rl_convert *convert;        /* NVENC, VA-API and Vulkan */
 	struct rl_wave *wave;
 	struct rl_worker *worker;
@@ -108,7 +110,15 @@ static atomic_int failed[257], any_failed;
 static _Thread_local unsigned current_card;
 _Thread_local int rl_out_of_memory;
 
-unsigned rl_gpu_node(const char *node)
+/* A card token also identifies the wake cycle in which it was opened.
+ * Work from a previous cycle must never trip the new device's latch. */
+#define CARD_MASK 511u
+static atomic_uint generation;
+static atomic_int sleeping;
+/* Order only faults against power changes. Submissions never take this lock. */
+static pthread_mutex_t power = PTHREAD_MUTEX_INITIALIZER;
+
+static unsigned node_index(const char *node)
 {
 	if (!node) return 0;
 	const char *base = strrchr(node, '/');
@@ -123,11 +133,28 @@ unsigned rl_gpu_node(const char *node)
 	return id + 1;
 }
 
-int rl_gpu_failed(unsigned card) { return atomic_load(&failed[card]); }
+unsigned rl_gpu_node(const char *node) { return atomic_load(&generation) | node_index(node); }
+void rl_gpu_sleep(int preparing)
+{
+	pthread_mutex_lock(&power);
+	atomic_store(&sleeping, 1);
+	atomic_fetch_add(&generation, CARD_MASK + 1);
+	if (!preparing) atomic_store(&sleeping, 0);
+	pthread_mutex_unlock(&power);
+}
+int rl_gpu_stale(unsigned card)
+{
+	return (card & ~CARD_MASK) != atomic_load(&generation) || atomic_load(&sleeping);
+}
+int rl_gpu_failed(unsigned card) { return rl_gpu_stale(card) || atomic_load(&failed[card & CARD_MASK]); }
 void rl_gpu_fail(unsigned card)
 {
-	atomic_store(&failed[card], 1);
-	atomic_store(&any_failed, 1);
+	pthread_mutex_lock(&power);
+	if (!rl_gpu_stale(card)) {
+		atomic_store(&failed[card & CARD_MASK], 1);
+		atomic_store(&any_failed, 1);
+	}
+	pthread_mutex_unlock(&power);
 }
 int rl_gpu_any_failed(void) { return atomic_load(&any_failed); }
 unsigned rl_gpu_current(void) { return current_card; }
@@ -528,6 +555,99 @@ void rl_av_close_codec(struct rl_av *e)
 	avcodec_free_context(&e->ctx);
 }
 
+/* Keep the original process lifetime unless the host explicitly allows
+ * idle release for this node. AMD's launch and teardown order stays intact. */
+static atomic_int can_idle[257], sessions[257];
+static atomic_long last_session[257];
+static long awake_seconds(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec;
+}
+
+void rl_gpu_set_idle(unsigned card, int enable)
+{
+	atomic_store(&can_idle[card & CARD_MASK], enable);
+}
+void rl_gpu_session(unsigned card, int open)
+{
+	unsigned index = card & CARD_MASK;
+	if (!open) atomic_store(&last_session[index], awake_seconds());
+	atomic_fetch_add(&sessions[index], open ? 1 : -1);
+}
+
+struct shared_device {
+	dev_t fs, device;
+	ino_t ino;
+	pthread_mutex_t opening;
+	AVBufferRef *vulkan;
+	unsigned card, users;
+	long last_use;
+	int watching, managed;
+};
+
+/* Called under opening. A session still owns this device between encoders.
+ * Wait from the most recent of encoder teardown and session end. */
+static long take_idle(struct shared_device *slot, long now, AVBufferRef **idle)
+{
+	unsigned index = slot->card & CARD_MASK;
+	if (slot->users || !slot->vulkan || !atomic_load(&can_idle[index]))
+		return 0; /* The next last release arms a fresh timer. */
+	if (atomic_load(&sessions[index])) return 30;
+	long end = atomic_load(&last_session[index]);
+	long left = 30 + (slot->last_use > end ? slot->last_use : end) - now;
+	if (left > 0) return left;
+	*idle = slot->vulkan;
+	slot->vulkan = NULL;
+	return 0;
+}
+
+static void *expire_vulkan(void *data)
+{
+	struct shared_device *slot = data;
+	AVBufferRef *idle = NULL;
+	long delay = 30;
+	do {
+		struct timespec wait = { .tv_sec = delay };
+		while (nanosleep(&wait, &wait) && errno == EINTR) {}
+		pthread_mutex_lock(&slot->opening);
+		delay = take_idle(slot, awake_seconds(), &idle);
+		if (!delay) slot->watching = 0;
+		pthread_mutex_unlock(&slot->opening);
+	} while (delay);
+	av_buffer_unref(&idle);
+	return NULL;
+}
+
+/* Static cache slots alone may start a timer. Never run driver teardown
+ * under the slot lock, or on the video thread at an encoder rebuild. */
+static void release_vulkan(struct rl_av *e)
+{
+	struct shared_device *slot = e->shared;
+	if (slot) {
+		pthread_mutex_lock(&slot->opening);
+		if (slot->vulkan && slot->vulkan->buffer == e->vulkan->buffer && !--slot->users &&
+		    slot->managed && atomic_load(&can_idle[slot->card & CARD_MASK])) {
+			slot->last_use = awake_seconds();
+			if (!slot->watching) {
+				pthread_t worker;
+				if (!pthread_create(&worker, NULL, expire_vulkan, slot)) {
+					slot->watching = 1;
+					pthread_detach(worker);
+				} else {
+					/* Keep the device through this rebuild. Retry
+					 * the timer on the next last release. */
+					av_log(NULL, AV_LOG_WARNING, "Could not start idle GPU timer\n");
+				}
+			}
+		}
+		pthread_mutex_unlock(&slot->opening);
+		e->shared = NULL;
+	}
+	av_buffer_unref(&e->vulkan);
+}
+
 void rl_av_close(struct rl_av *e)
 {
 	RL_GPU_SCOPE(e->card);
@@ -540,7 +660,7 @@ void rl_av_close(struct rl_av *e)
 	}
 	rl_import_close(e->import);
 	av_buffer_unref(&e->vulkan_frames);
-	av_buffer_unref(&e->vulkan);
+	release_vulkan(e);
 	av_frame_free(&e->input);
 	av_packet_free(&e->packet);
 	av_buffer_unref(&e->upload);
@@ -606,14 +726,54 @@ static int drm_input(struct rl_av *e, const struct rl_dmabuf *image, enum AVPixe
 	return 0;
 }
 
-/* One Vulkan device for each GPU as long as the process lives. A mapped picture of FFmpeg's keeps its
- * device alive in a circle, so a new one for each encoder would stay behind, and it takes long to make. */
+/* One Vulkan device per live render node and wake cycle. */
+static int acquire_vulkan(struct shared_device *slot, struct rl_av *e,
+                          int (*create)(struct rl_av *))
+{
+	int ret = 0;
+	AVBufferRef *previous = NULL;
+	if (!slot) return create(e);
+	pthread_mutex_lock(&slot->opening);
+	if (rl_gpu_failed(e->card)) {
+		ret = AVERROR(EIO);
+	} else if (slot->vulkan && slot->card == e->card) {
+		e->vulkan = av_buffer_ref(slot->vulkan);
+		if (!e->vulkan) ret = AVERROR(ENOMEM);
+	} else {
+		/* Old encoders still own their references and close them separately. */
+		previous = slot->vulkan;
+		slot->vulkan = NULL;
+		slot->users = 0;
+		slot->card = e->card;
+		ret = create(e);
+		if (ret >= 0) slot->vulkan = av_buffer_ref(e->vulkan);
+	}
+	if (ret >= 0 && slot->vulkan) {
+		e->shared = slot;
+		slot->users++;
+	}
+	pthread_mutex_unlock(&slot->opening);
+	av_buffer_unref(&previous);
+	return ret;
+}
+
+static int create_vulkan(struct rl_av *e)
+{
+	int ret = av_hwdevice_ctx_create_derived(&e->vulkan, AV_HWDEVICE_TYPE_VULKAN, e->drm, 0);
+	if (ret >= 0 && rl_priority_enabled()) {
+		int result = rl_priority_try(&e->vulkan);
+		if (result) fprintf(stderr, "Rubylight: Vulkan HIGH unavailable (%d), keeping normal GPU priority.\n", result);
+	}
+	return ret;
+}
+
 static int shared_vulkan(struct rl_av *e)
 {
+	if (e->vulkan) return 0;
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 	/* A different card can acquire the same renderD number after hotplug.
 	 * Key the cache by the open DRM node, including its inode. */
-	static struct { dev_t fs, device; ino_t ino; pthread_mutex_t opening; AVBufferRef *vulkan; } known[8];
+	static struct shared_device known[8];
 	static int used;
 	const AVDRMDeviceContext *drm = ((AVHWDeviceContext *)e->drm->data)->hwctx;
 	struct stat node;
@@ -633,33 +793,21 @@ static int shared_vulkan(struct rl_av *e)
 			pthread_mutex_unlock(&lock);
 			return AVERROR(ret);
 		}
+		known[i].managed = 1;
 		known[i].fs = node.st_dev;
 		known[i].device = node.st_rdev;
 		known[i].ino = node.st_ino;
 		used++;
 	}
 	pthread_mutex_unlock(&lock);
-	if (i < 8) pthread_mutex_lock(&known[i].opening);
-	if (i < 8 && known[i].vulkan) {
-		e->vulkan = av_buffer_ref(known[i].vulkan);
-		if (!e->vulkan) ret = AVERROR(ENOMEM);
-	} else {
-		ret = av_hwdevice_ctx_create_derived(&e->vulkan, AV_HWDEVICE_TYPE_VULKAN, e->drm, 0);
-		if (ret >= 0 && rl_priority_enabled()) {
-			int result = rl_priority_try(&e->vulkan);
-			if (result) fprintf(stderr, "Rubylight: Vulkan HIGH unavailable (%d), keeping normal GPU priority.\n", result);
-		}
-		if (ret >= 0 && i < 8) known[i].vulkan = av_buffer_ref(e->vulkan);
-	}
-	if (i < 8) pthread_mutex_unlock(&known[i].opening);
-	return ret;
+	return acquire_vulkan(i < 8 ? &known[i] : NULL, e, create_vulkan);
 }
 
 static int prepare(const char *device, int require_high, char *error, size_t room)
 {
 	RL_GPU_SCOPE(rl_gpu_node(device));
 	if (rl_gpu_stopped()) return stopped(error, room);
-	struct rl_av e = { .device_name = (char *)device };
+	struct rl_av e = { .card = current_card, .device_name = (char *)device };
 	int ret;
 
 	start_log();
@@ -667,7 +815,7 @@ static int prepare(const char *device, int require_high, char *error, size_t roo
 	ret = av_hwdevice_ctx_create(&e.drm, AV_HWDEVICE_TYPE_DRM, device, NULL, 0);
 	if (ret >= 0) ret = shared_vulkan(&e);
 	if (ret >= 0 && require_high && !rl_priority_high(e.vulkan)) ret = AVERROR(EACCES);
-	av_buffer_unref(&e.vulkan);
+	release_vulkan(&e);
 	av_buffer_unref(&e.drm);
 	return ret < 0 ? fail(error, room, "opening the GPU with Vulkan", ret) : 0;
 }
@@ -1530,4 +1678,69 @@ int rl_test_two_cards(void)
 		if (rl_gpu_stopped()) return 0;
 	}
 	return rl_gpu_stopped() && !rl_gpu_failed(b);
+}
+
+/* Exercise the cache with plain, reference-counted bytes. No driver is loaded. */
+static int fake_device(struct rl_av *e)
+{
+	e->vulkan = av_buffer_alloc(1);
+	return e->vulkan ? 0 : AVERROR(ENOMEM);
+}
+
+int rl_test_vulkan_lifetime(void)
+{
+	struct shared_device slot = { .opening = PTHREAD_MUTEX_INITIALIZER };
+	const char *node = "renderD241";
+	struct rl_av first = { .card = rl_gpu_node(node) }, second = { .card = first.card };
+	if (acquire_vulkan(&slot, &first, fake_device)) return 0;
+	release_vulkan(&first);
+	if (!slot.vulkan || slot.users) return 0; /* retained between startup checks */
+	AVBuffer *opened = slot.vulkan->buffer;
+	AVBufferRef *idle = NULL;
+	if (take_idle(&slot, awake_seconds() + 120, &idle) || idle) return 0; /* AMD */
+	rl_gpu_set_idle(first.card, 1);
+	rl_gpu_session(first.card, 1);
+	for (int rebuild = 0; rebuild < 3; rebuild++) {
+		if (acquire_vulkan(&slot, &first, fake_device) || first.vulkan->buffer != opened) return 0;
+		release_vulkan(&first);
+		if (!take_idle(&slot, awake_seconds() + 120, &idle) || idle) return 0;
+	}
+	rl_gpu_session(first.card, 0);
+	long end = atomic_load(&last_session[first.card & CARD_MASK]);
+	if (!take_idle(&slot, end + 29, &idle) || idle) return 0;
+	if (acquire_vulkan(&slot, &first, fake_device) || acquire_vulkan(&slot, &second, fake_device) ||
+	    first.vulkan->buffer != second.vulkan->buffer || slot.users != 2) return 0;
+	release_vulkan(&first);
+	if (!slot.vulkan || slot.users != 1) return 0;
+	rl_gpu_sleep(1);
+	rl_gpu_fail(second.card);
+	rl_gpu_sleep(0);
+	struct rl_av current = { .card = rl_gpu_node(node) };
+	if (acquire_vulkan(&slot, &current, fake_device) || current.vulkan->buffer == second.vulkan->buffer)
+		return 0;
+	rl_gpu_fail(second.card); /* late driver reply from the old session */
+	release_vulkan(&second);
+	if (!slot.vulkan || slot.users != 1 || rl_gpu_failed(current.card)) return 0;
+	release_vulkan(&current);
+	if (take_idle(&slot, end + 30, &idle) || !idle || slot.vulkan) return 0;
+	av_buffer_unref(&idle);
+	rl_gpu_set_idle(current.card, 0);
+	pthread_mutex_destroy(&slot.opening);
+	return !slot.vulkan && !slot.users;
+}
+
+int rl_test_warm_sharing(unsigned count)
+{
+	struct shared_device slot = { .opening = PTHREAD_MUTEX_INITIALIZER };
+	struct rl_av first = { .card = rl_gpu_node("renderD241") }, next = { .card = first.card };
+	if (acquire_vulkan(&slot, &first, fake_device)) return 0;
+	for (unsigned i = 0; i < count; ++i) {
+		if (acquire_vulkan(&slot, &next, fake_device) || next.vulkan->buffer != first.vulkan->buffer)
+			return 0;
+		release_vulkan(&next);
+	}
+	release_vulkan(&first);
+	av_buffer_unref(&slot.vulkan);
+	pthread_mutex_destroy(&slot.opening);
+	return !slot.vulkan && !slot.users;
 }
