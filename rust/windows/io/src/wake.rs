@@ -580,32 +580,32 @@ pub fn should_wake(idle_seconds: u32) -> bool {
     idle_seconds >= WAKE_IDLE_SECONDS
 }
 
-/// A launch may send two mouse moves before it restores a displaced game.
-/// Only discount our own wake if the desktop was untouched before and since.
-static LAUNCH_WAKE: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
-
+/// A launch wake can overwrite the last-input timestamp of a local key
+/// pressed just before SendInput. A changed tick is therefore ambiguous,
+/// even if it matches the wake. Leave the window where the user sees it.
 pub(crate) fn unchanged_since(saved: u32) -> bool {
-    let Ok(now) = last_input_tick() else {
-        return false;
-    };
-    unchanged_input(saved, now, *LAUNCH_WAKE.lock().unwrap())
+    unchanged_input(saved, last_input_tick())
 }
 
-fn unchanged_input(saved: u32, now: u32, wake: Option<(u32, u32)>) -> bool {
-    saved == now || wake == Some((saved, now))
+fn unchanged_input(saved: u32, now: Result<u32>) -> bool {
+    now.is_ok_and(|tick| tick == saved)
 }
 
 #[test]
-fn only_the_hosts_wake_may_intervene_before_window_restore() {
-    assert!(unchanged_input(11, 11, None));
-    assert!(unchanged_input(11, 23, Some((11, 23))));
-    assert!(!unchanged_input(11, 23, Some((17, 23))));
-    assert!(!unchanged_input(11, 28, Some((11, 23))));
-    assert!(!unchanged_input(11, 23, None));
-    // A key pressed during the old two-move gap now lands immediately
-    // before or after the atomic pair. Neither order may pass as our wake.
-    assert!(!unchanged_input(11, 30, Some((29, 30))));
-    assert!(!unchanged_input(11, 31, Some((11, 30))));
+fn local_key_between_sample_and_wake_batch_prevents_window_restore() {
+    let last = std::cell::Cell::new(11);
+    let saved = last.get();
+    assert!(unchanged_input(saved, Ok(last.get())));
+    let wake_sample = last.get();
+    last.set(29); // Local key after the idle sample.
+    assert!(!unchanged_input(saved, Ok(last.get())));
+    last.set(30); // SendInput overwrites the evidence of the key.
+    assert_eq!((wake_sample, last.get()), (11, 30));
+    assert!(!unchanged_input(saved, Ok(last.get())));
+    assert!(!unchanged_input(
+        saved,
+        Err(anyhow::anyhow!("unknown input"))
+    ));
 }
 
 /// Wake an off console display with the net-zero mouse move the clients use:
@@ -620,7 +620,7 @@ fn send_wake(reason: &str, launch: bool) -> Result<()> {
         INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
     };
     let idle = idle_seconds().ok();
-    let input = |delta: i32, time: u32| INPUT {
+    let input = |delta: i32| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -628,7 +628,7 @@ fn send_wake(reason: &str, launch: bool) -> Result<()> {
                 dy: delta,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
-                time,
+                time: 0,
                 dwExtraInfo: 0,
             },
         },
@@ -648,21 +648,11 @@ fn send_wake(reason: &str, launch: bool) -> Result<()> {
     // already there and otherwise on a fresh scoped thread.
     crate::input::on_input_desktop(|| -> Result<()> {
         if launch {
-            // SendInput guarantees events in one batch cannot be interleaved
-            // with keyboard or mouse input. Use our own timestamp, never a
-            // post-send sample which might already belong to a person.
-            let before = last_input_tick().ok();
-            // SAFETY: GetTickCount only reads a clock. One millisecond behind
-            // it distinguishes the wake from physical input on this same tick.
-            let stamp = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
-                .wrapping_sub(1);
-            send(&[input(1, stamp), input(-1, stamp)])?;
-            *LAUNCH_WAKE.lock().unwrap() = before.zip((stamp != 0).then_some(stamp));
-            Ok(())
+            send(&[input(1), input(-1)])
         } else {
-            send(&[input(1, 0)])?;
+            send(&[input(1)])?;
             std::thread::sleep(Duration::from_millis(10));
-            send(&[input(-1, 0)])
+            send(&[input(-1)])
         }
     })?;
     tracing::info!(
