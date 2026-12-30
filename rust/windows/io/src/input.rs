@@ -183,6 +183,8 @@ pub struct Injector {
     vanish_wake_pending: std::cell::Cell<virtual_hid::VanishWake>,
     /// This stream holds a share of the virtual touchpad (`native_touchpad`).
     touchpad: bool,
+    /// Last button state delivered, to keep a held click across stale contact lifts.
+    touchpad_buttons: u8,
     /// The touchpad's plugging was reported.
     touchpad_reported: bool,
     /// The code of the warning last set for the touchpad, so each packet need not look it up.
@@ -276,6 +278,7 @@ impl Injector {
             cursor_wake: false,
             vanish_wake_pending: std::cell::Cell::new(virtual_hid::VanishWake::Armed),
             touchpad: false,
+            touchpad_buttons: 0,
             touchpad_reported: false,
             touchpad_warned: None,
         };

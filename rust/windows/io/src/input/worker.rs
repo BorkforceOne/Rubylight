@@ -79,7 +79,9 @@ impl Desktop {
                 let mut device = open();
                 #[cfg(not(test))]
                 let _priority = crate::os_helpers::InputPriority::enter();
-                let mut progress = queue::Progress::default();
+                // Finishing device discovery is progress too. A key that
+                // arrived during a slow open is still the first real press.
+                let mut progress = queue::Progress::opened();
                 while let Some((next, refresh)) = receive.next(device.next_due()) {
                     let started = Instant::now();
                     match next {
@@ -91,12 +93,19 @@ impl Desktop {
                                     progress.current(batch.queued, Instant::now())
                                 })
                                 .unwrap_or_else(|| {
-                                    batch.retain_releases();
+                                    receive.record_drops(
+                                        batch.retain_releases(device.touchpad_buttons),
+                                    );
                                     if batch.events.is_empty() {
-                                        Vec::new()
-                                    } else {
-                                        device.apply_all(&batch.events)
+                                        return Vec::new();
                                     }
+                                    // A long-press gesture cannot follow a stale release.
+                                    // Send the up before moving beyond the drop target.
+                                    let delay =
+                                        std::mem::take(&mut device.input.policy.left_release_delay);
+                                    let errors = device.apply_all(&batch.events);
+                                    device.input.policy.left_release_delay = delay;
+                                    errors
                                 });
                             let injected = Instant::now();
                             measured.record(batch.queued, started, injected);
@@ -143,16 +152,27 @@ impl Desktop {
         suspended: bool,
         warnings: &butterpollo_session::session::Warnings,
     ) {
-        if self
+        let (stalled, dropped) = self
             .queue
             .upgrade()
-            .is_none_or(|queue| queue.refresh(suspended))
-        {
-            // The driver may still be inside a call. Tell Stream Doctor
-            // from the control loop, using the existing InputBlocked notice.
+            .map(|queue| queue.refresh(suspended))
+            .unwrap_or((true, queue::Dropped::default()));
+        // Warnings::event logs the count and shows the existing InputBlocked
+        // notice. Never log the player's actual keys or pasted text.
+        const MESSAGE: &str = "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.";
+        if dropped.events != 0 {
             warnings.event(
                 "input_injection",
-                "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.",
+                format!(
+                    "{MESSAGE} Dropped {} input events including {} text characters.",
+                    dropped.events, dropped.characters
+                ),
+                butterpollo_session::session::EVENT_PERIOD,
+            );
+        } else if stalled {
+            warnings.event(
+                "input_injection",
+                MESSAGE,
                 butterpollo_session::session::EVENT_PERIOD,
             );
         }

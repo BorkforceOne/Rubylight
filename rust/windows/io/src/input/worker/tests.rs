@@ -135,6 +135,7 @@ fn connecting_while_devices_open_queues_each_edge_once() -> Result<()> {
     )?);
     peer.apply(&CTRL)?;
     peer.apply(&CLICK)?;
+    std::thread::sleep(Duration::from_millis(300));
     assert!(rx.try_recv().is_err());
     go.send(())?;
     assert_eq!(rx.recv_timeout(Duration::from_secs(3))?, (0, -1));
@@ -165,22 +166,17 @@ fn blocked_worker_never_queues_refreshes_or_replays_stale_clicks() -> Result<()>
     let (go, wait) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
     let mut peer = Injector::new("", "vhf")?;
-    let worker = Desktop::start(
-        move || {
-            wait.recv_timeout(Duration::from_secs(3)).unwrap();
-            recording(tx).unwrap()
-        },
-        |_, _, _| {},
-    )?;
-    let queue = worker.queue.upgrade().unwrap();
+    let worker = Desktop::start(move || recording(tx).unwrap(), |_, _, _| {})?;
+    let (entered, busy) = mpsc::channel();
+    worker.update(move |_| {
+        entered.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+    });
+    busy.recv_timeout(Duration::from_secs(3))?;
     peer.desktop = Some(worker);
     let mut other = Injector::new("", "vhf")?;
-    let old = Instant::now() - Duration::from_secs(3);
-    assert!(queue.push(Work::Input(Input {
-        events: vec![CLICK],
-        received: None,
-        queued: old
-    })));
+    peer.apply(&CLICK)?;
+    std::thread::sleep(Duration::from_millis(300));
     for _ in 0..3000 {
         peer.apply(&Event::Relative { x: 1, y: 0 })?;
         peer.refresh()?;
@@ -274,18 +270,99 @@ fn held_w_survives_a_300_ms_stall_but_stale_clicks_do_not() -> Result<()> {
     let second = Duration::from_secs(1);
     peer.apply(&key(true))?;
     assert_eq!(rx.recv_timeout(second)?, (0, -1));
+    peer.apply(&CLICK)?;
+    assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTDOWN.0, 0));
+    let (entered, busy) = mpsc::channel();
     let (go, wait) = mpsc::channel();
     peer.desktop.as_ref().unwrap().update(move |_| {
+        entered.send(()).unwrap();
         wait.recv_timeout(second).unwrap();
     });
+    busy.recv_timeout(second)?;
+    peer.apply(&Event::MouseButton {
+        button: 1,
+        down: false,
+    })?;
+    peer.apply(&Event::Text("abc".into()))?;
     peer.apply(&CLICK)?;
     peer.apply(&Event::Relative { x: 17, y: 0 })?;
     std::thread::sleep(Duration::from_millis(300));
     go.send(())?;
+    assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTUP.0, 0));
     assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_MOVE.0, 17));
+    peer.refresh()?;
+    let warnings = peer.input.warnings.snapshot();
+    let notice = warnings
+        .iter()
+        .find(|notice| notice.code == "input_injection")
+        .unwrap();
+    assert!(
+        notice
+            .message
+            .contains("4 input events including 3 text characters")
+    );
+    assert!(!notice.message.contains("abc"));
     peer.apply(&key(false))?;
     assert_eq!(rx.recv_timeout(second)?, (KEYEVENTF_KEYUP.0, -1));
     drop(peer);
     assert!(rx.into_iter().next().is_none());
+    Ok(())
+}
+
+#[test]
+fn stalled_absolute_drag_releases_at_b_before_moving_to_c() -> Result<()> {
+    let second = Duration::from_secs(2);
+    let at = |x| Event::Absolute {
+        x,
+        y: 200,
+        width: 1000,
+        height: 1000,
+    };
+    let flags = (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE).0;
+    for (left, b, c) in [(0, 16384, 49151), (-1000, 40959, 57343)] {
+        let (tx, rx) = mpsc::channel();
+        let mut peer = Injector::new("", "vhf")?;
+        peer.desktop = Some(Desktop::start(
+            move || {
+                let mut device = recording(tx).unwrap();
+                device.lookup = None;
+                let display = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 1001,
+                    bottom: 1001,
+                };
+                device.rect = Some(display);
+                device.virtual_screen = Some(RECT { left, ..display });
+                device.input.policy.left_release_delay = second;
+                device
+            },
+            |_, _, _| {},
+        )?);
+        peer.apply(&at(0))?;
+        peer.apply(&CLICK)?;
+        assert_eq!(rx.recv_timeout(second)?.0, flags);
+        assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTDOWN.0, 0));
+        let (entered, busy) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        peer.desktop.as_ref().unwrap().update(move |_| {
+            entered.send(()).unwrap();
+            wait.recv_timeout(second).unwrap();
+        });
+        busy.recv_timeout(second)?;
+        peer.apply(&at(250))?;
+        peer.apply(&Event::MouseButton {
+            button: 1,
+            down: false,
+        })?;
+        peer.apply(&at(750))?;
+        std::thread::sleep(Duration::from_millis(300));
+        go.send(())?;
+        assert_eq!(rx.recv_timeout(second)?, (flags, b));
+        assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTUP.0, 0));
+        assert_eq!(rx.recv_timeout(second)?, (flags, c));
+        drop(peer);
+        assert!(rx.into_iter().next().is_none());
+    }
     Ok(())
 }

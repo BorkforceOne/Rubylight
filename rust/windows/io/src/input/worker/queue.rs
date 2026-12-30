@@ -9,7 +9,24 @@ use std::sync::{Condvar, Mutex};
 const MAX_AGE: Duration = Duration::from_millis(250);
 const MAX_EVENTS: usize = 1024;
 const MAX_COMMANDS: usize = 256;
-const PART: usize = 64;
+// Even 10 ms per character should allow another player to use SEND_ORDER
+// well before a quarter second passes.
+const PART: usize = 16;
+
+#[derive(Default)]
+pub(super) struct Dropped {
+    pub events: usize,
+    pub characters: usize,
+}
+
+impl Dropped {
+    fn record(&mut self, e: &Event) {
+        self.events += 1;
+        if let Event::Text(text) = e {
+            self.characters += text.chars().count();
+        }
+    }
+}
 
 /// An old queue timestamp alone cannot distinguish a long paste from a hang.
 /// Check service gaps, including time spent waiting for another injector.
@@ -20,6 +37,13 @@ pub(super) struct Progress {
 }
 
 impl Progress {
+    pub fn opened() -> Self {
+        Self {
+            last: Some(Instant::now()),
+            stalled_until: None,
+        }
+    }
+
     pub fn finished(&mut self, started: Instant, now: Instant) {
         if now.saturating_duration_since(started) >= MAX_AGE {
             self.stalled_until = Some(now);
@@ -41,20 +65,14 @@ pub(super) struct Input {
 }
 
 impl Input {
-    /// Do not replay an old press or wheel tick. A held key without an up
-    /// stays held. Keep releases and the final pointer position.
-    pub fn retain_releases(&mut self) {
-        let mut final_position = self
-            .events
-            .iter()
-            .rposition(|event| matches!(event, Event::Absolute { .. }));
+    /// Keep motion on both sides of each release. The pointer must be at
+    /// the drop target when the button goes up, even if it moved on later.
+    pub fn retain_releases(&mut self, mut pad_buttons: u8) -> Dropped {
+        let mut dropped = Dropped::default();
         self.events.retain_mut(|event| {
-            let at = final_position;
-            final_position = final_position.and_then(|n| n.checked_sub(1));
-            match event {
+            let keep = match event {
                 Event::Keyboard { down, .. } | Event::MouseButton { down, .. } => !*down,
-                Event::Relative { .. } => at.is_none(),
-                Event::Absolute { .. } => at == Some(0),
+                Event::Relative { .. } | Event::Absolute { .. } => true,
                 Event::Touch { event, .. } | Event::Pen { event, .. } => {
                     matches!(*event, 2 | 4 | 6 | 7)
                 }
@@ -72,14 +90,21 @@ impl Input {
                         }
                     }
                     *contacts_len = count as u8;
-                    if count > 0 {
-                        *buttons = 0;
-                    }
-                    *buttons == 0
+                    // A contact can lift while another finger holds the click.
+                    // Accept releases only, never resurrect a stale press.
+                    *buttons &= pad_buttons;
+                    let released = *buttons != pad_buttons;
+                    pad_buttons = *buttons;
+                    count > 0 || released
                 }
                 _ => false,
+            };
+            if !keep {
+                dropped.record(event);
             }
+            keep
         });
+        dropped
     }
 
     fn merge(&mut self, event: &Event) -> bool {
@@ -114,6 +139,7 @@ struct Pending {
     events: usize,
     updates: usize,
     active: Option<Instant>,
+    dropped: Dropped,
     // These are periodic maintenance, not barriers between moves.
     refresh: Option<bool>,
     closed: bool,
@@ -150,32 +176,56 @@ impl Pending {
 
     fn append(&mut self, input: Input) {
         // Keep the producer's allocation on an idle queue.
-        if input.events.len() <= PART && !matches!(self.commands.back(), Some(Work::Input(_))) {
+        let single = |e: &Event| !matches!(e, Event::Text(s) if s.chars().nth(1).is_some());
+        if input.events.len() <= PART
+            && input.events.iter().all(single)
+            && !matches!(self.commands.back(), Some(Work::Input(_)))
+        {
             self.events += input.edges();
             self.commands.push_back(Work::Input(input));
             return;
         }
         for event in input.events {
-            if let Some(Work::Input(batch)) = self.commands.back_mut() {
-                if batch.merge(&event) {
-                    continue;
+            if let Event::Text(text) = &event
+                && !single(&event)
+            {
+                // A wire packet can also contain several UTF-8 characters.
+                for ch in text.chars() {
+                    self.append_event(Event::Text(ch.to_string()), input.received, input.queued);
                 }
-                if batch.events.len() < PART {
-                    self.events += usize::from(!matches!(event, Event::Text(_)));
-                    batch.events.push(event);
-                    continue;
-                }
+            } else {
+                self.append_event(event, input.received, input.queued);
             }
-            self.events += usize::from(!matches!(event, Event::Text(_)));
-            self.commands.push_back(Work::Input(Input {
-                events: vec![event],
-                received: input.received,
-                queued: input.queued,
-            }));
         }
     }
 
+    fn append_event(&mut self, event: Event, received: Option<Instant>, queued: Instant) {
+        if let Some(Work::Input(batch)) = self.commands.back_mut() {
+            if batch.merge(&event) {
+                return;
+            }
+            if batch.events.len() < PART {
+                self.events += usize::from(!matches!(event, Event::Text(_)));
+                batch.events.push(event);
+                return;
+            }
+        }
+        self.events += usize::from(!matches!(event, Event::Text(_)));
+        self.commands.push_back(Work::Input(Input {
+            events: vec![event],
+            received,
+            queued,
+        }));
+    }
+
     fn reset(&mut self) {
+        for work in &self.commands {
+            if let Work::Input(batch) = work {
+                for event in &batch.events {
+                    self.dropped.record(event);
+                }
+            }
+        }
         // Keep layout and permission updates when discarding a flood of
         // presses. A flood of the updates themselves must also remain bounded.
         if self.updates >= MAX_COMMANDS {
@@ -245,14 +295,23 @@ impl Queue {
         self.wake.notify_one();
     }
 
-    pub fn refresh(&self, suspended: bool) -> bool {
+    pub fn record_drops(&self, dropped: Dropped) {
+        if dropped.events != 0 {
+            let mut pending = self.pending.lock().unwrap();
+            pending.dropped.events += dropped.events;
+            pending.dropped.characters += dropped.characters;
+        }
+    }
+
+    pub fn refresh(&self, suspended: bool) -> (bool, Dropped) {
         let mut pending = self.pending.lock().unwrap();
         if pending.refresh.replace(suspended).is_none() {
             self.wake.notify_one();
         }
-        pending
+        let stalled = pending
             .active
-            .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
+            .is_some_and(|at| at.elapsed() >= Duration::from_secs(1));
+        (stalled, std::mem::take(&mut pending.dropped))
     }
 
     pub fn next(&self, due: Option<Instant>) -> Option<(Option<Work>, Option<bool>)> {
@@ -335,11 +394,11 @@ mod tests {
     #[test]
     fn control_tick_detects_a_stall_even_with_no_new_packets() {
         let queue = Queue::opening();
-        assert!(!queue.refresh(false));
+        assert!(!queue.refresh(false).0);
         queue.pending.lock().unwrap().active = Some(Instant::now() - Duration::from_secs(2));
-        assert!(queue.refresh(false));
+        assert!(queue.refresh(false).0);
         assert!(matches!(queue.next(None), Some((None, Some(false)))));
-        assert!(!queue.refresh(false));
+        assert!(!queue.refresh(false).0);
     }
 
     #[test]
@@ -382,33 +441,63 @@ mod tests {
         assert!(!Progress::default().current(batch.queued, now + MAX_AGE));
     }
     #[test]
-    fn long_paste_advances_in_small_parts_while_a_three_ms_driver_makes_progress() {
+    fn long_paste_advances_in_small_parts_while_a_slow_driver_makes_progress() {
         let start = Instant::now();
-        let mut pending = Pending::default();
         let expected = "aBこんにちは🚀𝄞"
             .chars()
             .cycle()
             .take(5000)
             .collect::<String>();
-        for ch in expected.chars() {
-            assert!(pending.push(input(Event::Text(ch.to_string()), start)));
-        }
-        let mut delivered = String::new();
-        let mut progress = Progress::default();
-        let mut now = start;
-        while let Some(Work::Input(batch)) = pending.next() {
-            assert!(batch.events.len() <= 64);
-            assert!(progress.current(batch.queued, now));
-            let started = now;
-            for event in batch.events {
-                let Event::Text(text) = event else { panic!() };
-                delivered.push_str(&text);
-                now += Duration::from_millis(3);
+        for (ms, size) in [(3, 1), (10, 1), (10, 17)] {
+            let mut pending = Pending::default();
+            let mut chars = expected.chars().peekable();
+            while chars.peek().is_some() {
+                let text = chars.by_ref().take(size).collect();
+                assert!(pending.push(input(Event::Text(text), start)));
             }
-            progress.finished(started, now);
+            let mut delivered = String::new();
+            let mut progress = Progress::default();
+            let mut now = start;
+            while let Some(Work::Input(batch)) = pending.next() {
+                assert!(progress.current(batch.queued, now));
+                let started = now;
+                for event in batch.events {
+                    let Event::Text(text) = event else { panic!() };
+                    now += Duration::from_millis(ms * text.chars().count() as u64);
+                    delivered.push_str(&text);
+                }
+                assert!(now - started <= Duration::from_millis(ms * 16));
+                progress.finished(started, now);
+            }
+            assert_eq!(now - start, Duration::from_millis(5000 * ms));
+            assert_eq!(delivered, expected);
         }
-        assert_eq!(now - start, Duration::from_secs(15));
-        assert_eq!(delivered, expected);
+    }
+
+    #[test]
+    fn lifting_a_finger_keeps_the_touchpad_click_until_its_own_release() {
+        use butterpollo_input_policy::virtual_hid::{Contact, MAX_CONTACTS};
+        let pad = |buttons, event| Event::Touchpad {
+            frame: false,
+            buttons,
+            width_mm: 120,
+            height_mm: 90,
+            contacts: [Contact {
+                event,
+                id: 2,
+                x: 0.3,
+                y: 0.5,
+            }; MAX_CONTACTS],
+            contacts_len: 1,
+        };
+        let mut batch = Input {
+            events: vec![pad(1, 2), pad(0, 2), pad(1, 2), Event::Text("abc".into())],
+            received: None,
+            queued: Instant::now(),
+        };
+        let dropped = batch.retain_releases(1);
+        assert_eq!(batch.events, [pad(1, 2), pad(0, 2), pad(0, 2)]);
+        assert_eq!((dropped.events, dropped.characters), (1, 3));
     }
 
     #[test]
@@ -458,6 +547,7 @@ mod tests {
             )));
         }
         assert!(queue.push(input(Event::Relative { x: 1, y: 0 }, now)));
+        assert_eq!(queue.dropped.events, MAX_EVENTS + 1);
         assert!(matches!(queue.next(), Some(Work::Update(_))));
         let Some(Work::Input(batch)) = queue.next() else {
             panic!()
