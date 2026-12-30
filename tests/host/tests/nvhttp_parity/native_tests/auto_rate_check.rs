@@ -83,3 +83,35 @@ async fn auto_rate_check_enforces_caller_permissions_and_budget() {
         .assert_error(400, "invalid_request");
     }
 }
+
+#[tokio::test]
+async fn disabling_adaptation_withdraws_the_feature_and_rejects_an_old_page() {
+    let s = Setup::with(LAUNCH);
+    let offered = || async {
+        let reply = s.get("/capabilities").await;
+        let capabilities: Capabilities = serde_json::from_slice(&reply.body).unwrap();
+        capabilities
+            .features
+            .iter()
+            .any(|name| name == "session.auto_rate_check")
+    };
+    assert!(offered().await);
+    s.host()
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("bitrate_adaptation".into(), "off".into());
+    assert!(!offered().await);
+    send(
+        &s.f,
+        true,
+        &s.connection,
+        "POST",
+        &format!("{PREFIX}/session/auto-rate-check"),
+        Some("application/json"),
+        r#"{"wanted_kbps":28284}"#,
+    )
+    .await
+    .assert_error(503, "temporarily_unavailable");
+}

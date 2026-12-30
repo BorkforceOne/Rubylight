@@ -589,8 +589,9 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
-        // The monitor a launch starts on, for a device that could also change it during the stream.
+        // Only a device that can launch may ask for paced video before play.
         .chain((auto_rate && client.allows(LAUNCH)).then_some(feature::AUTO_RATE_CHECK))
+        // The monitor a launch starts on, for a device that could also change it during the stream.
         .chain(launch_monitors::offered(client).then_some(feature::LAUNCH_MONITOR))
         // Generated frames for the game being streamed, while Lossless Scaling is on this PC;
         // switching them needs Launch and Host control.
