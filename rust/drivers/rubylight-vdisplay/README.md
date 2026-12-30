@@ -107,6 +107,8 @@ within five seconds of a stop, the isolated driver process ends. The INF disable
 
 Discovery shares a single worker and a two-second cache. A cold read or launch probe waits up
 to 150 ms. A status read can use the previous answer. Launch needs a fresh response.
+A new display gets its own handle through a separate worker with a 500 ms deadline,
+including when a named virtual output skips discovery.
 On an IOCTL timeout the host signals the service to check independently. Two handshake
 timeouts a minute apart on a present device trigger one PnP restart by hardware ID.
 The watch waits for a successful check before allowing another restart.

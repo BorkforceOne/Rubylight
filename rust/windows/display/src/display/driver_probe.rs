@@ -80,6 +80,34 @@ pub(super) fn read(launch: bool) -> Option<Answer> {
     })
 }
 
+/// A named virtual output skips discovery, and even a successful probe
+/// cannot guarantee the next open will work. Return an owned handle only to
+/// a caller still waiting for it. Never retain one in the discovery cache.
+pub(super) fn open_for_create() -> anyhow::Result<Control> {
+    use std::sync::mpsc::{self, SyncSender};
+    type Reply = SyncSender<anyhow::Result<Control>>;
+    static OPENER: LazyLock<std::io::Result<SyncSender<Reply>>> = LazyLock::new(|| {
+        let (send, requests) = mpsc::sync_channel::<Reply>(1);
+        std::thread::Builder::new()
+            .name("display-open".into())
+            .spawn(move || {
+                for reply in requests {
+                    let _ = reply.send(Control::open_recovering());
+                }
+            })?;
+        Ok(send)
+    });
+    let (reply, result) = mpsc::sync_channel(0);
+    OPENER
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .try_send(reply)
+        .map_err(|_| anyhow::anyhow!("display driver is busy"))?;
+    result
+        .recv_timeout(Duration::from_millis(500))
+        .map_err(|_| anyhow::anyhow!("the virtual display driver did not respond"))?
+}
+
 #[test]
 fn stalled_refresh_keeps_the_last_answer_without_launching_more_workers() {
     let probe = Arc::new(Probe::default());

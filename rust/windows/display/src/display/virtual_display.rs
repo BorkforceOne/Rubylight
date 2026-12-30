@@ -119,7 +119,7 @@ impl VirtualDisplay {
             options.mode_list_mhz,
         )
         .min(1_000_000);
-        let driver = Control::open_recovering()?;
+        let driver = super::driver_probe::open_for_create()?;
         // Before the display joins the desktop and Windows rescales the others.
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
         let id = butterpollo_media_policy::display_policy::virtual_display_id(stable_id);
