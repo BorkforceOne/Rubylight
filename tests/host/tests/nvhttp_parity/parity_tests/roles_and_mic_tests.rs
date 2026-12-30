@@ -239,3 +239,78 @@ fn input_and_monitor_roles_resolve_without_starting_an_app_or_preparing_hardware
     assert!(f.host.current_app.lock().unwrap().is_none());
     assert!(session.launch.preparation.lock().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn remote_monitor_turned_off_is_not_listed_and_starts_no_new_session() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let app_id = f.host.apps.read().unwrap()[0].id();
+    let switch = |on: bool| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("enable_remote_monitor".into(), on.to_string());
+    };
+    let listed = async || -> Vec<String> {
+        document(request(&f, true, "GET", "/applist").await)
+            .await
+            .children
+            .iter()
+            .filter_map(xmltree::XMLNode::as_element)
+            .map(|entry| field(entry, "AppTitle"))
+            .collect()
+    };
+    let tile = Args::new();
+    let mut query = Args::new();
+    query.insert("remote_monitor".into(), "1".into());
+    let resolve = |args: &Args, control, owner, resume| {
+        resolve_launch_app(&f.host, args, &client, app_id, control, owner, resume)
+            .map(|resolved| resolved.0)
+            .map_err(|error| error.to_string())
+    };
+    // Listed and started unless it is turned off.
+    let by_default = listed().await;
+    assert!(by_default.contains(&"Remote Monitor".to_string()));
+    switch(false);
+    let without = listed().await;
+    assert_eq!(without.len(), by_default.len() - 1);
+    assert!(!without.contains(&"Remote Monitor".to_string()));
+    // The tile an old list still shows, and the query on /launch and /resume.
+    for (args, control, resume) in [
+        (&tile, Some(Control::Monitor), false),
+        (&query, None, false),
+        (&query, None, true),
+        (&query, Some(Control::Resume), true),
+    ] {
+        assert_eq!(
+            resolve(args, control, remote::Owner::None, resume).unwrap_err(),
+            "Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings.",
+            "{control:?} resume={resume}"
+        );
+    }
+    // The monitor a device still has stays its to resume.
+    for (args, control) in [
+        (&tile, Some(Control::Resume)),
+        (&query, Some(Control::Resume)),
+        (&query, None),
+    ] {
+        assert_eq!(
+            resolve(args, control, remote::Owner::Monitor, true).unwrap(),
+            Role::RemoteMonitor,
+            "{control:?}"
+        );
+    }
+    // Everything else starts as before.
+    assert_eq!(
+        resolve(&tile, None, remote::Owner::None, false).unwrap(),
+        Role::Stream
+    );
+    switch(true);
+    assert_eq!(listed().await, by_default);
+    assert_eq!(
+        resolve(&tile, Some(Control::Monitor), remote::Owner::None, false).unwrap(),
+        Role::RemoteMonitor
+    );
+}

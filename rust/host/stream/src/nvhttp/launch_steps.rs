@@ -261,6 +261,16 @@ pub fn resolve_launch_app(
             "Remote Input is off on this PC. Turn on Remote Input app entry in the Rubylight console, under Settings."
         );
     }
+    // A stale Monitor tile for its owner is normalized to a resume before this check.
+    // A fresh launch by query alone must still respect the PC switch.
+    if role == Role::RemoteMonitor
+        && (!resume || owner != remote::Owner::Monitor)
+        && !h.config.read().unwrap().enable_remote_monitor()
+    {
+        bail!(
+            "Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings."
+        );
+    }
     if mic_only {
         // Whatever it names, it starts no app. It is a launch, never a resume
         // or a tile, so a device that may only view streams cannot start one.
