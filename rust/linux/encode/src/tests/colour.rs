@@ -19,8 +19,10 @@ fn from_pq(buffer: bool, transfer: i32, pixels: &[[u8; 3]], width: usize) -> Opt
     };
     let out = converted_with(&raw, pixels, width, view, 1)?;
     Some(
-        out.chunks_exact(2)
-            .map(|p| u16::from_le_bytes([p[0], p[1]]) >> 6)
+        out.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&p| u16::from_le_bytes(p) >> 6)
             .collect(),
     )
 }
@@ -48,7 +50,7 @@ fn hlg_and_wide_sdr_limit_highlights_before_chroma() {
 #[test]
 fn pyrowave_centres_chroma_and_standard_codecs_keep_left_siting() {
     let mut edge = [[0; 3]; SIZE];
-    for row in edge.chunks_exact_mut(WIDTH) {
+    for row in edge.as_chunks_mut::<WIDTH>().0 {
         row[8..].fill([255, 0, 0]);
     }
     for slices in [0, 2, 3] {
@@ -63,11 +65,11 @@ fn pyrowave_centres_chroma_and_standard_codecs_keep_left_siting() {
             assert_eq!(out[SIZE + SIZE / 4 + 4], 240);
         } else {
             // Check every byte of the native SDR picture against the original BT.709 codes.
-            for row in out[..SIZE].chunks_exact(WIDTH) {
+            for row in out[..SIZE].as_chunks::<WIDTH>().0 {
                 assert_eq!(&row[..8], &[16; 8]);
                 assert_eq!(&row[8..], &[63; WIDTH - 8]);
             }
-            for row in out[SIZE..SIZE * 3 / 2].chunks_exact(WIDTH) {
+            for row in out[SIZE..SIZE * 3 / 2].as_chunks::<WIDTH>().0 {
                 assert_eq!(&row[..8], &[128; 8]);
                 assert_eq!(&row[8..10], &[109, 212]);
                 assert_eq!(&row[10..], &[102, 240].repeat((WIDTH - 10) / 2));

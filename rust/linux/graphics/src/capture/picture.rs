@@ -14,6 +14,8 @@ use std::{
 
 pub use butterpollo_media_policy::capture_policy::picture::{Image, Pixel, PointerShape};
 
+// Each picture holds exactly one. A box would cost an allocation per captured frame.
+#[allow(clippy::large_enum_variant)]
 enum Memory {
     Compositor(Frame),
     Driver {
