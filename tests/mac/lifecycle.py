@@ -79,7 +79,7 @@ def exercise(args, work, launch_host, motion):
         small, large = (1280, 720, 60), (1920, 1080, 60)
         run('start', device.launch(app, *small), small, 'h264', clip=True)
         assert device.info().findtext('currentgame') == app
-        resumed = device._get('/resume', mode='x'.join(map(str, small)), rikey=bytes(range(16)).hex(), rikeyid='123',
+        resumed = device._get('/resume', rikey=bytes(range(16)).hex(), rikeyid='123',
                               surroundAudioInfo='196610', corever='1').findtext('sessionUrl0')
         run('reconnect', resumed, small, 'h264')
         device.cancel()
