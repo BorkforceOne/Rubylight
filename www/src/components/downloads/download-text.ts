@@ -12,6 +12,7 @@ export const fingerprint = '312ed322c7c29d1aec4fae4a3979ebcb557af44d821d7f4746c0
 /** The Linux host's installer, which nginx.conf passes on to packaging/linux/install.sh. */
 export const linuxHost = 'curl -fsSL https://rubylight.de/install.sh | sh'
 export const flatpak = 'flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref'
+export const hostBrew = 'brew install --cask ramazankara/tap/rubylight'
 export const homebrew = 'brew install --cask ramazankara/tap/nightjar'
 export const deckyUrl = `${links.clientReleases}/latest/download/nightjar-decky.zip`
 /** The plugin for the PC with the games (docs/linux-install.md, “Decky Loader plugin”). */
@@ -38,10 +39,10 @@ const en = {
   title: 'Downloads for Rubylight and Nightjar',
   description: 'All downloads for streaming PC games with Rubylight and Nightjar: Windows, Android, Fire TV, Google TV, LG TV, Linux, Steam Deck, Mac and iPhone.',
   heading: 'Which device is it for?',
-  lead: 'Rubylight goes on the PC with your games, Nightjar on the device you play on. Every file here is free.',
+  lead: 'Rubylight goes on the PC or Mac with your games, Nightjar on the device you play on. Every file here is free.',
 
   pc: {
-    title: 'On the PC with your games',
+    title: 'On the PC or Mac with your games',
     get: 'Rubylight for Windows',
     steps: 'Every step with pictures',
     elsewhere: 'Open this address on that PC:',
@@ -117,10 +118,10 @@ const en = {
         get: 'Get Nightjar for Windows',
         steps: [
           { title: 'Open the file', text: 'It installs without administrator rights.' },
-          { title: 'Pair the PC with your games', text: 'Nightjar finds it on your home network and shows a PIN. Type it there.' },
+          { title: 'Pair the PC or Mac with your games', text: 'Nightjar finds it on your home network and shows a PIN. Type it there.' },
           { title: 'Choose a game', text: 'They’re all there, with their covers.' },
         ],
-        more: 'Is this the PC with your games?',
+        more: 'Is this the PC or Mac with your games?',
         link: 'Then get Rubylight',
       },
       linux: {
@@ -195,7 +196,7 @@ const en = {
   shelf: {
     label: 'All devices',
     names: {
-      rubylight: 'Your PC',
+      rubylight: 'PC or Mac',
       android: 'Android',
       tv: 'Fire TV, Google TV',
       lg: 'LG TV',
@@ -220,7 +221,7 @@ const en = {
   },
 
   rubylight: {
-    lead: 'For the PC with your games.',
+    lead: 'For the PC or Mac with your games.',
     needs: 'Windows 10 and 11, with Radeon, GeForce or Intel graphics',
     works: 'Find your card',
     get: 'Rubylight for Windows',
@@ -234,6 +235,15 @@ const en = {
     nvidia: {
       title: 'NVIDIA components',
       text: 'For RTX HDR and RTX Video. Rubylight also fetches them for you, under <b>Settings → Picture → Integrations → NVIDIA components → Download</b>.',
+    },
+    mac: {
+      needs: 'Apple silicon and macOS 13 or later',
+      guide: 'Stream from a Mac',
+      credit: 'built Rubylight for Mac.',
+      get: 'Rubylight for Mac',
+      install: 'Open the disk image, drag Rubylight to <b>Applications</b> and open it there. Or use Homebrew.',
+      first: 'If Apple can’t verify the app, click <b>Done</b>. For a download you trust, go to <b>System Settings → Privacy & Security</b> and click <b>Open Anyway</b>.',
+      updates: 'Choose <b>Check for updates</b> in the menu bar or run <code>brew upgrade --cask rubylight</code>.',
     },
     linux: {
       needs: 'Ubuntu, Debian, Fedora, openSUSE, Arch, SteamOS and their relatives, with Radeon, GeForce or Intel graphics',
@@ -358,10 +368,10 @@ const de: DownloadText = {
   title: 'Downloads für Rubylight und Nightjar',
   description: 'Alle Downloads, um PC-Spiele mit Rubylight und Nightjar zu streamen: Windows, Android, Fire TV, Google TV, LG-TV, Linux, Steam Deck, Mac und iPhone.',
   heading: 'Für welches Gerät?',
-  lead: 'Rubylight kommt auf den PC mit deinen Spielen, Nightjar auf das Gerät, auf dem du spielst. Alle Dateien hier sind kostenlos.',
+  lead: 'Rubylight kommt auf den PC oder Mac mit deinen Spielen, Nightjar auf das Gerät, auf dem du spielst. Alle Dateien hier sind kostenlos.',
 
   pc: {
-    title: 'Auf den PC mit deinen Spielen',
+    title: 'Auf den PC oder Mac mit deinen Spielen',
     get: 'Rubylight für Windows',
     steps: 'Jeder Schritt mit Bildern',
     elsewhere: 'Öffne auf diesem PC die Adresse:',
@@ -438,7 +448,7 @@ const de: DownloadText = {
         get: 'Nightjar für Windows laden',
         steps: [
           { title: 'Öffne die Datei', text: 'Es geht ohne Administratorrechte.' },
-          { title: 'Kopple den PC mit deinen Spielen', text: 'Nightjar findet ihn in deinem Heimnetz und zeigt eine PIN. Gib sie dort ein.' },
+          { title: 'Kopple den PC oder Mac mit deinen Spielen', text: 'Nightjar findet ihn in deinem Heimnetz und zeigt eine PIN. Gib sie dort ein.' },
           { title: 'Wähl ein Spiel', text: 'Sie sind alle da, mit ihren Covern.' },
         ],
         more: 'Deine Spiele sind auf diesem PC?',
@@ -519,7 +529,7 @@ const de: DownloadText = {
   shelf: {
     label: 'Alle Geräte',
     names: {
-      rubylight: 'Dein PC',
+      rubylight: 'PC oder Mac',
       android: 'Android',
       tv: 'Fire TV, Google TV',
       lg: 'LG-Fernseher',
@@ -544,7 +554,7 @@ const de: DownloadText = {
   },
 
   rubylight: {
-    lead: 'Für den PC mit deinen Spielen.',
+    lead: 'Für den PC oder Mac mit deinen Spielen.',
     needs: 'Windows 10 und 11, mit Radeon-, GeForce- oder Intel-Grafik',
     works: 'Deine Karte finden',
     get: 'Rubylight für Windows',
@@ -558,6 +568,15 @@ const de: DownloadText = {
     nvidia: {
       title: 'NVIDIA-Komponenten',
       text: 'Für RTX HDR und RTX Video. Rubylight holt sie auch selbst, unter <b>Einstellungen → Bild → Integrationen → NVIDIA-Komponenten → Herunterladen</b>.',
+    },
+    mac: {
+      needs: 'Mac mit Apple-Chip und macOS ab 13',
+      guide: 'Vom Mac streamen (Englisch)',
+      credit: 'hat Rubylight für den Mac entwickelt.',
+      get: 'Rubylight für den Mac',
+      install: 'Öffne das Image, zieh Rubylight in den Ordner <b>Programme</b> und öffne es dort. Oder nutze Homebrew.',
+      first: 'Kann Apple die App nicht überprüfen, klick auf <b>Fertig</b>. Wenn du dem Download vertraust, geh zu <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und klick auf <b>Dennoch öffnen</b>.',
+      updates: 'Wähl in der Menüleiste <b>Nach Updates suchen</b> oder nutze <code>brew upgrade --cask rubylight</code>.',
     },
     linux: {
       needs: 'Ubuntu, Debian, Fedora, openSUSE, Arch, SteamOS und ihre Verwandten, mit Radeon-, GeForce- oder Intel-Grafik',

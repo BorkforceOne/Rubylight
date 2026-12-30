@@ -69,6 +69,7 @@ function find(from: Releases, product: Product, name: string): Found | undefined
 
 /** The files people look for, by the name they have in every release. */
 export const names = {
+  macHost: 'rubylight-{version}-macos-arm64.dmg',
   setup: 'rubylight-setup-{version}.exe',
   portable: 'rubylight-{version}-windows-x64.zip',
   nvidia: 'rubylight-nvidia-component-{version}.zip',
@@ -100,7 +101,12 @@ export type FileKey = keyof typeof names
 /** The packages that come from a Mac: a new release can be without them for a few hours. */
 export const forApple = (key: FileKey) => key === 'mac' || key === 'ios' || key === 'tvos'
 
-export const productOf = (key: FileKey): Product => (key === 'setup' || key === 'portable' || key === 'nvidia' ? 'rubylight' : 'nightjar')
+export const productOf = (key: FileKey): Product => (key === 'macHost' || key === 'setup' || key === 'portable' || key === 'nvidia' ? 'rubylight' : 'nightjar')
 
 /** The newest release that has this file, whichever of the two it belongs to. */
 export const pick = (from: Releases, key: FileKey): Found | undefined => find(from, productOf(key), names[key])
+
+/** Only offer the checksum alongside the exact image it belongs to. */
+export function checksum(found: Found): string | undefined {
+  return found.release.files.some(({ name }) => name === found.file.name + '.sha256') ? found.url + '.sha256' : undefined
+}

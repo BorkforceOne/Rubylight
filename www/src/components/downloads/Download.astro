@@ -9,11 +9,11 @@ import Gem from '@/components/Gem.astro'
 import Icon from '@/components/Icon.astro'
 import PageHead from '@/components/PageHead.astro'
 import { links } from '@/data/links.ts'
-import { type FileKey, type Found, checksums, forApple, pick, productOf, releases, source, version } from '@/data/releases.ts'
+import { type FileKey, type Found, checksum, checksums, forApple, pick, productOf, releases, source, version } from '@/data/releases.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import Code from './Code.astro'
-import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, hostDeckyUrl, lgList, linuxHost } from './download-text.ts'
+import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, hostBrew, hostDeckyUrl, lgList, linuxHost } from './download-text.ts'
 import Entry from './Entry.astro'
 import Facts from './Facts.astro'
 import Files from './Files.astro'
@@ -35,6 +35,9 @@ const get = (key: FileKey): Found => {
   return found
 }
 /** Its box is on the page from the start, but only seen once a release has the file. */
+const macHost = pick(releases, 'macHost')
+const digest = macHost && checksum(macHost)
+const mac = t.rubylight.mac
 const appletv = pick(releases, 'tvos')
 const steps = (id: string) => to('nightjar', lang, id)
 const list = (key: FileKey) => ({ key, found: get(key), app: key === 'setup' ? 'Rubylight' : 'Nightjar', where: key === 'mac' ? ' (Mac, iPhone, iPad, Apple TV)' : '' })
@@ -83,6 +86,22 @@ const lists = [list('setup'), list('android'), list('mac')]
             <p set:html={t.rubylight.linux.deckyText} />
             <Command text={hostDeckyUrl} lang={lang} />
           </Fold>
+        </Entry>
+        <Entry id="pc-mac" name="Mac" needs={mac.needs} kind="mac">
+          <p slot="who"><a href="/docs/macos/">{mac.guide}</a></p>
+          <p slot="who"><a href="https://github.com/kidoman">Karan Misra</a> {mac.credit}</p>
+          <div data-file="macHost" data-tag={macHost?.release.tag} hidden={!macHost}>
+            <div class="get">
+              <Button href={macHost?.url ?? links.hostReleases} size="large" icon="down" lang={lang} data-part="link">{mac.get}</Button>
+              <Facts file="macHost" found={macHost ?? get('setup')} lang={lang} />
+              <a data-part="checksum" href={digest} hidden={!digest}>.sha256</a>
+            </div>
+          </div>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p set:html={mac.install} /><Command text={hostBrew} lang={lang} /></dd></div>
+            <div><dt>{t.labels.first}</dt><dd><p set:html={mac.first} /></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p set:html={mac.updates} /></dd></div>
+          </dl>
         </Entry>
       </section>
 

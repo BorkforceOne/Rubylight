@@ -82,6 +82,13 @@ export async function verify(build) {
   const pages = new Map()
   for (const file of files.filter((name) => name.endsWith('.html'))) {
     const parts = elements(await read(file))
+    if (['download/index.html', 'de/download/index.html'].includes(file)) {
+      for (const app of ['rubylight', 'nightjar']) {
+        for (const command of [`brew install --cask ramazankara/tap/${app}`, `brew upgrade --cask ${app}`]) {
+          if (!parts.some(({ attributes, name, text }) => attributes['data-copy'] === command || (name === 'code' && text === command))) tell(file, `missing Homebrew command: ${command}`)
+        }
+      }
+    }
     const anchors = new Set(parts.flatMap(({ name, attributes }) => [attributes.id, name === 'a' && attributes.name]).filter(Boolean))
     pages.set(file, { address: `/${file.replace(/(^|\/)index\.html$/, '$1')}`, parts, anchors })
   }

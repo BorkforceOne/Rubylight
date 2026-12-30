@@ -6,7 +6,7 @@
  *  while a newer release lacks the file. data-line="sudo apt install ./{name}" is a command with the file's name.
  *  One file's element may stand inside another's: what is in it belongs to the inner one. */
 
-import { type FileKey, type Found, type Product, type Release, type Releases, checksums, forApple, live, megabytes, names, page, pick, productOf, source, version } from '../data/releases.ts'
+import { type FileKey, type Found, type Product, type Release, type Releases, checksum, checksums, forApple, live, megabytes, names, page, pick, productOf, source, version } from '../data/releases.ts'
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const tag = (value: unknown): value is string => typeof value === 'string' && /^v?\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(value)
@@ -64,7 +64,12 @@ function fill(box: HTMLElement, found: Found, newest: Release, lang: string): vo
   const own = (selector: string) => [...box.querySelectorAll<HTMLElement>(selector)].filter((element) => element.closest('[data-file]') === box)
   for (const part of own('[data-part]')) {
     const kind = part.dataset['part'] ?? ''
-    if (part instanceof HTMLAnchorElement && link[kind]) part.href = link[kind]
+    if (kind === 'checksum' && part instanceof HTMLAnchorElement) {
+      const url = checksum(found)
+      part.hidden = !url
+      if (url) part.href = url
+      else part.removeAttribute('href')
+    } else if (part instanceof HTMLAnchorElement && link[kind]) part.href = link[kind]
     else if (kind === 'older') part.hidden = found.latest
     else if (kind in text) part.textContent = text[kind] ?? ''
     if (part instanceof HTMLTimeElement) part.dateTime = found.release.date
