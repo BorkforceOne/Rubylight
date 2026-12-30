@@ -391,6 +391,17 @@ impl Host {
                 .is_some_and(|runtime| runtime.is_busy())
     }
 
+    /// Live check for the media socket. Never reopen the recovery journal
+    /// here. The idle worker checks it before offering a test.
+    pub(crate) fn workstation_in_use(&self) -> bool {
+        self.work_setup.is_busy()
+            || !self
+                .work_runtime
+                .0
+                .try_read()
+                .is_ok_and(|slot| slot.as_ref().is_none_or(|runtime| !runtime.is_busy()))
+    }
+
     pub(crate) fn workstation_busy_with_admission_held(&self) -> bool {
         self.work_setup.is_busy()
             || crate::workstation::services::cleanup_pending_at(&self.directory)

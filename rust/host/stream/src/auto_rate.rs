@@ -153,16 +153,7 @@ impl State {
 pub(crate) struct Checks(Mutex<State>);
 
 fn allowed(h: &Shared, id: Option<&str>) -> bool {
-    h.sessions.try_lock().is_ok_and(|s| {
-        s.active.is_empty()
-            && match id {
-                Some(id) => {
-                    s.pending.len() == 1
-                        && s.pending.get(id).is_some_and(|p| p.claimed_until.is_none())
-                }
-                None => s.pending.is_empty() && h.launch_transition.try_lock().is_ok(),
-            }
-    })
+    !crate::auto_lock::busy_for_check(h, id)
 }
 
 fn authorized(h: &Shared, c: &Connection, device: &str) -> bool {
@@ -189,10 +180,17 @@ fn port(h: &Shared) -> Option<u16> {
 
 pub fn idle(h: &Shared, c: &Connection, device: &str, req: Request) -> Option<Offer> {
     let port = port(h)?;
-    if !authorized(h, c, device) || peer_reach(c.peer) > Reach::Lan || !allowed(h, None) {
+    if !authorized(h, c, device)
+        || peer_reach(c.peer) > Reach::Lan
+        || !allowed(h, None)
+        || crate::workstation::services::cleanup_pending_at(&h.directory)
+    {
         return None;
     }
     let route = Route::new(device, c.peer, req.link_mbps);
+    // Serialize only the offer with the point at which a launch cancels
+    // page work. Receiving, sending and reporting never take this lock.
+    let _turn = h.launch_transition.try_lock().ok()?;
     let mut state = h.auto_rate.0.lock().unwrap();
     state.expire();
     if !allowed(h, None) {

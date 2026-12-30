@@ -98,6 +98,31 @@ fn the_paired_address_has_to_answer_and_still_have_permission() {
 }
 
 #[test]
+fn a_page_never_competes_with_another_device_or_holds_the_launch_turn() {
+    let f = Fixture::new();
+    let h = &f.host;
+    let client = f.client(LAUNCH);
+    let offer = || idle(h, &f.connection(true), &client.uuid, REQUEST);
+    h.work_setup.set_busy_for_test(true);
+    assert!(offer().is_none());
+    h.work_setup.set_busy_for_test(false);
+    h.webrtc_links.put(
+        "guest".into(),
+        Box::new(crate::webrtc_bridge::DummyMediaLink),
+    );
+    assert!(offer().is_none());
+    h.webrtc_links.discard("guest");
+    let sessions = h.sessions.lock().unwrap();
+    assert!(offer().is_none());
+    drop(sessions);
+    let turn = h.launch_transition.lock().unwrap();
+    assert!(offer().is_none());
+    assert!(allowed(h, None), "an in-flight check leaves the turn alone");
+    drop(turn);
+    assert!(offer().is_some());
+}
+
+#[test]
 fn a_new_launch_preempts_a_page_and_a_pending_or_active_stream_excludes_it() {
     let f = Fixture::new();
     let client = f.client(LAUNCH);
