@@ -54,7 +54,7 @@ pub(super) async fn handle(
                     "sleep" if h.power.supported() => h.wake.explicit_sleep(|| backend.suspend()),
                     "restart" => backend.power_off(Action::Restart),
                     "shutdown" => backend.power_off(Action::Shutdown),
-                    "lock" if backend.native() => butterpollo_win_io::power::lock_screen(),
+                    "lock" => backend.lock_screen(),
                     _ => anyhow::bail!("Power action unavailable"),
                 }
             })
