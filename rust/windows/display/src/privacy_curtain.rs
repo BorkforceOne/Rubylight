@@ -63,14 +63,9 @@ use windows::{
 
 const EMERGENCY_HOTKEY_ID: i32 = 0x524C;
 const DESKTOP_CHECK_INTERVAL_MS: u32 = 500;
-/// How long [`CurtainHandle::show`] — and, on that timeout, its watchdog —
-/// waits for the worker's startup report before giving up on it.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Manual-reset shutdown event shared by the curtain handle, its worker and
-/// the startup watchdog. Signaling it (never a thread id) asks the worker to
-/// leave its message loop, so a recycled thread id can never be signaled by
-/// mistake once the worker has exited.
+/// Manual-reset event shared by the window worker and its owner.
 struct ShutdownEvent(HANDLE);
 
 impl ShutdownEvent {
@@ -203,10 +198,18 @@ impl CurtainHandle {
         spec: CurtainSpec,
         on_emergency_dismiss: impl Fn() + Send + 'static,
     ) -> Result<Self> {
+        Self::show_until(spec, on_emergency_dismiss, || false)
+    }
+
+    pub fn show_until(
+        spec: CurtainSpec,
+        on_emergency_dismiss: impl Fn() + Send + 'static,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
         if spec.mode == PrivacyCurtainMode::Off {
             anyhow::bail!("cannot show privacy curtain when mode is off");
         }
-        let monitors = current_monitor_rects()?;
+        let deadline = std::time::Instant::now() + STARTUP_TIMEOUT;
         let shutdown = Arc::new(ShutdownEvent::new()?);
         let worker_shutdown = Arc::clone(&shutdown);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -218,6 +221,13 @@ impl CurtainHandle {
         let worker = thread::Builder::new()
             .name("privacy-curtain".into())
             .spawn(move || {
+                let Ok(monitors) = read_layout(STARTUP_TIMEOUT) else {
+                    return;
+                };
+                // SAFETY: this worker retains the event until it exits.
+                if unsafe { WaitForSingleObject(worker_shutdown.0, 0) } == WAIT_OBJECT_0 {
+                    return;
+                }
                 run_curtain_thread(
                     monitors,
                     captured_output,
@@ -229,48 +239,23 @@ impl CurtainHandle {
             })
             .context("starting privacy curtain thread")?;
 
-        match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
-            Ok(coverage) => Ok(Self {
-                shutdown: Some(shutdown),
-                coverage,
-                worker: Some(worker),
-            }),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // The curtain thread never reported in. It may only be slow,
-                // in which case it will still paint its windows once it gets
-                // there, with no handle left to stop it. A watchdog therefore
-                // owns the report channel and the thread: it waits a bounded
-                // additional interval for the report, then signals the
-                // shutdown event (manual-reset, so the signal latches even if
-                // the worker has not reached its loop yet, and harmless if it
-                // already exited) and reaps the thread.
-                let watcher_shutdown = Arc::clone(&shutdown);
-                let watcher = thread::Builder::new()
-                    .name("privacy-curtain-watchdog".into())
-                    .spawn(move || {
-                        let _ = ready_rx.recv_timeout(STARTUP_TIMEOUT);
-                        watcher_shutdown.set();
-                        // Unblock a late startup send before joining.
-                        drop(ready_rx);
-                        let _ = worker.join();
+        while !cancelled() && std::time::Instant::now() < deadline {
+            match ready_rx.recv_timeout(Duration::from_millis(25)) {
+                Ok(coverage) => {
+                    return Ok(Self {
+                        shutdown: Some(shutdown),
+                        coverage,
+                        worker: Some(worker),
                     });
-                if let Err(error) = watcher {
-                    // The failed spawn dropped the watchdog closure (and its
-                    // JoinHandle, detaching the worker); signal the event so
-                    // the detached worker still exits at its message loop.
-                    shutdown.set();
-                    tracing::warn!(
-                        %error,
-                        "privacy curtain watchdog did not start; the slow curtain thread is left detached but signaled to exit"
-                    );
                 }
-                anyhow::bail!("privacy curtain thread did not start within 10 s");
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = worker.join();
-                anyhow::bail!("privacy curtain thread exited before startup");
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
+        // Latches even before the first popup. The worker owns its windows
+        // and event until cleanup, and a late ready send never blocks.
+        shutdown.set();
+        anyhow::bail!("privacy curtain startup cancelled, failed or timed out")
     }
 }
 
@@ -291,6 +276,30 @@ impl Drop for CurtainHandle {
 /// Enumerate active Windows monitors with desktop coordinates and virtual-display flags.
 pub fn current_monitor_rects() -> Result<Vec<MonitorRect>> {
     crate::desktop::on_input_desktop(monitor_rects)
+}
+
+/// One outstanding driver call for the whole process. The HWND owner must
+/// always get back to its shutdown event, even when QueryDisplayConfig hangs.
+fn read_layout(timeout: Duration) -> Result<Vec<MonitorRect>> {
+    type Reply = mpsc::SyncSender<Result<Vec<MonitorRect>>>;
+    static READER: std::sync::OnceLock<mpsc::SyncSender<Reply>> = std::sync::OnceLock::new();
+    let reader = READER.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<Reply>(1);
+        let _ = thread::Builder::new()
+            .name("curtain-layout".into())
+            .spawn(move || {
+                for reply in rx {
+                    let _ = reply.send(current_monitor_rects());
+                }
+            });
+        tx
+    });
+    let (tx, rx) = mpsc::sync_channel(1);
+    reader
+        .try_send(tx)
+        .map_err(|_| anyhow::anyhow!("monitor query busy"))?;
+    rx.recv_timeout(timeout)
+        .context("monitor query timed out")?
 }
 
 fn monitor_rects() -> Result<Vec<MonitorRect>> {
@@ -500,6 +509,9 @@ fn run_curtain_thread(
         let mut windows: Vec<(HWND, MonitorRect)> = Vec::with_capacity(targets.len());
 
         let create = |monitor: &MonitorRect| {
+            if WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
+                return None;
+            }
             let Ok(hwnd) = CreateWindowExW(
                 ex_style,
                 class_name,
@@ -632,7 +644,7 @@ fn run_curtain_thread(
                     continue;
                 }
                 windows.retain(|(hwnd, _)| ours(*hwnd));
-                let Ok(monitors) = monitor_rects() else {
+                let Ok(monitors) = read_layout(Duration::from_millis(100)) else {
                     count.lock().unwrap().sample.covered = 0;
                     continue;
                 };
