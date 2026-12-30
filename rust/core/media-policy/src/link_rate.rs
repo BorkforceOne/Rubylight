@@ -536,7 +536,11 @@ impl LinkRate {
             if !old.measured_start_only()
                 && let Some(change) = &mut self.change
             {
-                self.reason = "mode_change";
+                self.reason = if old.reason == "send_losses" {
+                    "send_losses"
+                } else {
+                    "mode_change"
+                };
                 change.reason = self.reason;
             }
         }
