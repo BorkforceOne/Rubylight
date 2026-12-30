@@ -187,15 +187,20 @@ a release. The selected encoder still applies. A hardware failure never selects 
 automatically. Work sessions, described below, open with software and say so.
 
 On AMD, the host checks DMA-BUF import through conversion and the VA surface wait.
-This avoids starting a second encoder at a small size just before the stream.
-The native codec and VA device of a capability check close before the stream
-opens its encoder. The shared Vulkan device stays available across sessions.
+It asks VA-API for the requested encode profile, entry point and size limits without
+opening a codec. Packed ANNOUNCE uses the advertised startup result. Child checks
+hold a lease in the parent. A stream waits up to two seconds for a check or closing
+worker on its render node. Simultaneous active streams can still share it. A clean
+first-picture refusal can change capture to shared memory on the same encoder.
+
 The Linux host maps one small file per AMD render node and profile in the login’s
 runtime directory, with the profile as a fallback. The encoder records an outstanding
-picture and the waiting thread updates a heartbeat. Within the same boot, a lost
-context or a picture pending for at least one second at the last heartbeat pauses
-automatic hardware probes until **Try again**. A timeout in the current process
-stops GPU submissions until that process ends.
+picture after its drawing fence. The waiting thread updates a heartbeat. Within the
+same boot a lost context or a picture pending for at least one second at the last
+heartbeat pauses checks on that card. Another host holding the file also blocks it.
+Missing storage disables the note. A live AMD stall requires two seconds of polling
+without a gap over half a second. **Try again** releases the pause once the workers
+have closed. A native driver I/O failure still requires restarting Rubylight.
 
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform

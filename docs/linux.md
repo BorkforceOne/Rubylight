@@ -305,13 +305,24 @@ Work opens all the same, and Rubylight's start page says why:
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
   On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.
-- If a hardware encoder has returned no picture for two seconds under load, the host
-  ends the stream and pauses hardware encoding. Check the system log for a graphics
-  driver reset before restarting Rubylight. The host never switches to software on its own.
-- If Rubylight stopped while AMD video was unresponsive, it pauses hardware encoding
-  on the next start. Check the driver, then choose **Try again** on Home. Rebooting
-  clears this warning. The support log includes the last video size. On a Radeon
-  780M the kernel log can show `vcn_unified_0 timeout` after a video ring timeout.
+- On AMD the host checks that the driver supports the requested codec and size.
+  If the first direct encode fails cleanly, the host can try shared memory during the
+  same launch. The stream shows a notice and continues to use the selected GPU.
+- After two seconds of continuous polling without a picture, Rubylight stops streams
+  on the affected AMD card. Check the system log for a graphics driver reset. On a
+  Radeon 780M the kernel can report `vcn_unified_0 timeout`. A driver that crashed
+  during a stream can leave the card paused on the next launch too.
+- Close any other copy of Rubylight using the same profile. When the driver responds
+  again, choose **Try again** on Home. If the card stays paused, restart the PC.
+  Without the console, the same retry is available through the
+  [host API](api.md#authentication). Use your administrator name and a trusted
+  host certificate. The command asks for your password.
+
+  ```sh
+  curl --fail-with-body --user YOUR_ADMIN_NAME --cacert /path/to/host-certificate.pem \
+    --json '{"code":"encoder_crash_amd","retry":true}' https://localhost:47990/api/warnings/dismiss
+  ```
+
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
