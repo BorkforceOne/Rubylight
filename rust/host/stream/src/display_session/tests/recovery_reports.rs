@@ -379,6 +379,26 @@ fn a_shared_virtual_display_raised_by_a_joining_stream_is_no_finding() {
     assert_eq!(codes(&own), ["display_refresh"]);
 }
 
+/// macOS rounds the refresh a device measured on its own screen to a whole one, which is no fault.
+#[test]
+fn only_a_mac_may_show_the_whole_rate_instead_of_the_measured_one() {
+    let shown = |asked, actual, stream| {
+        let warnings = Arc::new(Warnings::default());
+        let requested = (Some((2560, 1600)), Some(asked), None);
+        ModeReport::new(warnings.clone(), requested, stream)
+            .publish(Ok((2560, 1600, actual, false)));
+        codes(&warnings)
+    };
+    let elsewhere: &[&str] = if cfg!(target_os = "macos") {
+        &[]
+    } else {
+        &["display_refresh"]
+    };
+    assert_eq!(shown(119_988, 120_000, 119_988), elsewhere);
+    assert_eq!(shown(59_940, 60_000, 59_940), elsewhere);
+    assert_eq!(shown(119_988, 60_000, 119_988), ["display_refresh"]);
+}
+
 #[test]
 fn a_display_that_cannot_follow_a_turned_stream_says_so_on_the_card() {
     let first = Arc::new(Warnings::default());

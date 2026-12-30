@@ -67,11 +67,12 @@ impl ModeReportState {
             Some(Ok(actual)) => {
                 self.warnings.clear("display_verify");
                 let mut requested = self.requested;
-                if self.shared
-                    && requested
-                        .1
-                        .is_some_and(|rate| actual.2.saturating_add(500) >= rate)
-                {
+                // macOS shows only whole rates, while a device also asks for the one it measured.
+                let whole_rates = cfg!(target_os = "macos");
+                if requested.1.is_some_and(|rate| {
+                    self.shared && actual.2.saturating_add(500) >= rate
+                        || whole_rates && actual.2.abs_diff(rate) <= 500
+                }) {
                     requested.1 = None;
                 }
                 if self.hdr_fell_back {
