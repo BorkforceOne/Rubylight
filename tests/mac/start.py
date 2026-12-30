@@ -84,6 +84,8 @@ def main():
         sys.exit('build the console first: RUBYLIGHT_TARGET=macos npm run build, in rust/web')
     with tempfile.TemporaryDirectory(prefix='rl-start-') as work:
         work = pathlib.Path(work); profile = work / 'config'; write_profile(profile, a.port); log = work / 'host.log'
+        with (profile / 'sunshine.conf').open('a') as config:
+            config.write(f'webrtc_server = true\nwebrtc_port = {a.port + 40}\nwebrtc_media_port = {a.port + 41}\n')
         with log.open('w') as out:
             host = None
             try:

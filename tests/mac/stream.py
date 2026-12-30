@@ -105,7 +105,8 @@ def main():
                 from lifecycle import exercise
             else:
                 from browser import exercise
-            with subprocess.Popen([str(motion)]) as moving:
+            probe = [work / 'hover.ok'] if a.browser else []
+            with subprocess.Popen([str(motion), *probe]) as moving:
                 try:
                     exercise(a, work, launch_host, motion)
                 finally:

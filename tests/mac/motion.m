@@ -5,12 +5,14 @@
 #import <QuartzCore/QuartzCore.h>
 
 @interface Motion : NSObject
+@property(nonatomic, copy) NSString *probe;
 @end
 @implementation Motion {
     NSWindow *_window;
     CALayer *_bar;
     CADisplayLink *_link;
     unsigned _count;
+    BOOL _sawLeft;
 }
 - (void)place {
     [_link invalidate];
@@ -37,6 +39,19 @@
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)tick:(CADisplayLink *)link {
+    if (self.probe && [_window.screen.localizedName isEqualToString:@"Rubylight"]) {
+        // Check a pair of hovers inside our window. Never record the pointer's location.
+        NSRect screen = _window.screen.frame;
+        NSPoint point = NSEvent.mouseLocation;
+        if (NSPointInRect(point, _window.frame) && fabs(point.y - NSMidY(screen)) < 18) {
+            double x = (point.x - NSMinX(screen)) / NSWidth(screen);
+            if (fabs(x - 0.4) < 0.02) _sawLeft = YES;
+            if (_sawLeft && fabs(x - 0.6) < 0.02) {
+                [@"ok" writeToFile:self.probe atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                _sawLeft = NO;
+            }
+        }
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _bar.frame = CGRectMake((_count++ * 8) % 600, 0, 40, 360);
@@ -66,6 +81,7 @@ int main(int argc, char **argv) {
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
         if (argc == 2 && !strcmp(argv[1], "--state")) return state();
         Motion *motion = [Motion new];
+        if (argc == 2) motion.probe = [NSString stringWithUTF8String:argv[1]];
         [motion place];
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
                                                          queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { [motion place]; }];

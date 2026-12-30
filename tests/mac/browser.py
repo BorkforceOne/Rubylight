@@ -1,6 +1,5 @@
-"""Exercise the console in real Chromium via the shared browser playback test."""
+"""Exercise the console in real Chromium through its own Stream page."""
 import math
-import os
 import struct
 import subprocess
 import time
@@ -19,17 +18,21 @@ def exercise(args, work, launch_host, motion):
     url = f'https://127.0.0.1:{args.port + 1}'
     for codec in args.codec or ['h264']:
         label = {'h264': 'H.264', 'hevc': 'HEVC'}[codec]
-        case = work / codec
         host = launch_host()
         player = None
         try:
-            command = ['node', ROOT / 'tests/linux/webrtc.cjs', url, case, str(args.seconds)]
-            with subprocess.Popen(command, env=dict(os.environ, RL_CODEC=label)) as browser:
+            ready = work / (codec + '.ready')
+            hover = work / 'hover.ok'
+            hover.unlink(missing_ok=True)
+            ready.unlink(missing_ok=True)
+            command = ['node', ROOT / 'tests/mac/browser.cjs', url, label, str(args.seconds), ready, hover]
+            with subprocess.Popen(command) as browser:
                 try:
                     deadline = time.monotonic() + 45
                     while browser.poll() is None and time.monotonic() < deadline:
-                        if (work / 'config/audio-recovery.json').exists():
+                        if ready.exists():
                             status = subprocess.check_output([motion, '--state']).splitlines()[-1].split()
+                            print('Mac output muted:', status[1] == b'1', flush=True)
                             if status[1] == b'1':
                                 player = subprocess.Popen(['afplay', tone])
                                 break
@@ -43,7 +46,5 @@ def exercise(args, work, launch_host, motion):
             if player:
                 player.terminate()
                 player.wait()
-            # The shared runner takes a picture of the stream, which may contain private windows.
-            (case / 'streaming.png').unlink(missing_ok=True)
             if host.poll() is None:
                 stop(host)
