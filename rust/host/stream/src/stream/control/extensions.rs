@@ -211,6 +211,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
         return;
     };
     let config = p.config(h, s);
+    let own_kbps = request.is_query().then(|| s.own_bitrate());
     let mut reconfigure = s.reconfigure.lock().unwrap();
     let requested = reconfigure.requested();
     let current = reconfigure.current().fps_millihz;
@@ -219,7 +220,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
     let bitrate_kbps = s
         .rate_changes
         .client_bitrate_kbps(s.bitrate.load(Ordering::Acquire), &s.config);
-    let decision = match config {
+    let mut decision = match config {
         Ok(config) => {
             let enabled = true;
             let mb_rate = h
@@ -248,6 +249,13 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
             rate_change::refuse(&request, bitrate_kbps, current, rate_change::Reason::Other)
         }
     };
+    if let Some(own) = own_kbps {
+        // Never below what it runs at, should a cut have ended in between.
+        decision.result.own_kbps = s
+            .rate_changes
+            .client_bitrate_kbps(own, &s.config)
+            .max(bitrate_kbps);
+    }
     s.rate_changes
         .record(&decision, &mut reconfigure, Instant::now());
     drop(reconfigure);
@@ -271,6 +279,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
             client = %s.launch.client.name,
             serial = request.serial,
             bitrate_kbps = result.bitrate_kbps,
+            own_kbps = result.own_kbps,
             fps_millihz = result.fps_millihz,
             "rate query"
         );
@@ -471,6 +480,77 @@ mod tests {
             None
         );
         assert!(guest_at.is_none());
+    }
+
+    /// A careful start lowers the stream without a word. A device that asks hears what it runs at
+    /// and the stream's own bitrate, which a maximum set in the console is part of.
+    #[test]
+    fn the_answer_to_the_bitrate_question_names_the_streams_own_beside_a_careful_start() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_media_policy::{
+            rate_change::{LAUNCH_PARAMETER, RateChangeRequest},
+            rtsp::Negotiated,
+            stream_policy,
+        };
+        use butterpollo_session::session::Role;
+
+        for (maximum, own) in [(0, 28_000), (20_000, 20_000)] {
+            let f = Fixture::new();
+            if maximum > 0 {
+                (f.host.config.write().unwrap().values)
+                    .insert("max_bitrate".into(), maximum.to_string());
+            }
+            let config = f.host.config.read().unwrap().clone();
+            let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+            launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+            let mut stream = Negotiated {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: 1,
+                configured_bitrate_kbps: 28_000,
+                ..Default::default()
+            };
+            stream.bitrate_kbps = stream_policy::runtime_encoder_kbps(&stream, 28_000, &config);
+            let s = Session::new(launch, stream);
+            s.configure_link_rate(true, maximum);
+            let mut peer = ControlPeer::new(
+                &f.host,
+                &s.launch,
+                PeerID(0),
+                Some(s.clone()),
+                &ControlSeqMemory::default(),
+            );
+            let mut ask = |request: RateChangeRequest| {
+                handle_rate_change(&f.host, &mut peer, &s, &request.encode());
+                s.rate_changes.take().expect("an answer")
+            };
+            let before = ask(RateChangeRequest::query(1));
+            assert_eq!(before.own_kbps, own);
+            assert_eq!(before.bitrate_kbps, own);
+
+            s.start_measured(14_000);
+            let started = ask(RateChangeRequest::query(2));
+            assert!(started.bitrate_kbps < own, "{started:?}");
+            assert_eq!(started.own_kbps, own);
+
+            // The controller's own steps are the session's tests.
+            let live = s.bitrate.load(Ordering::Acquire);
+            s.bitrate.store(live + 1_000, Ordering::Release);
+            let climbed = ask(RateChangeRequest::query(3));
+            assert!(climbed.bitrate_kbps > started.bitrate_kbps);
+            assert_eq!(climbed.own_kbps, own);
+
+            // Only the question names it.
+            let set = ask(RateChangeRequest {
+                serial: 4,
+                bitrate_kbps: 10_000,
+                fps_millihz: 0,
+            });
+            assert_eq!((set.bitrate_kbps, set.own_kbps), (10_000, 0));
+            let after = ask(RateChangeRequest::query(5));
+            assert_eq!((after.bitrate_kbps, after.own_kbps), (10_000, 10_000));
+        }
     }
 
     /// The host codes a 4K display at 1080p: the encoder has the rate for that picture, and the
