@@ -17,7 +17,10 @@ use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutputType,
 };
-use std::{sync::mpsc, time::Instant};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct FormatError(pub(super) &'static str);
@@ -25,6 +28,36 @@ pub(super) struct FormatError(pub(super) &'static str);
 impl std::fmt::Display for FormatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Unavailable(String);
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+
+/// ScreenCaptureKit can report the same failure synchronously, at start,
+/// or to the delegate while waiting for the first picture.
+pub(super) fn capture_error(action: &str, error: &NSError) -> anyhow::Error {
+    use objc2_screen_capture_kit::{SCStreamErrorCode, SCStreamErrorDomain};
+    let message = format!("{action}: {error}");
+    // SAFETY: ScreenCaptureKit exports a constant error domain.
+    let domain = unsafe { SCStreamErrorDomain };
+    if &*error.domain() == domain
+        && [
+            SCStreamErrorCode::UserDeclined.0,
+            SCStreamErrorCode::MissingEntitlements.0,
+            SCStreamErrorCode::NoDisplayList.0,
+        ]
+        .contains(&error.code())
+    {
+        anyhow!(Unavailable(message))
+    } else {
+        anyhow::Error::msg(message)
     }
 }
 
@@ -121,6 +154,38 @@ pub(super) struct Stream {
 // ownership. The only objects accessed concurrently are the thread-safe callback ivars.
 unsafe impl Send for Stream {}
 
+/// Keep the filter, queue and original deadline on a retry. A slow display
+/// lookup also consumes the native path's three seconds.
+fn start_compatible<T>(
+    gpu: &mut Device,
+    deadline: Instant,
+    mut attempt: impl FnMut(&Device, Instant) -> Result<T>,
+    can_retry: impl FnOnce(&Device) -> bool,
+) -> Result<T> {
+    if gpu.yuv.is_some() {
+        let native_end = deadline - (WGC_START_TIMEOUT - Duration::from_secs(3));
+        let result = if Instant::now() < native_end {
+            attempt(gpu, native_end)
+        } else {
+            Err(anyhow!("No time left for a native capture attempt"))
+        };
+        match result {
+            Ok(stream) => return Ok(stream),
+            Err(error)
+                if error.is::<Unavailable>() || Instant::now() >= deadline || !can_retry(gpu) =>
+            {
+                return Err(error);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "ScreenCaptureKit could not start video-range 420v, using BGRA");
+                gpu.request.decline();
+                gpu.yuv = None;
+            }
+        }
+    }
+    attempt(gpu, deadline)
+}
+
 impl Stream {
     pub(super) fn open(id: u32, gpu: &mut Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
         autoreleasepool(|_| {
@@ -153,24 +218,15 @@ impl Stream {
         deadline: Instant,
         queue: DispatchRetained<DispatchQueue>,
     ) -> Result<Self> {
-        // Reuse the filter and deadline. Permissions, display loss and timeouts
-        // must reach the capture worker without another attempt.
-        match Self::attempt(
-            Filter(filter.0.clone()),
+        start_compatible(
             gpu,
-            cursor,
             deadline,
-            queue.clone(),
-        ) {
-            Err(error)
-                if gpu.yuv.is_some() && error.is::<FormatError>() && Instant::now() < deadline =>
-            {
-                tracing::warn!(%error, "ScreenCaptureKit refused video-range 420v, using BGRA");
-                gpu.yuv = None;
-                Self::attempt(filter, gpu, cursor, deadline, queue)
-            }
-            result => result,
-        }
+            |gpu, end| Self::attempt(Filter(filter.0.clone()), gpu, cursor, end, queue.clone()),
+            |gpu| {
+                objc2_core_graphics::CGPreflightScreenCaptureAccess()
+                    && super::device::Mode::current(gpu).is_ok()
+            },
+        )
     }
 
     fn attempt(
@@ -203,7 +259,7 @@ impl Stream {
                     SCStreamOutputType::Screen,
                     Some(&queue),
                 )
-                .map_err(|e| anyhow!("Cannot attach ScreenCaptureKit output: {e}"))?;
+                .map_err(|e| capture_error("Cannot attach ScreenCaptureKit output", &e))?;
             stream
         };
         let session = Self {
@@ -214,23 +270,11 @@ impl Stream {
         };
         let (tx, rx) = mpsc::channel();
         let starting = Weak::from_retained(&session.stream);
-        let native = gpu.yuv.is_some();
         let completion = RcBlock::new(move |error: *mut NSError| {
             let result = autoreleasepool(|_| {
                 // SAFETY: The completion borrows a nullable NSError until it returns.
                 unsafe { error.as_ref() }.map_or(Ok(()), |e| {
-                    use objc2_screen_capture_kit::{SCStreamErrorCode, SCStreamErrorDomain};
-                    // SAFETY: ScreenCaptureKit exports a constant error domain.
-                    let domain = unsafe { SCStreamErrorDomain };
-                    if native
-                        && e.code() == SCStreamErrorCode::InvalidParameter.0
-                        && &*e.domain() == domain
-                    {
-                        return Err(anyhow!(FormatError(
-                            "ScreenCaptureKit rejected the capture configuration"
-                        )));
-                    }
-                    Err(anyhow!("Cannot start ScreenCaptureKit: {e}"))
+                    Err(capture_error("Cannot start ScreenCaptureKit", e))
                 })
             });
             // Stop may have been requested before the asynchronous start finished.
@@ -277,6 +321,36 @@ impl Drop for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_failure_keeps_time_for_bgra_and_respects_access_and_display_loss() {
+        let start = Instant::now();
+        let end = start + WGC_START_TIMEOUT;
+        let mut gpu = Device::none();
+        gpu.yuv = Some(crate::capture::Yuv420 { size: (1920, 1080) });
+        for (access, present) in [(false, true), (true, false), (true, true)] {
+            let mut attempts = Vec::new();
+            let result = start_compatible(
+                &mut gpu,
+                end,
+                |gpu, until| {
+                    attempts.push(until);
+                    if !access {
+                        return Err(anyhow!(Unavailable("access denied".into())));
+                    }
+                    if gpu.yuv.is_some() {
+                        bail!("Timed out starting ScreenCaptureKit");
+                    }
+                    Ok(())
+                },
+                |_| present,
+            );
+            assert_eq!(result.is_ok(), access && present);
+            assert_eq!(attempts[0], start + Duration::from_secs(3));
+            assert_eq!(attempts.get(1).copied(), (access && present).then_some(end));
+            assert_eq!(gpu.request.available(), !(access && present));
+        }
+    }
 
     #[test]
     fn hdr_is_scoped_to_one_capture() {

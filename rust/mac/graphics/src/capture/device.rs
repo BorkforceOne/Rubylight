@@ -3,7 +3,55 @@
 use super::adapters::{self, Display};
 use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::hdr::Metadata;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+/// Eight capture surfaces must also serve the latest picture, the callback
+/// and viewers waiting to submit. Reserve at most three for all encoders.
+#[derive(Clone, Default)]
+pub(crate) struct SurfaceBudget(Arc<AtomicUsize>);
+
+impl SurfaceBudget {
+    pub(crate) fn lend(&self) -> Option<Arc<Loan>> {
+        self.0
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 3).then_some(n + 1)
+            })
+            .ok()?;
+        Some(Arc::new(Loan {
+            budget: self.clone(),
+            returned: AtomicBool::new(false),
+        }))
+    }
+}
+
+/// The callback, a dropped ticket and worker shutdown can race to return a loan.
+pub(crate) struct Loan {
+    budget: SurfaceBudget,
+    returned: AtomicBool,
+}
+
+impl Loan {
+    pub(crate) fn finish(&self, abandoned: bool) {
+        if !self.returned.swap(true, Ordering::Relaxed) {
+            // A stuck driver may still own the surface. Retire direct lending
+            // from this pool before releasing our slot. A new capture gets a
+            // fresh budget, while other viewers can still use private copies.
+            if abandoned {
+                self.budget.0.fetch_add(3, Ordering::Relaxed);
+            }
+            self.budget.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Loan {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
 
 #[derive(Clone)]
 pub struct Device {
@@ -14,10 +62,20 @@ pub struct Device {
     display_id: u32,
     pub(super) hdr: bool,
     pub(crate) yuv: Option<super::Yuv420>,
+    pub(crate) surfaces: SurfaceBudget,
+    pub(super) request: super::YuvRequest,
     pub(super) virtual_display: bool,
 }
 
 impl Device {
+    pub(super) fn matching_format(&self, wanted: Option<super::Yuv420>) -> Option<super::Yuv420> {
+        wanted.filter(|y| {
+            !self.hdr
+                && self.request.available()
+                && y.matches((self.display.width, self.display.height))
+        })
+    }
+
     pub fn for_display(name: &str, adapter_name: &str, pnp_id: &str) -> Result<Self> {
         // Bind size, identity and refresh to the same topology snapshot during a mode change.
         let monitors = rubylight_mac_display::display::monitors()?;
@@ -39,6 +97,8 @@ impl Device {
             virtual_display: monitor.is_rubylight(),
             hdr: false,
             yuv: None,
+            surfaces: SurfaceBudget::default(),
+            request: super::YuvRequest::default(),
         })
     }
 
@@ -65,6 +125,8 @@ impl Device {
             virtual_display: false,
             hdr: false,
             yuv: None,
+            surfaces: SurfaceBudget::default(),
+            request: super::YuvRequest::default(),
         }
     }
 

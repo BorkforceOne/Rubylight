@@ -7,12 +7,16 @@
 use super::{
     Encoded, Unit,
     annexb::Picture,
-    convert::Converter,
+    convert::{Converter, Input as Converted},
     limit::Limit,
     plan::{Control, Plan},
     session::{Answer, Session},
 };
-use crate::{capture::GpuImage, overlay::Overlay, timing::Signal};
+use crate::{
+    capture::{GpuImage, Loan},
+    overlay::Overlay,
+    timing::Signal,
+};
 use anyhow::{Error, Result, anyhow};
 use std::{
     collections::VecDeque,
@@ -76,6 +80,7 @@ impl Output {
 pub(super) struct Shared {
     input: Mutex<Input>,
     work: Condvar,
+    loans: Mutex<Vec<std::sync::Weak<Loan>>>,
     output: Mutex<Output>,
     ended: Condvar,
     signal: Signal,
@@ -99,6 +104,7 @@ impl Worker {
         let shared = Arc::new(Shared {
             input: Mutex::default(),
             work: Condvar::new(),
+            loans: Mutex::default(),
             output: Mutex::default(),
             ended: Condvar::new(),
             signal: Signal::new()?,
@@ -234,6 +240,12 @@ impl Drop for Worker {
             .wait_timeout_while(lock(&self.0.output), CLOSING, |output| !output.ended)
             .unwrap_or_else(PoisonError::into_inner);
         if !output.ended {
+            for loan in lock(&self.0.loans)
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+            {
+                loan.finish(true);
+            }
             tracing::warn!("the video encoder does not answer; it is left to close by itself");
         }
     }
@@ -361,12 +373,16 @@ struct Ticket {
     asked: Asked,
     keyframe: bool,
     answered: AtomicBool,
+    loan: Option<Arc<Loan>>,
 }
 
 impl Ticket {
     fn answer(&self, answer: Answer) {
         if self.answered.swap(true, Ordering::AcqRel) {
             return;
+        }
+        if let Some(loan) = &self.loan {
+            loan.finish(false);
         }
         if self.keyframe && matches!(answer, Ok(None)) {
             self.shared.owes_keyframe.store(true, Ordering::Release);
@@ -391,13 +407,19 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
     while let Some(job) = shared.next() {
         // Converted pictures and options are autoreleased in part.
         objc2::rc::autoreleasepool(|_| -> Result<()> {
-            let picture = match converter.convert(&job.image, job.overlay.as_ref()) {
-                Ok(picture) => picture,
-                Err(error) => {
-                    shared.end(Err(error));
-                    return Err(anyhow!("a picture could not be converted"));
-                }
-            };
+            let Converted { picture, loan } =
+                match converter.convert(&job.image, job.overlay.as_ref()) {
+                    Ok(picture) => picture,
+                    Err(error) => {
+                        shared.end(Err(error));
+                        return Err(anyhow!("a picture could not be converted"));
+                    }
+                };
+            if let Some(loan) = &loan {
+                let mut loans = lock(&shared.loans);
+                loans.retain(|entry| entry.strong_count() != 0);
+                loans.push(Arc::downgrade(loan));
+            }
             let asked = Asked {
                 metadata: job.metadata,
                 submitted: job.submitted,
@@ -424,6 +446,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         asked,
                         keyframe,
                         answered: AtomicBool::new(false),
+                        loan,
                     };
                     let rate = if keyframe {
                         keyframe_kbps(kbps, cap, plan.fps())
@@ -448,6 +471,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                             shared,
                         )
                     });
+                    drop(loan);
                     let failed = made.is_err();
                     shared.end(made);
                     if failed {

@@ -230,6 +230,31 @@ impl<T> Latest<T> {
         waiters.push(Arc::downgrade(&signal));
         Ok(signal)
     }
+    /// Reopens follow the applied encoder sizes, including rollbacks. Before the
+    /// first subscription the opening session supplies the initial request.
+    #[cfg(target_os = "macos")]
+    pub(super) fn native_request(
+        &self,
+        config: &butterpollo_config::config::Config,
+        initial: Option<butterpollo_win_graphics::capture::Yuv420>,
+    ) -> Option<butterpollo_win_graphics::capture::Yuv420> {
+        let subscribers = self.changed.lock().unwrap();
+        let mut requests = subscribers
+            .iter()
+            .filter_map(|consumer| consumer.upgrade()?.session.upgrade())
+            .map(|session| {
+                let mut negotiated = session.effective_config();
+                let mode = session.stream_mode();
+                negotiated.width = mode.width;
+                negotiated.height = mode.height;
+                butterpollo_win_graphics::encoder::native_capture(&negotiated, config)
+            });
+        let wanted = requests.next().unwrap_or(initial)?;
+        requests
+            .all(|other| other == Some(wanted))
+            .then_some(wanted)
+    }
+
     fn notify(&self) -> Result<()> {
         #[cfg(test)]
         self.notifications.fetch_add(1, Ordering::Relaxed);

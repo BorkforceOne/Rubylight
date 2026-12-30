@@ -192,11 +192,12 @@ fn a_repeated_display_stamp_does_not_publish_or_end_an_interruption() -> Result<
 }
 
 #[test]
-fn only_a_rejected_format_allows_another_attempt() -> Result<()> {
+fn a_wrong_surface_disables_native_requests_across_reopens() -> Result<()> {
     use crate::capture::{Yuv420, stream::FormatError};
 
     let mut device = Device::none();
     device.yuv = Some(Yuv420 { size: (3, 2) });
+    let reopened = device.clone();
     let native = Output::new(device)?;
     let frames = native.ivars();
     // The sample helper makes a BGRA surface even though 420v was requested.
@@ -205,6 +206,8 @@ fn only_a_rejected_format_allows_another_attempt() -> Result<()> {
         .unwrap_err();
     frames.fail(error);
     assert!(native.ready().unwrap_err().is::<FormatError>());
+    assert!(!reopened.request.available());
+    assert!(Device::none().request.available());
 
     let stopped = output()?;
     assert!(!stopped.ready().unwrap_err().is::<FormatError>());

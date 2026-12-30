@@ -112,6 +112,9 @@ impl Frames {
     }
 
     fn fail(&self, error: anyhow::Error) {
+        if self.gpu.yuv.is_some() && error.is::<super::stream::FormatError>() {
+            self.gpu.request.decline();
+        }
         let mut slot = self.slot();
         slot.failure.get_or_insert(error);
         slot.latest = None;
@@ -179,8 +182,10 @@ define_class!(
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _stream: &SCStream, error: &NSError) {
             autoreleasepool(|_| {
-                self.ivars()
-                    .fail(anyhow::anyhow!("ScreenCaptureKit stopped: {error}"))
+                self.ivars().fail(super::stream::capture_error(
+                    "ScreenCaptureKit stopped",
+                    error,
+                ))
             });
         }
     }
@@ -213,6 +218,9 @@ impl Output {
     pub(super) fn ready(&self) -> Result<()> {
         let slot = self.ivars().slot();
         if let Some(error) = &slot.failure {
+            if let Some(reason) = error.downcast_ref::<super::stream::Unavailable>() {
+                bail!(reason.clone());
+            }
             if let Some(format) = error.downcast_ref::<super::stream::FormatError>() {
                 bail!(*format);
             }

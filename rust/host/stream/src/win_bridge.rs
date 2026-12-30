@@ -107,7 +107,7 @@ pub(crate) fn capture_env() -> CaptureEnv {
         vdd: Some(vdd::bridge()),
         user_launcher: Some(user_launcher()),
         #[cfg(target_os = "macos")]
-        yuv: None,
+        yuv: Default::default(),
     }
 }
 
@@ -322,7 +322,7 @@ pub fn open_capture(
     hdr: bool,
     config: &Config,
     warnings: Arc<Warnings>,
-    #[cfg(target_os = "macos")] yuv: Option<capture::Yuv420>,
+    #[cfg(target_os = "macos")] yuv: capture::YuvRequest,
 ) -> Result<Capture> {
     let env = capture_env();
     #[cfg(target_os = "macos")]

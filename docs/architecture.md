@@ -71,9 +71,11 @@ ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. O
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
 10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
 displays stay SDR. For matching 8-bit BT.709 video-range 4:2:0 streams, the capture key
-includes native picture size. ScreenCaptureKit can supply 420v directly. The
-encoder reads those surfaces without changing them. A menu draws into a private
-copy. Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
+includes native picture size. ScreenCaptureKit can supply 420v directly. All viewers
+of one capture may borrow up to three surfaces in total. Further submissions and
+menus use private copies. If native capture fails, the worker stays on BGRA across
+reopens. It checks the current viewer sizes when the display mode is checked.
+Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 

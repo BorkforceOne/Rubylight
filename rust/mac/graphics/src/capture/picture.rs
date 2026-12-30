@@ -142,12 +142,15 @@ impl GpuImage {
 
     /// Borrow the captured picture only for this submission. VideoToolbox
     /// keeps its own reference until it finishes reading the immutable surface.
-    pub(crate) fn native_surface(&self, wanted: Yuv420) -> Option<CFRetained<CVPixelBuffer>> {
+    pub(crate) fn native_surface(
+        &self,
+        wanted: Yuv420,
+    ) -> Option<(CFRetained<CVPixelBuffer>, Arc<super::Loan>)> {
         if self.gpu.yuv != Some(wanted) || (self.width, self.height) != wanted.size {
             return None;
         }
         match self.frame.as_ref() {
-            FrameOwner::Surface(buffer) => Some(buffer.clone()),
+            FrameOwner::Surface(buffer) => Some((buffer.clone(), self.gpu.surfaces.lend()?)),
             FrameOwner::Host { .. } => None,
         }
     }

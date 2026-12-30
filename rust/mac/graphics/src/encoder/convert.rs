@@ -197,6 +197,11 @@ pub(crate) fn readable_bgra(
     Ok(picture)
 }
 
+pub(super) struct Input {
+    pub picture: CFRetained<CVPixelBuffer>,
+    pub loan: Option<std::sync::Arc<crate::capture::Loan>>,
+}
+
 impl Converter {
     pub fn new(plan: Plan) -> Result<Self> {
         let transfer = new_transfer()?;
@@ -262,11 +267,7 @@ impl Converter {
     }
 
     /// The encoder input owns either a private copy or a retained native surface.
-    pub fn convert(
-        &mut self,
-        image: &GpuImage,
-        overlay: Option<&Overlay>,
-    ) -> Result<CFRetained<CVPixelBuffer>> {
+    pub fn convert(&mut self, image: &GpuImage, overlay: Option<&Overlay>) -> Result<Input> {
         let target = (self.plan.width, self.plan.height);
         if let Some(overlay) = overlay {
             overlay.validate([target.0, target.1])?;
@@ -280,9 +281,12 @@ impl Converter {
         // uses a private output, even when no colour conversion is needed.
         if overlay.is_none()
             && let Some(wanted) = self.plan.native_capture()
-            && let Some(surface) = image.native_surface(wanted)
+            && let Some((picture, loan)) = image.native_surface(wanted)
         {
-            return Ok(surface);
+            return Ok(Input {
+                picture,
+                loan: Some(loan),
+            });
         }
         let (_, _, width, height) = display_policy::letterbox((image.width, image.height), target);
         let letterboxed = (width, height) != target;
@@ -305,7 +309,10 @@ impl Converter {
         if let Some(overlay) = overlay {
             self.menu(overlay, &picture)?;
         }
-        Ok(picture)
+        Ok(Input {
+            picture,
+            loan: None,
+        })
     }
 
     fn label(&self, picture: &CVPixelBuffer) {

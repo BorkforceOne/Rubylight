@@ -284,11 +284,10 @@ impl Media {
         let key = CaptureKey::new(&kind, &output, hdr, &capture_config, phase)
             .with_switch_scope(switch_scope);
         #[cfg(target_os = "macos")]
-        let key = {
-            let mut key = key;
-            key.yuv = yuv;
-            key
-        };
+        let key = key.with_native(
+            yuv,
+            yuv.and_then(|_| butterpollo_win_graphics::capture::display_pixels(&output)),
+        );
         let flight = match acquire_single_flight(
             &self.captures,
             &IN_FLIGHT_CAPTURES,
@@ -351,6 +350,10 @@ impl Media {
                 // desktop of a UAC prompt or the lock screen.
                 butterpollo_win_io::input::follow_input_desktop();
                 let mut cursor_policy_rev = 0u64;
+                #[cfg(target_os = "macos")]
+                let policy = butterpollo_win_graphics::capture::YuvRequest::default();
+                #[cfg(target_os = "macos")]
+                let native_request = || worker.native_request(&capture_config, yuv);
                 let open_capture = |target: &str, kind: &str| {
                     wb::open_capture(
                         target,
@@ -359,7 +362,11 @@ impl Media {
                         &capture_config,
                         capture_warnings.clone(),
                         #[cfg(target_os = "macos")]
-                        yuv,
+                        {
+                            let mut request = policy.clone();
+                            request.wanted = native_request();
+                            request
+                        },
                     )
                 };
                 let opened = open_first(
@@ -926,6 +933,8 @@ impl Media {
                         if capture.direct_rgb_available() {
                             capture.set_direct_rgb(worker.direct_rgb())?;
                         }
+                        #[cfg(target_os = "macos")]
+                        capture.refresh_format(native_request)?;
                         let image = capture.next_gpu(publication);
                         #[cfg(windows)]
                         {
