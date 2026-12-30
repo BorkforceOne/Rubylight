@@ -80,10 +80,11 @@ fn warnings(launch: &Launch) -> Vec<String> {
     all.into_iter().map(|warning| warning.code).collect()
 }
 
-fn named(monitor: &str, missed: bool) -> Named {
+/// What a display remembers that was made for `monitor`, on the display `shown_as`.
+fn named(monitor: &str, shown_as: Option<&str>) -> Named {
     Named {
         named: Some(monitor.into()),
-        missed,
+        shown_as: shown_as.map(str::to_owned),
     }
 }
 
@@ -93,7 +94,7 @@ fn the_display_is_made_on_the_monitor_the_launch_names() {
     let launch = naming(&f, Some("mon-b"));
     assert_eq!(
         selected(&f, &launch, &config, false),
-        ("mon-b".to_owned(), named("mon-b", false))
+        ("mon-b".to_owned(), named("mon-b", Some(B)))
     );
     assert!(!warned(&launch));
     // Without a choice, and for a stream that takes a display as it is, nothing changes.
@@ -108,7 +109,7 @@ fn the_usual_display_is_made_while_the_monitor_is_away_and_the_launch_is_warned(
     let launch = naming(&f, Some("mon-b"));
     assert_eq!(
         selected(&f, &launch, &config, false),
-        ("usual".to_owned(), named("mon-b", true))
+        ("usual".to_owned(), named("mon-b", None))
     );
     assert!(warned(&launch));
     // Tried once more with the monitor back, the same launch has nothing left to warn of.
@@ -158,10 +159,10 @@ fn a_kept_display_serves_only_a_launch_that_names_the_same_monitor() {
     for (kept, wanted, taken) in [
         (&usual, None, true),
         (&usual, Some("mon-b"), false),
-        (&named("mon-b", false), Some("mon-b"), true),
-        (&named("mon-b", false), Some("MON-B"), true),
-        (&named("mon-b", false), Some("mon-a"), false),
-        (&named("mon-b", false), None, false),
+        (&named("mon-b", Some(B)), Some("mon-b"), true),
+        (&named("mon-b", Some(B)), Some("MON-B"), true),
+        (&named("mon-b", Some(B)), Some("mon-a"), false),
+        (&named("mon-b", Some(B)), None, false),
     ] {
         assert_eq!(
             takes(&f, &config, kept, &naming(&f, wanted)),
@@ -171,10 +172,28 @@ fn a_kept_display_serves_only_a_launch_that_names_the_same_monitor() {
     }
 }
 
+/// Unplugged and back while the device was away, the monitor has another name, and its old one is
+/// another monitor's now.
+#[test]
+fn a_reconnect_follows_its_monitor_when_the_desktop_names_it_anew() {
+    let (f, config) = host_with(&["mon-a", "mon-b"]);
+    let kept = named("mon-b", Some(B));
+    let launch = naming(&f, Some("mon-b"));
+    assert!(takes(&f, &config, &kept, &launch));
+
+    on(&f, &["mon-b", "mon-a"]);
+    assert!(!takes(&f, &config, &kept, &launch));
+    assert_eq!(
+        selected(&f, &launch, &config, false),
+        ("mon-b".to_owned(), named("mon-b", Some(A)))
+    );
+    assert!(!warned(&launch));
+}
+
 #[test]
 fn a_display_made_while_its_monitor_was_away_is_kept_until_the_monitor_is_back() {
     let (f, config) = host_with(&["mon-a"]);
-    let missed = named("mon-b", true);
+    let missed = named("mon-b", None);
     let launch = naming(&f, Some("mon-b"));
     assert!(takes(&f, &config, &missed, &launch));
     // The stream that takes it is told again why it shows the usual monitor.
@@ -190,7 +209,7 @@ fn a_display_made_while_its_monitor_was_away_is_kept_until_the_monitor_is_back()
 #[test]
 fn a_kept_display_whose_monitor_was_unplugged_is_not_taken_again() {
     let (f, config) = host_with(&["mon-a", "mon-b"]);
-    let kept = named("mon-b", false);
+    let kept = named("mon-b", Some(B));
     assert!(takes(&f, &config, &kept, &naming(&f, Some("mon-b"))));
 
     on(&f, &["mon-a"]);
@@ -198,7 +217,7 @@ fn a_kept_display_whose_monitor_was_unplugged_is_not_taken_again() {
     assert!(!takes(&f, &config, &kept, &launch));
     assert_eq!(
         selected(&f, &launch, &config, false),
-        ("usual".to_owned(), named("mon-b", true))
+        ("usual".to_owned(), named("mon-b", None))
     );
     assert!(warned(&launch));
 }
@@ -222,7 +241,7 @@ fn a_device_that_may_not_choose_keeps_the_usual_display_and_is_told_why() {
     assert!(takes(&f, &config, &Named::default(), &launch));
     assert_eq!(warnings(&launch), [LAUNCH_MONITOR_NOT_ALLOWED]);
     // It chose while it still might: that display is not the usual one.
-    assert!(!takes(&f, &config, &named("mon-b", false), &launch));
+    assert!(!takes(&f, &config, &named("mon-b", Some(B)), &launch));
     // One that names nothing is told nothing.
     let launch = denied(None);
     assert!(takes(&f, &config, &Named::default(), &launch));
