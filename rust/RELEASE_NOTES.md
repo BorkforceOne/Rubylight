@@ -1,10 +1,49 @@
-# Rubylight 8.2.0 for Windows and Linux
+# Rubylight 8.2.1 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.2.0](#new-in-820) · [8.1.7](#new-in-817) · [8.1.6](#new-in-816) · [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.2.1](#new-in-821) · [8.2.0](#new-in-820) · [8.1.7](#new-in-817) · [8.1.6](#new-in-816) · [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.2.0 installer is named `rubylight-setup-8.2.0.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.2.1 installer is named `rubylight-setup-8.2.1.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.2.1
+
+**Rubylight 8.2.1 makes streams from Intel graphics clearer and lighter on Wi-Fi, keeps your choice of monitor and virtual display, and fixes pairing after the PC's address changed.** Update Nightjar too: 8.2.1 remembers the sound buffer that suited each PC and brings surround sound back after a TV changes its display mode.
+
+#### Thank you!
+
+Thanks to [@Niz09090](https://github.com/RamazanKara/Rubylight/issues/454) for the support bundle that showed where the bitrate of an Intel Arc card went.
+
+Thanks to [@jun182](https://github.com/RamazanKara/Rubylight/issues/450) for asking for stick touch from movement beside the on-screen Steam Controller controls, [@ludipraxa](https://github.com/RamazanKara/Rubylight/issues/406) for testing controllers in Nucleus Co-op again and again until the missing switch was found, and [@ironicsoul9](https://github.com/RamazanKara/Rubylight/issues/439) for tracing what RPCS3 reads from a virtual DualSense.
+
+Nightjar 8.2.1 has changes by **Cliwen21**, **donny110**, **Kamil Postrożny** and **mightymietz**. [Its notes](https://github.com/RamazanKara/nightjar/releases/tag/v8.2.1) say what each of them made.
+
+#### What’s new
+
+- **Clearer AV1 from Intel graphics.** While a video or a busy game played, the encoder could leave more than half of the bitrate unused. AV1 now gets the larger bitrate buffer that H.264 already had (#454).
+- **Less Wi-Fi traffic from Intel graphics.** The stream no longer carries the padding the encoder adds to keep its bitrate constant. That could be more than half of what was sent.
+- **Stick touch beside the on-screen controls.** **Stick touch from movement** also works for a controller's own sticks while Nightjar's on-screen **Steam Controller controls** are on. Update Nightjar too (#450).
+
+#### Fixes
+
+- **HEVC from Intel graphics never shows a picture.** If a device keeps asking for a first picture, the host now opens the encoder again in a simpler way within a few seconds, without the older pictures it keeps for repairs. If HEVC still shows nothing, please send a new support bundle (#454).
+- **The stream comes back on another monitor.** This happened when a stream names its monitor and that monitor was unplugged and plugged in again while the device was away.
+- **A device's virtual display setting beats the game's.** What you choose for one game, or for one game on one device, counts again on every device. This broke in 8.2.0.
+- **A virtual display appears although you chose Off.** An older “force virtual display” switch could still be saved out of sight. The console now shows it as the game's or device's **Virtual display** setting, a new choice replaces it, and **Use default** clears it.
+- **“Show a new code” fails after the PC's address changed.** With the pairing page left open, it and **Try again** kept saying “is not an address of this PC” until you reloaded the page.
+- **The wrong frame rate cap after a display switch.** Rubylight could save the previous screen's refresh rate and cap the next stream's game at it.
+- **A “Display refresh” warning although nothing is wrong.** It could show for a virtual display that matched the device's own refresh rate.
+
+#### Guides
+
+- **Nucleus Co-op lists no controllers with “Xbox 360 (works without focus)”.** The [guide](../docs/nucleus-coop.md) now names the switch that works: right-click the game in Nucleus Co-op and choose **Assign Gamepads By Index**. The one in its settings leaves games alone that it already knows (#406).
+- **RPCS3 logs a “wrong size” for the virtual DualSense.** [Troubleshooting](../docs/troubleshooting.md#rpcs3-says-a-dualsense-report-has-the-wrong-size) explains the message and which controller type to choose if a program refuses the controller over it (#439).
+
+<details><summary>Under the hood</summary>
+
+Support bundles show what Quick Sync put into the first HEVC picture and how much of the AV1 bitrate went to picture detail. The sender's packet pool, the NVENC picture completion and the AMF unit recorder lost duplicate code without changing what they do.
+
+</details>
 
 ## New in 8.2.0
 

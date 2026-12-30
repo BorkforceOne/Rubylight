@@ -1,1 +1,0 @@
-- **Stick touch from movement** also works for a controller's own sticks while Nightjar's on-screen **Steam Controller controls** are on (#450). Update Nightjar too.

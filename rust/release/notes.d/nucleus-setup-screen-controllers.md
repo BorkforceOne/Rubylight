@@ -1,1 +1,0 @@
-- **Nucleus Co-op lists no controllers with "Xbox 360 (works without focus)".** The guide now names the switch that works: right-click the game in Nucleus Co-op and choose **Assign Gamepads By Index**. The one in its settings leaves games alone that it already knows. **Xbox One** needs neither (#406).
