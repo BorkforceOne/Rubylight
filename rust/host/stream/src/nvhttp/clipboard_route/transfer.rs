@@ -27,11 +27,11 @@ pub(super) struct Transfer {
     next_update: Instant,
     shown: Option<(Arc<Overlay>, Arc<Frame>)>,
     upload: bool,
-    read: Option<FileRead>,
+    read: Option<Download>,
 }
 
-struct FileRead {
-    _permit: SemaphorePermit<'static>,
+struct Download {
+    file_permit: Option<SemaphorePermit<'static>>,
     connection: super::Connection,
     next_check: Instant,
 }
@@ -58,22 +58,22 @@ impl Transfer {
         }
     }
 
-    pub(super) fn file(
+    pub(super) fn download(
         mut self,
-        permit: SemaphorePermit<'static>,
+        file_permit: Option<SemaphorePermit<'static>>,
         connection: super::Connection,
     ) -> Body {
-        self.read = Some(FileRead {
-            _permit: permit,
+        self.read = Some(Download {
+            file_permit,
             connection,
             next_check: Instant::now(),
         });
         Body::new(self)
     }
 
-    pub(super) fn image(host: &Shared, device: &str, data: Bytes) -> Body {
+    pub(super) fn image(host: &Shared, device: &str, data: Bytes) -> Self {
         let progress = CopyProgress::new(data.len() as u64);
-        Body::new(Self::new(host, device, Body::from(data), progress, false))
+        Self::new(host, device, Body::from(data), progress, false)
     }
 
     fn update(&mut self) {
@@ -157,11 +157,17 @@ impl HttpBody for Transfer {
         if let Some(read) = &mut this.read
             && Instant::now() >= read.next_check
         {
-            let permission = (1 << 17) | butterpollo_session::native::FILE_DOWNLOAD;
+            let file = read.file_permit.is_some();
+            let permission = (1 << 17)
+                | if file {
+                    butterpollo_session::native::FILE_DOWNLOAD
+                } else {
+                    0
+                };
             let allowed =
-                super::active_clipboard_device(&this.host, &read.connection, permission, true);
+                super::active_clipboard_device(&this.host, &read.connection, permission, file);
             if !matches!(allowed, Ok(id) if id == this.device) {
-                return Poll::Ready(Some(Err(axum::Error::new("clipboard file access ended"))));
+                return Poll::Ready(Some(Err(axum::Error::new("clipboard access ended"))));
             }
             read.next_check = Instant::now() + REFRESH;
         }
@@ -228,7 +234,7 @@ mod tests {
             } else if stream.is_some() {
                 limit("0");
             }
-            let mut body = Transfer::image(host, "other device", payload.clone());
+            let mut body = Body::new(Transfer::image(host, "other device", payload.clone()));
             assert_eq!(body.size_hint().exact(), Some(payload.len() as u64));
             let first = read(&mut body).await;
             assert_eq!(first.len(), SLICE);
@@ -261,7 +267,7 @@ mod tests {
             .values
             .insert("file_transfer".into(), "true".into());
         let mut transfer = Transfer::new(&f.host, &stream.launch.client.uuid, body, copy, false)
-            .file(READS.try_acquire().unwrap(), f.connection(true));
+            .download(Some(READS.try_acquire().unwrap()), f.connection(true));
         assert_eq!(read(&mut transfer).await.len(), SLICE);
         assert!(READS.try_acquire().is_err());
         stream.stop();
@@ -274,6 +280,27 @@ mod tests {
         );
         drop(transfer);
         assert!(READS.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_pacing_stops_an_image_download_when_access_ends() {
+        let f = Fixture::new();
+        let stream = f.session(f.client(u32::MAX), Role::Stream);
+        let mut body = Transfer::image(
+            &f.host,
+            &stream.launch.client.uuid,
+            Bytes::from(vec![1; SLICE * 2]),
+        )
+        .download(None, f.connection(true));
+        assert_eq!(read(&mut body).await.len(), SLICE);
+        stream.stop();
+        tokio::time::sleep(REFRESH).await;
+        assert!(
+            std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
+                .await
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[tokio::test]

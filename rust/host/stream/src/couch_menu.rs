@@ -1366,10 +1366,9 @@ pub(crate) fn clipboard_progress(
         "couch_menu/clipboard_read"
     };
     let label = i18n::catalogue(h.config.read().unwrap().get("locale", "en"), key)?;
-    let text = if total > 0 {
-        format!("{label}  {}%", (done.saturating_mul(100) / total).min(100))
-    } else {
-        format!("{label}  {} KiB", done / 1024)
+    let text = match done.saturating_mul(100).checked_div(total) {
+        Some(percent) => format!("{label}  {}%", percent.min(100)),
+        None => format!("{label}  {} KiB", done / 1024),
     };
     Some(render::warning(&layout, &text))
 }
@@ -1405,9 +1404,19 @@ impl VideoOverlay {
     /// Refresh the cached overlay on the first converted picture, before
     /// checking whether any effect on that picture needs RGB.
     #[cfg(any(windows, test))]
-    pub(crate) fn follow_conversion(&mut self, shared: &menu::Shared, direct: bool) {
+    pub(crate) fn follow_conversion(
+        &mut self,
+        shared: &menu::Shared,
+        direct: bool,
+        clear_encoder_overlay: impl FnOnce(),
+    ) {
         if shared.set_direct_conversion(direct) {
             self.poll(shared, self.target);
+        }
+        // The encoder still has the preceding RGB picture's overlay until
+        // submission. Clear it before it checks the first converted picture.
+        if direct && !self.has_overlay() {
+            clear_encoder_overlay();
         }
     }
     /// Two atomic loads while nothing changed. The worker draws at the

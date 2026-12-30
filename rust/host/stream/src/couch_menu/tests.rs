@@ -364,7 +364,11 @@ fn clipboard_progress_cannot_switch_a_converted_picture_to_rgb() {
     assert!(shared.progress(Some(banner()), None));
     video.poll(&shared, [1920, 1080]);
     assert!(video.has_overlay());
-    video.follow_conversion(&shared, true);
+    // AMF and NVENC remember the last submitted overlay independently.
+    let mut encoder_overlay = video.for_encoder([1920, 1080]);
+    assert!(encoder_overlay.is_some());
+    video.follow_conversion(&shared, true, || encoder_overlay = None);
+    assert!(encoder_overlay.is_none());
     assert!(!video.has_overlay());
     let revision = shared.load();
     assert!(!shared.progress(Some(banner()), None));
@@ -375,8 +379,9 @@ fn clipboard_progress_cannot_switch_a_converted_picture_to_rgb() {
     shared.warning(Some(frame([64, 64], [256, 128])));
     video.poll(&shared, [1920, 1080]);
     assert!(video.has_overlay());
+    video.follow_conversion(&shared, true, || panic!("privacy warning"));
     shared.warning(None);
-    video.follow_conversion(&shared, false);
+    video.follow_conversion(&shared, false, || panic!("ordinary RGB picture"));
     assert!(shared.progress(Some(banner()), None));
 }
 

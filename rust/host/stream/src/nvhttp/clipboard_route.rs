@@ -217,7 +217,7 @@ pub(super) async fn clipboard_read(
         return match tokio::task::spawn_blocking(read).await {
             Ok(Ok(Some(png))) => (
                 [(header::CONTENT_TYPE, "image/png")],
-                Transfer::image(&h, &device, png.into()),
+                Transfer::image(&h, &device, png.into()).download(None, c),
             )
                 .into_response(),
             Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
@@ -487,7 +487,7 @@ pub(super) async fn clipboard_blob_download(
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"));
     (
         [(header::CONTENT_TYPE, ct)],
-        Transfer::image(&h, &device, data),
+        Transfer::image(&h, &device, data).download(None, c),
     )
         .into_response()
 }
@@ -582,7 +582,8 @@ pub(super) async fn file_transfer_download(
             progress.done += start;
             let file = tokio::fs::File::from_std(file).take(len);
             let source = Body::from_stream(ReaderStream::with_capacity(file, transfer::SLICE));
-            let body = Transfer::new(&h, &device, source, progress, false).file(permit, c);
+            let body =
+                Transfer::new(&h, &device, source, progress, false).download(Some(permit), c);
             let mut response = (
                 [
                     (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
