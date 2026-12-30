@@ -26,7 +26,7 @@ def verify_clip(web, session, profile, codec, mode):
     codecs = {s['codec_name'] for s in streams}
     assert any((s.get('width'), s.get('height')) == mode[:2] for s in streams), mode
     assert {codec, 'opus'} <= codecs, codecs
-    subprocess.run(['ffmpeg', '-xerror', '-v', 'error', '-i', path, '-f', 'null', '-'], check=True, timeout=10)
+    subprocess.run(['ffmpeg', '-xerror', '-v', 'error', '-i', path, '-fps_mode', 'passthrough', '-f', 'null', '-'], check=True, timeout=10)
     print(f'PASS replay decoded {codec} + opus', flush=True)
 
 
@@ -84,6 +84,7 @@ def exercise(args, work, launch_host, motion):
         run('reconnect', resumed, small, 'h264')
         device.cancel()
         until(lambda: device.info().findtext('currentgame') == '0', 'quit')
+        until(restored, 'virtual display and sound release before changing size')
         run('resize', device.launch(app, *large), large, 'hevc', clip=True)
         device.cancel()
         stop(host)
