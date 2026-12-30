@@ -610,7 +610,7 @@ fn run_curtain_thread(
                     }
                     let _ = UpdateWindow(*hwnd);
                     IsWindowVisible(*hwnd).as_bool()
-                        && PAINTED.with_borrow(|seen| seen.contains(&((*hwnd).0 as isize)))
+                        && PAINTED.with_borrow(|seen| seen.contains(&(hwnd.0 as isize)))
                         && cloaked(*hwnd) == Some(false)
                         && GetWindowRect(*hwnd, &mut r).is_ok()
                         && (r.left, r.top, r.right - r.left, r.bottom - r.top)
