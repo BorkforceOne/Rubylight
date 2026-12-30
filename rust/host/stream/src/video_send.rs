@@ -39,6 +39,14 @@ fn micros(duration: Duration) -> u64 {
     duration.as_micros().min(u128::from(u64::MAX)) as u64
 }
 
+/// Use the encoder's original picture stamp, including asynchronous work.
+/// The fallback RTP clock is not a capture measurement.
+pub(crate) fn moonlight_us(presentation: Option<Instant>, packetized: Instant) -> u64 {
+    presentation
+        .and_then(|at| packetized.checked_duration_since(at))
+        .map_or(0, |elapsed| micros(elapsed).max(1))
+}
+
 /// Where the stream thread's own sends left off. A sender started after them
 /// continues their frame, packet and IV numbering and their pacing.
 pub struct Handoff {
@@ -231,6 +239,7 @@ impl Sender {
                     streams.begin(
                         &s,
                         &mut packetizer,
+                        frame.presentation,
                         streamed::Start {
                             peer,
                             claimed,
@@ -248,7 +257,6 @@ impl Sender {
                             blocks: slice_blocks,
                         },
                     );
-                    streams.set_presentation(frame.presentation);
                     let last = streamed::is_last(frame.unit);
                     streams.unit_with_meta(
                         shared, &s, &mut packetizer, std::mem::take(&mut frame.bytes), frame.unit,
@@ -269,6 +277,7 @@ impl Sender {
                 // tick through entry to packetization, before the paced sender.
                 // A backlog at this packetizer remains part of the measurement.
                 let packetized = Instant::now();
+                let wire_latency = moonlight_us(frame.presentation, packetized);
                 let processing = micros(packetized.saturating_duration_since(processing_started));
                 let options = s
                     .frame_options(frame.ltr_marked, packetized)
@@ -301,7 +310,7 @@ impl Sender {
                         && shared.state.lock().unwrap().try_open_whole(wire_frame);
                     if early {
                         let dropped = early::send_gf16(
-                            shared, &mut packetizer, &frame, timestamp, processing, fec, options, peer,
+                            shared, &mut packetizer, &frame, timestamp, wire_latency, fec, options, peer,
                             |blocks, counts, block, part, planned| {
                                 gf16_details(
                                     blocks,
@@ -335,7 +344,7 @@ impl Sender {
                             frame.idr,
                             frame.after_invalidation,
                             timestamp,
-                            processing,
+                            wire_latency,
                             fec,
                             options,
                         )?;
@@ -394,7 +403,7 @@ impl Sender {
                 let early = early_blocks
                     && shared.state.lock().unwrap().try_open_whole(wire_frame);
                 if early {
-                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, processing, &plan.layout, &plan, options, peer, |blocks, counts, block, part, planned| {
+                    let dropped = early::send(shared, &mut packetizer, &frame, timestamp, wire_latency, &plan.layout, &plan, options, peer, |blocks, counts, block, part, planned| {
                         details(
                             blocks,
                             counts,
@@ -428,7 +437,7 @@ impl Sender {
                 let mut counts = InlineBlocks::new();
                 let prepared = (|| -> Result<()> {
                     let (_, mut next) = packetizer.conventional_blocks_slab_planned_with_options(
-                        &frame.bytes, frame.idr, frame.after_invalidation, timestamp, processing,
+                        &frame.bytes, frame.idr, frame.after_invalidation, timestamp, wire_latency,
                         &plan, options,
                     )?;
                     for block in blocks.iter_mut() {

@@ -102,6 +102,15 @@ impl FrameOptions {
     }
 }
 
+/// Moonlight treats zero as a missing measurement. Round measured times
+/// to the nearest tenth of a millisecond and keep the smallest one visible.
+pub(crate) fn latency_tenths(micros: u64) -> u16 {
+    if micros == 0 {
+        return 0;
+    }
+    (micros.saturating_add(50) / 100).clamp(1, u64::from(u16::MAX)) as u16
+}
+
 /// Datagram storage for one video FEC block.
 pub type PacketBlock = Vec<Vec<u8>>;
 
@@ -766,7 +775,7 @@ impl VideoPacketizer {
         };
         let mut header = [0u8; 16];
         header[0] = 1;
-        header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
+        header[1..3].copy_from_slice(&crate::packet::latency_tenths(latency_us).to_le_bytes());
         header[3] = if idr {
             2
         } else if after_invalidation {

@@ -136,7 +136,7 @@ impl InlineSender {
                 frame.idr,
                 frame.after_invalidation,
                 timestamp,
-                processing,
+                crate::video_send::moonlight_us(frame.presentation, packetize_started),
                 fec,
                 options,
             );
@@ -165,7 +165,7 @@ impl InlineSender {
                     frame.idr,
                     frame.after_invalidation,
                     timestamp,
-                    processing,
+                    crate::video_send::moonlight_us(frame.presentation, packetize_started),
                     &plan,
                     options,
                 );
@@ -437,7 +437,10 @@ impl InlineSender {
             if let Some(claim) = claim.filter(|_| !unrecoverable) {
                 let stamps =
                     claim.sent(polled, packetize_started, first_sent.unwrap_or(sent), sent);
-                performance.record_stages(&stamps, processing);
+                performance.record_stages(
+                    &stamps,
+                    crate::video_send::moonlight_us(Some(claim.key), packetize_started),
+                );
                 ctx.s
                     .record_sent(wire_frame, timestamp, &stamps, self.start);
             }

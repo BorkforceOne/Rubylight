@@ -113,7 +113,7 @@ impl InlineSender {
                 self.packetizer.streamed_in_with_options(
                     std::mem::take(&mut self.slice_spare),
                     timestamp,
-                    processing,
+                    crate::video_send::moonlight_us(frame.presentation, packetize_started),
                     blocks,
                     blocks.max(ctx.s.config.slices as usize),
                     cap,
@@ -322,7 +322,10 @@ impl InlineSender {
                     sent.first_sent,
                     finished,
                 );
-                performance.record_stages(&stamps, processing);
+                performance.record_stages(
+                    &stamps,
+                    crate::video_send::moonlight_us(Some(claim.key), packetize_started),
+                );
                 ctx.s
                     .record_sent(wire_frame, timestamp, &stamps, self.start);
             }

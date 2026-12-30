@@ -68,16 +68,17 @@ fn the_fec_whole_payload_limit_is_the_largest_frame_with_full_parity() {
 }
 
 #[test]
-fn host_processing_uses_punktfunks_truncated_saturating_tenths_of_a_millisecond() {
-    // Punktfunk v0.44.0 c5ed1136, gamestream/stream.rs spawn_packetizer:
-    // elapsed microseconds / 100, then saturating u16 conversion.
+fn host_processing_rounds_measured_times_and_reserves_zero_for_missing_timing() {
     for (micros, expected) in [
         (0, 0),
-        (49, 0),
-        (50, 0),
-        (99, 0),
+        (1, 1),
+        (49, 1),
+        (50, 1),
+        (99, 1),
         (100, 1),
-        (199, 1),
+        (149, 1),
+        (150, 2),
+        (199, 2),
         (1234, 12),
         (6_553_599, 65_535),
         (u64::MAX, 65_535),

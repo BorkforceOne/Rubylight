@@ -436,7 +436,8 @@ fn prepared_intra_frames_freeze_timing_and_keep_only_the_newest_waiter() {
         };
         assert_eq!(
             u16::from_le_bytes(plaintext[33..35].try_into().unwrap()),
-            (processing / 100).min(65535) as u16
+            0,
+            "no capture stamp in this fixture"
         );
         thread::sleep(Duration::from_millis(30));
         assert_eq!(snapshot(1).0, processing);
