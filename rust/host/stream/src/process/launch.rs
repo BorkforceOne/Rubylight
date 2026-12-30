@@ -36,7 +36,7 @@ fn command_app_uuid(uuid: &str) -> String {
 
 /// Whether the app runs any command, at its start or while it is streamed,
 /// which needs the user's environment and token.
-fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
+pub(crate) fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
     let own = |key| {
         app.extra
             .get(key)

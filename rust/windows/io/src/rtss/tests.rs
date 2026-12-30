@@ -304,6 +304,36 @@ fn rtss_737_takes_the_stream_limit_only_through_its_profile_sdk() -> Result<()> 
 }
 
 #[test]
+fn one_helper_waits_for_the_journal_between_readiness_and_apply() -> Result<()> {
+    for saved in [false, true] {
+        let sdk = Rtss737::new(158, 4);
+        let query = Request {
+            reload: false,
+            ..request(&[], None)
+        };
+        let result = serve(&query, &sdk, |before, may_apply| {
+            assert!(may_apply);
+            assert_eq!(before?.flags & 4, 4);
+            assert_eq!(sdk.live_limit(), 158);
+            assert_eq!(*sdk.calls.borrow(), ["load"]);
+            if !saved {
+                bail!("the journal could not be saved");
+            }
+            Ok(Some(request(&[("Limit", 100)], Some(false))))
+        });
+        if saved {
+            assert_eq!(result?.unwrap()?.flags & 4, 0);
+            assert_eq!(sdk.live_limit(), 100);
+        } else {
+            assert!(result.is_err());
+            assert_eq!(sdk.live_limit(), 158);
+            assert_eq!(sdk.flags(), 4);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_helper_names_each_rtss_call_before_making_it() -> Result<()> {
     let steps = std::cell::RefCell::new(Vec::new());
     let report = |step: &str| steps.borrow_mut().push(step.to_string());

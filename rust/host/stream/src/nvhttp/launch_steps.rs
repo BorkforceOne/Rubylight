@@ -823,6 +823,12 @@ pub(super) fn prepare_launch_app(
         })?;
         // A stream of a paused game runs it again before its capture starts.
         if launch.role == Role::Stream {
+            #[cfg(windows)]
+            if h.quick_suspend.suspended()
+                && let Some(preparation) = launch.preparation.lock().unwrap().as_ref()
+            {
+                preparation.prepared().wait_for_limit();
+            }
             crate::quick_suspend::resume_for(h, "a stream of the game starts");
         }
         background = butterpollo_session::background::enabled(&config);
@@ -956,6 +962,19 @@ pub(super) fn prepare_launch_app(
             }
             .into(),
         );
+        // Even a Desktop entry can have global preparation commands. Only
+        // a plain desktop has nothing to start under the cap.
+        #[cfg(windows)]
+        if (steam_big_picture
+            || app.is_some_and(|app| {
+                !app.name.eq_ignore_ascii_case("Desktop")
+                    || app.extra.contains_key("launcher-launch")
+                    || crate::process::runs_commands(h, app)
+            }))
+            && let Some(preparation) = launch.preparation.lock().unwrap().as_ref()
+        {
+            preparation.prepared().wait_for_limit();
+        }
         // The frame limiter's rate, which the stream's display set up, for the managed game
         // files' double limiter warning.
         // Without RTSS the graphics driver holds it, and games read its settings as they start.

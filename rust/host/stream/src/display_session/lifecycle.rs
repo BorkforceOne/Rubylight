@@ -71,11 +71,34 @@ impl StreamPreparation {
         prepared.virtual_mode || prepared.joined
     }
 
+    #[cfg(windows)]
+    pub(crate) fn wait_for_limit(&self) {
+        self._limiter.wait();
+    }
+
     pub fn report_limiter(
         &self,
         warnings: &butterpollo_session::session::Warnings,
         config: &butterpollo_config::config::Config,
     ) {
+        // The stream already published its policy. Refresh it from the
+        // live session once RTSS answers, without delaying Desktop's picture.
+        #[cfg(windows)]
+        if self._limiter.applying() {
+            let host = self.display._state.lock().unwrap().host.clone();
+            if std::thread::Builder::new()
+                .name("limiter-warning".into())
+                .spawn(move || {
+                    limiter::wait_for_apply();
+                    if let Some(host) = host.upgrade() {
+                        crate::runtime::refresh_limiter_warnings(&host);
+                    }
+                })
+                .is_ok()
+            {
+                return;
+            }
+        }
         let explicit = butterpollo_media_policy::framegen::limiter_mode(config)
             == butterpollo_media_policy::framegen::LimiterMode::Always;
         let framegen = self.display.framegen.lock().unwrap().clone();
@@ -474,6 +497,9 @@ impl Ready {
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         let framegen = self.framegen.lock().unwrap().clone();
+        #[cfg(windows)]
+        let limiter = limiter::Lease::begin(directory, config, &framegen, None)?;
+        #[cfg(not(windows))]
         let limiter = limiter::Lease::acquire(directory, config, &framegen)?;
         self.screens.release();
         retry_refused_layout(|| {

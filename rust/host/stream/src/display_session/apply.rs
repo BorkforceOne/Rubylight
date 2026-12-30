@@ -275,11 +275,23 @@ impl Prepared {
             crate::host_warnings::games_uncapped(&h.warnings, &framegen);
         }
         // The limiter and the display need nothing from each other, and either can take most of a
-        // second. Both are done when this returns, so games start under the cap.
+        // second. Windows can hand off the lease while RTSS finishes. Game commands
+        // wait for it after GPU and sound preparation, and any early return drops it.
         let policy = framegen.clone();
         let ((prepared, mut remote_rollback), limiter) = beside(
             "frame-limiter",
             || {
+                #[cfg(windows)]
+                if launch.role == Role::Stream
+                    && launch.preparing.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return limiter::Lease::begin(
+                        &h.directory,
+                        config,
+                        &policy,
+                        Some(launch.timeline.clone()),
+                    );
+                }
                 launch.timeline.step("frame limiter", || {
                     limiter::Lease::acquire(&h.directory, config, &policy)
                 })
