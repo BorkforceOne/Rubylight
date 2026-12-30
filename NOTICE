@@ -866,6 +866,13 @@ and rust/core/media-policy/src/audio_dsp/LICENSE-SADIE-II.txt.
 
 Moonlight V+
 
+2026-12-30 — Nightjar adapted the XRing HEVC options and fallback reported
+by KafuuChino657 in Moonlight V+ (https://github.com/qiin2333/moonlight-vplus/pull/1062,
+qiin2333 and contributors, GPL-3.0). Under client/app/src/main/java/com/limelight/
+binding/video/, VendorLowLatencyKeys.java and CustomDecoderFlags.java restrict the
+opt-in to declared keys, and DecoderBenchmark.java and MediaCodecDecoderRenderer.java
+try the same options.
+
 Several Nightjar decoder and input behaviours follow Moonlight V+
 (https://github.com/qiin2333/moonlight-vplus) by qiin2333 and contributors, GPL-3.0:
 the declared-only Snapdragon decoder keys and the shorter MediaTek queues on the
