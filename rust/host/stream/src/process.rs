@@ -35,6 +35,8 @@ pub(crate) use focus::{store_client, watches_program};
 pub(crate) use frame_generation::Waits;
 
 pub(crate) use launch::SDL_GAMEPAD_ARG;
+#[cfg(target_os = "linux")]
+pub(crate) use launch::launch_after_prep;
 #[cfg(test)]
 use launch::launch_with_environment;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
@@ -552,6 +554,8 @@ impl RunningApp {
             exit_grace,
             None,
             false,
+            #[cfg(target_os = "linux")]
+            || Ok(()),
             #[cfg(windows)]
             "",
         )
@@ -565,6 +569,7 @@ impl RunningApp {
         exit_grace: Duration,
         steam_big_picture_dir: Option<std::path::PathBuf>,
         sdl_gamepad: bool,
+        #[cfg(target_os = "linux")] after_prep: impl FnOnce() -> Result<()>,
         #[cfg(windows)] split_output: &str,
     ) -> Result<Self> {
         #[cfg(not(windows))]
@@ -664,6 +669,15 @@ impl RunningApp {
         }
         if stopped() {
             bail!(LAUNCH_STOPPED);
+        }
+        // The undo stack is complete. If the requested output never appears,
+        // dropping it here restores the desktop before any game is started.
+        #[cfg(target_os = "linux")]
+        {
+            after_prep()?;
+            if stopped() {
+                bail!(LAUNCH_STOPPED);
+            }
         }
         // A program the preparation commands left running is never taken for a game another
         // program started.

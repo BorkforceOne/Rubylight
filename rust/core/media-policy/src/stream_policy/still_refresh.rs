@@ -18,13 +18,16 @@ use std::time::{Duration, Instant};
 /// arrive. Both matter right after the picture stopped, so resends start at
 /// the stream rate and come further apart the longer it stays still.
 ///
-/// They count toward no rate and never move the pacing of new pictures.
+/// Automatic repeats never move the pacing of new pictures. In Constant
+/// mode every encode counts toward the rate, but only repeats wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StillRefresh {
     /// The shortest and the longest time between two resends.
     first: Duration,
     last: Duration,
     hold: Duration,
+    /// In Constant mode, the next stream slot not already used by an encode.
+    constant: Option<Instant>,
     /// Resends come this fraction of the time the picture has been still apart.
     fraction: u32,
     /// When the picture last changed, or was encoded again as a keyframe.
@@ -53,18 +56,21 @@ impl StillRefresh {
     /// speed up its refresh.
     const VRR_FPS: u32 = 48;
 
-    /// `minimum_fps_target` as configured: a positive number is the rate of a
+    /// `minimum_fps_target` as configured: -1 follows the stream, a positive number sets the rate of a
     /// still picture throughout, anything else is automatic. A VRR stream of
     /// the desktop (`desktop`) stays at 48 fps.
     pub fn new(now: Instant, stream: &Negotiated, minimum_fps_target: &str, desktop: bool) -> Self {
         let period = crate::framegen::Rate(stream.fps_millihz()).period();
         let fps = f64::from(stream.fps_millihz()) / 1000.;
-        let explicit = butterpollo_config::config::number_text(minimum_fps_target)
+        let target = butterpollo_config::config::number_text(minimum_fps_target)
             .parse::<f64>()
-            .ok()
+            .ok();
+        let constant = target == Some(-1.);
+        let explicit = target
             .filter(|rate| rate.is_finite() && *rate > 0.)
             .map(|rate| rate.max(1.));
         let (first, last) = match explicit {
+            _ if constant => (period, period),
             Some(rate) if rate < fps => {
                 let every = Duration::from_secs_f64(1. / rate);
                 (every, every)
@@ -88,6 +94,7 @@ impl StillRefresh {
         Self {
             first,
             last,
+            constant: constant.then_some(now),
             hold: first.max(Self::late(period)),
             // PyroWave codes every picture on its own: sending one again costs
             // a whole frame and sharpens nothing.
@@ -115,7 +122,7 @@ impl StillRefresh {
     /// The new one doesn't wait for its turn, at most for its encode if that has
     /// just begun.
     pub fn repeat_steady_games(&mut self, now: Instant, wanted: bool) {
-        self.between = if wanted && self.showing.is_none() {
+        self.between = if wanted && self.constant.is_none() && self.showing.is_none() {
             self.sent.and_then(|sent| self.steady.repeat(now, sent))
         } else {
             None
@@ -132,7 +139,9 @@ impl StillRefresh {
     /// none: until they have gone out, for a second at most, the stream keeps a
     /// beat (`beat`).
     pub fn show_rate(mut self, now: Instant) -> Self {
-        self.showing = Some((0, now + Duration::from_secs(1)));
+        if self.constant.is_none() {
+            self.showing = Some((0, now + Duration::from_secs(1)));
+        }
         self.due = now + self.period;
         self
     }
@@ -178,6 +187,30 @@ impl StillRefresh {
     /// stream is no running source yet.
     pub fn changed(&mut self, begin: Instant) {
         self.sent(begin);
+        if let Some(slot) = &mut self.constant {
+            // Charge early pictures to the stream clock (restarting it at every
+            // picture would give 80 fps for 40 into 60). But place the repeats
+            // relative to the *picture*, or a 30 fps game can get its repeat
+            // just before the next picture for the rest of the stream.
+            let period = self.period;
+            if self.since.is_none() || begin >= *slot + period {
+                *slot = begin;
+            }
+            let ahead = *slot >= begin + period;
+            let behind = begin >= *slot + period / 2;
+            *slot = (*slot + period).min(begin + period * 3);
+            self.since = Some(begin);
+            // Give the next capture a little room for jitter. Only the repeat
+            // waits, and the next repeats keep the same spacing.
+            // A source just below the stream rate (e.g. 59 into 60) would
+            // always beat that deadline. Recover a missing slot before it does.
+            self.due = if behind {
+                begin + period - period / 8
+            } else {
+                begin + period * if ahead { 2 } else { 1 } + period / 8
+            };
+            return;
+        }
         let live = self
             .since
             .is_some_and(|since| begin.saturating_duration_since(since) <= Self::LIVE);
@@ -199,6 +232,11 @@ impl StillRefresh {
     pub fn resent(&mut self, begin: Instant) {
         self.sent(begin);
         if begin < self.due {
+            return;
+        }
+        if let Some(slot) = &mut self.constant {
+            *slot = (*slot + self.period).max(begin);
+            self.due = grid_next(self.due, begin, self.period) + self.period;
             return;
         }
         let still = self.since.map_or(Duration::ZERO, |since| {

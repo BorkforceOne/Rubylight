@@ -44,6 +44,39 @@ close action that shows the desktop only if the client may also see other apps. 
 coordinates follow the captured window when it moves. **Privacy curtain** can cover the
 other monitors during a stream on X11 and on compositors with layer shell.
 
+### Stream a monitor that starts off
+
+In **Settings → Picture → Streamed display**, pick the connector under **Physical display**.
+A connector forced on with an EDID counts as physical here. Plasma, GNOME and desktops with
+wlroots output management can list connected monitors even when they are off. Under
+**Physical monitor action**, choose **Turn monitor on** or **Turn on and disable others**.
+The host puts the layout back when the stream ends. Choose a physical display on the device
+too if it normally requests a virtual one.
+
+For a custom Plasma layout, run `kscreen-doctor -o` in the same login to get the connector
+names and supported modes. Here the PC normally uses only DP-1. HDMI-A-1 is connected but off
+and lists 2560×1440 at 120 Hz. Pick **HDMI-A-1** as the physical display, set **Physical monitor
+action** to **Do nothing**, and add this pair to the game's preparation commands or to
+**Settings → Games → Global prep commands**.
+
+**Do**
+
+```sh
+kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.HDMI-A-1.primary output.DP-1.disable
+```
+
+**Undo**
+
+```sh
+kscreen-doctor output.DP-1.enable output.DP-1.primary output.HDMI-A-1.disable
+```
+
+Adapt both commands to your normal layout before saving. Keep each switch in one command
+and let it finish. Rubylight waits up to four seconds for the output and mode to settle before
+it starts the game. If the screen never appears, the launch error lists the displays the
+desktop reported. Completed commands are undone in reverse order on failure or when the app
+ends. Disconnecting while the game stays open leaves its layout in place for resume.
+
 ## Gamescope
 
 Install Gamescope, libei and XWayland. In **Settings → Games**, choose **Run games in a private
@@ -217,6 +250,10 @@ Work opens all the same, and Rubylight's start page says why:
 
 ## Picture and latency
 
+- To lock the stream to the device’s requested fps, choose **Settings → Picture → Frame pacing
+  → Constant frame rate → Constant**. The host repeats pictures on a still desktop and in
+  slower games, using more bandwidth and power. **Automatic** saves both when nothing moves.
+
 - PyroWave keeps up when a game fills the card: the system package encodes it in
   a small worker of its own, whose GPU work goes before the game's. The game then
   draws fewer frames, because the stream really gets its pictures. Only that worker
@@ -266,8 +303,8 @@ an unlocked desktop and a local request while idle. The console works without SD
 A desktop with a system tray can also open the console from the Rubylight icon.
 
 For kernel input, the active local graphical session on the primary seat needs access to
-`/dev/uinput` and `/dev/uhid`. The package provides udev rules. Sign in again after
-installing them. Switching users revokes virtual input and ends the session. A compositor
+`/dev/uinput` and `/dev/uhid`. The package installs and reapplies udev rules. See
+[input access](linux-install.md#first-launch) if a controller is missing. Switching users revokes virtual input and ends the session. A compositor
 can also handle input scoped to its own display.
 
 Desktop automation has separate [computer-use permissions](linux-mcp.md).

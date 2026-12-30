@@ -82,6 +82,14 @@ impl Topology {
         monitors.retain(|monitor| monitor.head.enabled);
         Ok(monitors)
     }
+    /// Connected outputs that a preparation command or monitor action can enable.
+    pub fn inactive_connectors(&self) -> Vec<&str> {
+        self.heads
+            .iter()
+            .filter(|head| !head.enabled)
+            .map(|head| head.name.as_str())
+            .collect()
+    }
     pub fn available_monitors(&self) -> Vec<Monitor> {
         self.monitors()
     }

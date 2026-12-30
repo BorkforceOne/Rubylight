@@ -1531,7 +1531,8 @@ test('Wave 19B-Fix B3: unsolicited, duplicate, out-of-bounds, and empty download
       () => live.requestFileDownload(1, 'fifth.txt', 'fifth.txt'),
       (err) => err?.code === 'download-limit-reached',
     );
-    await new Promise((r) => setTimeout(r, 20));
+    // The checksums run on other threads and can take longer than a fixed wait on a busy PC.
+    for (const until = Date.now() + 5000; live.getActiveDownloadCount() > 0 && Date.now() < until;) await new Promise((r) => setTimeout(r, 5));
     assert.equal(live.getActiveDownloadCount(), 0);
     assert.equal(downloaded.length, work.MAX_CONCURRENT_DOWNLOADS);
     live.teardown();

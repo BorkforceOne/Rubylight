@@ -8,3 +8,5 @@ ccflags-y += -I$(src)/include/uapi
 # because distributions backport them.
 rvd-has = $(shell grep -qs $(1) $(srctree)/include/$(2) && echo -D$(3))
 ccflags-y += $(call rvd-has,"^struct drm_atomic_commit {",drm/drm_atomic.h,RVD_HAVE_ATOMIC_COMMIT)
+ccflags-y += $(call rvd-has,"drm_atomic_helper_plane_create_state",drm/drm_atomic_state_helper.h,RVD_HAVE_PLANE_CREATE_STATE)
+ccflags-y += $(call rvd-has,"__drm_atomic_helper_crtc_state_init",drm/drm_atomic_state_helper.h,RVD_HAVE_CRTC_CREATE_STATE)
