@@ -207,6 +207,12 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub fn opening() -> Self {
+        let queue = Self::default();
+        queue.pending.lock().unwrap().active = Some(Instant::now());
+        queue
+    }
+
     pub fn push(&self, work: Work) -> bool {
         let accepted = self.pending.lock().unwrap().push(work);
         self.wake.notify_one();
@@ -239,11 +245,14 @@ impl Queue {
         self.wake.notify_one();
     }
 
-    pub fn refresh(&self, suspended: bool) {
+    pub fn refresh(&self, suspended: bool) -> bool {
         let mut pending = self.pending.lock().unwrap();
         if pending.refresh.replace(suspended).is_none() {
             self.wake.notify_one();
         }
+        pending
+            .active
+            .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
     }
 
     pub fn next(&self, due: Option<Instant>) -> Option<(Option<Work>, Option<bool>)> {
@@ -321,6 +330,16 @@ mod tests {
             assert_eq!(edges, [(317, true), (743, false)]);
             assert!(queue.next().is_none());
         }
+    }
+
+    #[test]
+    fn control_tick_detects_a_stall_even_with_no_new_packets() {
+        let queue = Queue::opening();
+        assert!(!queue.refresh(false));
+        queue.pending.lock().unwrap().active = Some(Instant::now() - Duration::from_secs(2));
+        assert!(queue.refresh(false));
+        assert!(matches!(queue.next(None), Some((None, Some(false)))));
+        assert!(!queue.refresh(false));
     }
 
     #[test]

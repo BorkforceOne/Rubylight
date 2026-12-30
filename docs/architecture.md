@@ -313,10 +313,14 @@ The desktop worker opens the virtual devices before processing the first queued 
 It owns the state used to route a release back to the device that
 accepted its press. On disconnect it drains the queue and releases held controls.
 [Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
-moves and wheel deltas without crossing a click, key or state change. There is one
-pending refresh. After a 250 ms stall the worker releases held controls instead of
-replaying an old batch. A flood of unmergeable edges or state changes closes the
-desktop queue without waiting on the driver. The stream timing field
+moves and wheel deltas without crossing a click, key or state change. Moves from
+different fingers can interleave. There is one pending refresh. The worker drains
+long pastes in groups of up to 64 events. After 250 ms without progress, it keeps
+releases and the latest pointer position and skips stale presses. Keys still held
+by the player stay down. On overflow the worker clears pending input, releases held
+controls and accepts new input on the same connection. The control loop reports
+an input warning if a desktop call takes a second. A synchronous driver call can
+delay other peers' desktop input until Windows returns. The stream timing field
 `input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
 logs report `queue_max_ms` and `inject_max_ms` separately.
 A [pointer handoff](../rust/windows/io/src/input/worker/handoff.rs) cancels

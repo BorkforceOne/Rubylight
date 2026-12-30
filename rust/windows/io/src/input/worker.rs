@@ -67,7 +67,7 @@ impl Desktop {
         open: impl FnOnce() -> Injector + Send + 'static,
         delivered: impl Fn(&[Event], Option<Instant>, Instant) + Send + 'static,
     ) -> Result<Self> {
-        let receive = Arc::new(Queue::default());
+        let receive = Arc::new(Queue::opening());
         let queue = Arc::downgrade(&receive);
         let peaks = Arc::new(Peaks::default());
         let measured = peaks.clone();
@@ -138,9 +138,23 @@ impl Desktop {
         }
     }
 
-    pub(super) fn refresh(&self, suspended: bool) {
-        if let Some(queue) = self.queue.upgrade() {
-            queue.refresh(suspended);
+    pub(super) fn refresh(
+        &self,
+        suspended: bool,
+        warnings: &butterpollo_session::session::Warnings,
+    ) {
+        if self
+            .queue
+            .upgrade()
+            .is_none_or(|queue| queue.refresh(suspended))
+        {
+            // The driver may still be inside a call. Tell Stream Doctor
+            // from the control loop, using the existing InputBlocked notice.
+            warnings.event(
+                "input_injection",
+                "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.",
+                butterpollo_session::session::EVENT_PERIOD,
+            );
         }
     }
 }
