@@ -72,11 +72,19 @@ fn measure(run: &Run, images: &[GpuImage], seconds: u32) {
     out.extend(encoder.finish().unwrap());
     // A picture the encoder left out has no output, and nothing tells which one it was.
     let left_out = due_at.len() - out.len();
-    for (index, group) in out.chunks(fps as usize).enumerate() {
+    for index in 0..seconds {
+        let group = out.iter().filter(|picture| {
+            let at = picture
+                .ready_at
+                .unwrap()
+                .saturating_duration_since(began)
+                .as_secs();
+            at.min(u64::from(seconds - 1)) == u64::from(index)
+        });
         println!(
             "second {}: {:.2} Mbps",
             index + 1,
-            group.iter().map(|p| p.bytes.len()).sum::<usize>() as f64 / 125000.
+            group.map(|p| p.bytes.len()).sum::<usize>() as f64 / 125000.
         );
     }
     let since_due: Vec<_> = (left_out == 0)
@@ -229,7 +237,10 @@ fn measure_motion() {
         ((3840, 2160), 60),
     ] {
         let images = surfaces(size.0, size.1);
-        for kbps in [10_000, 80_000] {
+        for kbps in [10_000, 20_000, 80_000] {
+            if kbps == 20_000 && size.0 != 1920 {
+                continue;
+            }
             for codec in [1, 0] {
                 measure(
                     &Run {

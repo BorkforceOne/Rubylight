@@ -51,6 +51,7 @@ pub(super) struct Session {
     control: Control,
     kbps: u32,
     floor: u8,
+    burst_limit: Option<u32>,
     /// When the last picture was handed over.
     last: Instant,
     /// The time it was given, in microseconds.
@@ -108,6 +109,7 @@ impl Session {
             control: plan.control,
             kbps: 0,
             floor: limit::FREE,
+            burst_limit: None,
             last: Instant::now(),
             stamp: -1,
         };
@@ -203,23 +205,32 @@ impl Session {
             let bits = CFNumber::new_i64(i64::from(kbps) * 1000);
             // SAFETY: The key is a constant string of VideoToolbox, for a number of bits.
             unsafe { self.set(kVTCompressionPropertyKey_AverageBitRate, &bits)? };
-            if self.control == Control::Streaming && self.codec == Codec::Hevc {
-                // Limit a sliding second to 120% of target. Otherwise the encoder
-                // spends the unused bits of a still desktop when motion resumes.
-                let limit = CFArray::from_objects(&[
-                    &*CFNumber::new_i64(i64::from(kbps) * 150),
-                    &*CFNumber::new_f64(1.),
-                ]);
-                // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
-                if let Err(error) =
-                    unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) }
-                {
-                    tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
-                }
-            }
             self.kbps = kbps;
         }
         Ok(())
+    }
+
+    /// Do not reset the sliding window for a keyframe's temporary rate.
+    /// Enabling the limit before a pause underuses the budget on 4K60 motion.
+    pub fn limit_after_idle(&mut self, at: Instant, kbps: u32) {
+        if self.codec != Codec::Hevc
+            || self.burst_limit == Some(kbps)
+            || (self.burst_limit.is_none()
+                && at.saturating_duration_since(self.last) < Duration::from_millis(250))
+        {
+            return;
+        }
+        // 125 bytes per kilobit, with 20% headroom for motion and keyframes.
+        let limit = CFArray::from_objects(&[
+            &*CFNumber::new_i64(i64::from(kbps) * 150),
+            &*CFNumber::new_f64(1.),
+        ]);
+        // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
+        let result = unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) };
+        if let Err(error) = result {
+            tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
+        }
+        self.burst_limit = Some(kbps);
     }
 
     /// The finest quantizer for the next pictures. Only [`Control::Bounded`] has it.
