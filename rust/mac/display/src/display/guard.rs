@@ -58,7 +58,8 @@ impl Guard {
                 virtual_display: Some(display),
                 attached_existing,
                 generation: view.generation,
-                hdr,
+                // Always SDR: an expected HDR would lay the screens out again on every return.
+                hdr: hdr.filter(|on| !on),
             });
         }
         let monitor = modes::find(output)?;
@@ -253,4 +254,33 @@ pub fn stream_display_rotation(output: &str) -> Result<(u16, (u32, u32))> {
     .context("display unavailable")?;
     let mode = modes::of(&chosen.info).context("the display has no mode")?;
     Ok((chosen.info.rotation, (mode.dmPelsWidth, mode.dmPelsHeight)))
+}
+
+#[test]
+#[ignore = "requires permission to wake the Mac's output and change its live display topology"]
+fn live_virtual_guard_expects_no_hdr_when_a_paused_stream_returns() -> Result<()> {
+    let awake = crate::awake::Hold::new()?;
+    super::monitors()?;
+    let guard = Guard::new_virtual_options(
+        "",
+        true,
+        "rubylight-live-hdr-return",
+        1920,
+        1080,
+        Rate(60_000),
+        Some(true),
+        None,
+        None,
+        &VirtualOptions::default(),
+    )?;
+    let monitors = Topology::query()?.monitors();
+    let state = guard
+        .virtual_warm_state(&monitors)
+        .map(|(monitor, mode, hdr)| (monitor.hdr_enabled, mode, hdr));
+    drop(guard);
+    let removed = super::shutdown_virtual_displays();
+    drop(awake);
+    assert_eq!(state, Some((false, (1920, 1080, 60_000), None)));
+    assert!(removed);
+    Ok(())
 }
