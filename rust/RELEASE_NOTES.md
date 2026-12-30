@@ -28,7 +28,7 @@ Nightjar 8.2.1 has changes by **Cliwen21**, **donny110**, **Kamil Postrożny** a
 
 - **HEVC from Intel graphics never shows a picture.** If a device keeps asking for a first picture, the host now opens the encoder again in a simpler way within a few seconds, without the older pictures it keeps for repairs. If HEVC still shows nothing, please send a new support bundle (#454).
 - **The stream comes back on another monitor.** This happened when a stream names its monitor and that monitor was unplugged and plugged in again while the device was away.
-- **A device's virtual display setting beats the game's.** What you choose for one game, or for one game on one device, counts again on every device. This broke in 8.2.0.
+- **A device's virtual display setting beats the game's custom one.** What you choose for a game under **Custom for this game**, or for one device under **Per device**, counts again. This broke in 8.2.0. A device's own setting still wins over **Virtual display** in the game's **Display** section, except **Always**.
 - **A virtual display appears although you chose Off.** An older “force virtual display” switch could still be saved out of sight. The console now shows it as the game's or device's **Virtual display** setting, a new choice replaces it, and **Use default** clears it.
 - **“Show a new code” fails after the PC's address changed.** With the pairing page left open, it and **Try again** kept saying “is not an address of this PC” until you reloaded the page.
 - **The wrong frame rate cap after a display switch.** Rubylight could save the previous screen's refresh rate and cap the next stream's game at it.
