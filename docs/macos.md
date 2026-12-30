@@ -1,16 +1,28 @@
 # Stream from a Mac
 
-Rubylight streams your desktop and games to Nightjar or Moonlight. The app requires an Apple
-silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before you stream.
+Rubylight streams your desktop and games to Nightjar, Moonlight or a web browser. The app requires an
+Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before you stream.
+
+[Karan Misra](https://github.com/kidoman) wrote the Mac host.
 
 | Works | Not yet |
 | --- | --- |
-| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder | HDR and 10-bit, PyroWave. AV1 needs a Mac that can encode it, which the M6 can't |
-| A virtual display in your device's own size and refresh rate | Hiding the picture from the Mac's own screen |
-| Sound in stereo, with the Mac's speakers muted meanwhile | Surround, sound of one game only, microphone |
+| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder. AV1 on a Mac that can encode it, which the M5 and M6 can't | PyroWave |
+| 10-bit color, full color (4:4:4) and HDR from an HDR screen | HDR on a virtual display |
+| A virtual display in your device's own size and refresh rate, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
+| System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
-| Steam, Epic, GOG and local games in the library | Work, clips, streams to a browser, power controls |
+| Steam, Epic, GOG, Heroic and local games in the library | Work |
+| Browser play, clips, instant replay and manual pause and play | Browser surround sound |
+
+In the console, open Stream to play in a browser. The codec choices depend on what the browser
+can decode. Enable instant replay in Settings before saving a clip. Troubleshoot has crash reports,
+and Help offers a support bundle with names and addresses removed.
+
+For CrossOver or Game Porting Toolkit, add the folder containing your games’ Mac app launchers
+to the library. Rubylight opens the app wrappers and leaves the choice of Wine settings to them.
+A Windows executable alone does not tell Rubylight which bottle to use.
 
 ## Install and start
 
@@ -52,7 +64,7 @@ again. Respond on the Mac. The host cannot answer for you.
 
 ## Update or go back
 
-Choose **Check for updates** from the menu, or open **Settings → This PC → Updates**. Install now
+Choose **Check for updates** from the menu, or open **Settings → This Mac → Updates**. Install now
 ends streams. Install when idle waits until streams and apps have stopped. The host checks the
 GitHub download and signing certificate, then restarts. Settings and pairings stay in your profile.
 To go back, quit Rubylight and replace it with the copy in the **Rubylight Previous** folder beside
@@ -81,6 +93,39 @@ field are on it. Your own arrangement returns when the stream ends.
 Sound plays on your device and the Mac is quiet. The Mac can't mute most monitors and TVs: Rubylight
 then moves sound to the Mac's own speakers, muted, and back to the monitor after the stream. To hear it
 in both places, turn on **Keep PC audio playing**.
+
+**Game only** sends sound from the launched application. A game that plays sound in a separate
+helper may be silent. Other apps stay out of the stream even while the game starts or exits.
+
+With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**.
+Click a black screen to dismiss it. The windows disappear when the stream or host ends. The
+curtain is a visual cover, not a screen lock. It cannot cover the physical display being captured,
+a mirrored copy, or system screens such as the login window.
+
+## Clipboard and input
+
+Allow clipboard sharing only for trusted devices. macOS can ask for pasteboard access the first
+time. For automatic sharing, allow access in System Settings. If access is set to Ask or Deny,
+Rubylight skips background reads. A Mac can share plain text, PNG images and local files. Images
+and files also need their own settings and permissions. Items marked as concealed or transient by
+a password manager are skipped. Unmarked passwords look like ordinary text.
+
+Windows keys act as Command, Alt as Option and Ctrl as Control. Client layout reports support US,
+US International, UK, German and French AZERTY positions. Select the corresponding input source on
+the Mac to type the expected characters. The host also passes relative mouse movement, horizontal
+and vertical scrolling, volume, play/pause and track changes. Touch and pen act as a pointer.
+Mac apps expecting native multitouch contacts or a tablet with pressure need a local device.
+
+## Power
+
+Use the console to lock, sleep, restart or shut down the Mac. A paired client needs power
+permission for power requests. To lock from a keyboard, send Control–Command–Q. Lock needs
+Accessibility. Restart and shutdown go through the Mac's login service and can be refused by
+macOS or cancelled by an open application. Rubylight never asks for an administrator password.
+
+For network wake, choose **Wake for network access** in Battery or Energy settings. Support
+depends on the Mac, its power source and network adapter. This setting does not start a Mac
+that is shut down.
 
 ## Controllers
 

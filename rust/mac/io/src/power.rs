@@ -1,8 +1,10 @@
 //! Sleep and the resume from it. macOS lets whoever is at the console put the Mac to sleep;
-//! hibernating, restarting and shutting down need an administrator or a permission prompt.
+//! loginwindow handles normal restart and shutdown where macOS allows it.
+mod login;
 use crate::os_helpers::nanoseconds;
 use anyhow::{Result, bail, ensure};
 use butterpollo_session::power_action::SleepStates;
+pub use login::{power_off, power_off_unavailable};
 use std::{ffi::c_void, ptr::null_mut};
 
 type Connection = u32;
@@ -70,11 +72,40 @@ pub fn suspend() -> Result<()> {
 pub fn hibernate() -> Result<()> {
     bail!("Hibernating isn't available on macOS")
 }
-pub fn power_off(restart: bool) -> Result<()> {
-    if restart {
-        bail!("Restarting the PC isn't available on macOS yet")
+/// Use the system Lock Screen shortcut and verify the result. Prebuild both
+/// events so allocation cannot fail after a key has been pressed.
+pub fn lock_screen() -> Result<()> {
+    use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation};
+    ensure!(
+        crate::process::is_console_session_for_virtual_hid_quiet(),
+        "Rubylight needs the active Mac login to lock the screen"
+    );
+    if crate::process::session_locked()? {
+        return Ok(());
     }
-    bail!("Shutting down the PC isn't available on macOS yet")
+    ensure!(
+        crate::permission::post_events(),
+        "{}",
+        crate::permission::ACCESSIBILITY
+    );
+    let events = [true, false].map(|down| CGEvent::new_keyboard_event(None, 0x0c, down));
+    let [Some(down), Some(up)] = events else {
+        bail!("macOS could not create the Lock Screen shortcut")
+    };
+    for event in [down, up] {
+        CGEvent::set_flags(
+            Some(&event),
+            CGEventFlags::MaskCommand | CGEventFlags::MaskControl,
+        );
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+    }
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if crate::process::session_locked()? {
+            return Ok(());
+        }
+    }
+    bail!("macOS did not lock the screen")
 }
 
 struct Watch {

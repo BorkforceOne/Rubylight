@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import LoadState from '../LoadState.svelte';
@@ -87,7 +88,7 @@
       <dd class="num">{bytes(crash.size_bytes)}</dd>
     </dl>
   {/if}
-  {#if crash?.available}
+  {#if !macHost && crash?.available}
     <Toggle
       label="Include the crash memory dump"
       hint="A memory dump can hold anything Rubylight had in memory, such as names, addresses and passwords. Include it only when asked, and share it privately."

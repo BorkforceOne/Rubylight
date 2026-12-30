@@ -1,6 +1,7 @@
 // The console in the reader's language. The English text is the key: a build step
 // (i18n/transform.mjs) wraps the texts written in the sources in the lookups below, so the
 // sources stay plain English and a text without a translation shows in English.
+import { macHost } from './host-platform';
 import { textId } from './text-id';
 
 /** A translation, or its plural forms for a text with a count. */
@@ -146,9 +147,12 @@ const english = (key: string): string => key.replace(/##\w+$/, '');
 /** A text in the reader's language. */
 export function t(key: string, args?: Args): string {
   const found = file?.texts[textId(key)];
-  if (typeof found !== 'string') return fill(english(key), args);
-  if (!args) origins.set(found, english(key));
-  return fill(found, args);
+  const template = typeof found === 'string' ? found : english(key);
+  // Adapt references to the host before filling names, never user-supplied values.
+  const text = macHost ? template.replace(/\b(This|this|The|the|Your|your) PC\b|^PC (?=details|audio)/g,
+    (match) => match.replace('PC', 'Mac')) : template;
+  if (!args && (typeof found === 'string' || text !== template)) origins.set(text, english(key));
+  return fill(text, args);
 }
 
 /** A text with a count: `one` says whether English takes the singular; the key holds both forms. */

@@ -120,8 +120,7 @@ fn plug_usb(id: u16, capabilities: u16, cancel: Arc<AtomicBool>) -> Result<Box<d
         !crate::process::console_moved_on(),
         "another user is using this Mac"
     );
-    let mut driver = UsbipDriver::find().context(MISSING)?;
-    driver.cancel = cancel.clone();
+    let driver = UsbipDriver::find_until_cancelled(cancel.clone()).context(MISSING)?;
     let slot = Slot::reserve()?;
     let pad = UsbDualSense::plug(driver, slot, id, capabilities, None, &cancel)?;
     Ok(Box::new(pad))
