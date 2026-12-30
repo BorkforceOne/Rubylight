@@ -625,15 +625,16 @@ fn an_open_game_only_allows_the_checks_the_player_requested_after_disconnect() {
 fn rehearsal_rechecks_a_contended_app_but_never_waits_through_a_launch() {
     let f = off();
     let h = &f.host;
+    let config = h.config.read().unwrap().clone();
     let mut read = Some(h.current_app.lock().unwrap());
-    assert!(!h.rehearsal_stop(|| drop(read.take())));
+    assert!(!h.rehearsal_stop(&config, || drop(read.take())));
     assert!(read.is_none());
     let _read = h.current_app.lock().unwrap();
     let mut waits = 0;
-    assert!(h.rehearsal_stop(|| waits += 1));
+    assert!(h.rehearsal_stop(&config, || waits += 1));
     assert_eq!(waits, 4);
     let mut launch = None;
-    assert!(h.rehearsal_stop(|| {
+    assert!(h.rehearsal_stop(&config, || {
         assert!(launch.is_none());
         launch = Some(h.launch_transition.lock().unwrap());
     }));

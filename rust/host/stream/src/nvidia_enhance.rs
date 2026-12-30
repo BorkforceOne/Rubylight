@@ -68,8 +68,11 @@ pub(crate) fn probe(h: &Shared, requested: bool) {
         );
         saved.is_empty()
     };
-    let stop =
-        || !current() || !h.probe_session_ready(requested) || crate::win_bridge::hardware_stopped();
+    let stop = || {
+        !current()
+            || !h.probe_session_ready(requested)
+            || crate::win_bridge::hardware_stopped(&h.config.read().unwrap())
+    };
     let mut failures = 0;
     if !stop() {
         if check(h, &stop, false) {

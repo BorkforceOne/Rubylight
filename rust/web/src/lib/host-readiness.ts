@@ -60,6 +60,14 @@ function encoder(meta: Metadata): Check {
   const base = { id: 'encoder', title: 'Video encoder', href: '/settings/picture', settings: 'Encoder settings' };
   const status = meta.encoder_status;
   const warning = meta.warnings?.find((warning) => warning.code === 'video_encoder');
+  const pause = meta.warnings?.find((item) => item.code === 'encoder_crash_amd');
+  if (pause && warning?.message === pause.message) {
+    return {
+      ...base, tone: 'danger', state: 'Paused', blocking: true,
+      headline: 'AMD video is paused', text: pause.message,
+      fix: { kind: 'retry', label: 'Try again', code: pause.code },
+    };
+  }
   if (warning) {
     return {
       ...base, tone: 'danger', state: 'Retrying', blocking: true,
@@ -272,6 +280,7 @@ const WARNING_TITLES: Record<string, string> = {
   work_encoder: 'Work uses the processor',
   encoder_crash_focus: 'Static area sharpening is off',
   encoder_crash_codec: 'A codec is left out',
+  encoder_crash_amd: 'AMD video is paused',
 };
 
 /** Where a warning's setting is, or what there is to know about it. */
@@ -312,6 +321,8 @@ const rank = (check: Check) => (check.blocking ? 0 : check.fix ? 1 : check.warni
 /** What needs a look, the one Home leads with first; `dismissed` holds `warningKey`s. */
 export function problems(metadata: Metadata, power?: PowerStatus | null, dismissed: string[] = []): Check[] {
   const warnings = hostWarnings(metadata)
+    .filter((warning) => warning.code !== 'encoder_crash_amd'
+      || !metadata.warnings?.some((item) => item.code === 'video_encoder' && item.message === warning.message))
     .filter((warning) => !dismissed.includes(warningKey(warning)))
     .map((warning): Check => ({
       id: `warning:${warning.code}`,

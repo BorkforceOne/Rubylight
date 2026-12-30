@@ -5,10 +5,10 @@ use std::{
     fmt,
     os::fd::{AsRawFd, BorrowedFd, IntoRawFd},
     ptr::NonNull,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Error {
     /// The desktop has no such interface.
@@ -123,6 +123,7 @@ unsafe extern "C" {
         render_node: c_int,
         hdr: bool,
         metadata: bool,
+        on_streaming: Option<extern "C" fn()>,
         message: *mut c_char,
         room: usize,
     ) -> *mut c_void;
@@ -170,6 +171,7 @@ fn text(message: &[u8]) -> String {
 impl Stream {
     /// KWin takes 0 for "as they are drawn" and marks unchanged pictures.
     pub(super) fn open(cast: &mut Cast, options: &Options, way: Way) -> Result<Self, Error> {
+        // Portal casts identify their producer on the restricted PipeWire socket.
         let unpaced = way == Way::Kwin;
         let (cookie, serial) = match way {
             Way::Gamescope { serial: 0, .. } => {
@@ -220,6 +222,7 @@ impl Stream {
                 node_file.as_ref().map_or(-1, AsRawFd::as_raw_fd),
                 options.hdr,
                 cast.metadata,
+                options.on_streaming,
                 message.as_mut_ptr().cast(),
                 ROOM,
             )
@@ -270,10 +273,11 @@ impl Stream {
                 // SAFETY: a result of one transfers a picture.
                 raw: unsafe { raw.assume_init() },
                 open: self.open.clone(),
+                drawn: OnceLock::new(),
             })
         } else {
-            // Motion on a still desktop borrows the last completed picture. No
-            // extra pixel copy, GPU wait or return to PipeWire until its final use.
+            // A cursor update can reach the encoder before the desktop it
+            // refers to. Both own the same acquire point and its result.
             let Some(data) = self.last.clone() else {
                 return Ok(None);
             };
@@ -286,7 +290,6 @@ impl Stream {
             desktop_updated,
         };
         if desktop_updated {
-            frame.wait_drawn()?;
             self.last = separated.then(|| frame.data.clone());
         }
         Ok(Some(frame))
@@ -328,6 +331,7 @@ pub struct PlaneLayout {
 struct Buffer {
     raw: Raw,
     open: Arc<Open>,
+    drawn: OnceLock<Result<(), Error>>,
 }
 // SAFETY: the memory is read only, belongs to the picture, and the C side locks.
 unsafe impl Send for Buffer {}
@@ -375,6 +379,7 @@ impl Frame {
             }
         })
     }
+    /// Layout only. Call [`Self::wait_drawn`] before reading any pixels.
     pub fn dmabuf(&self) -> Option<impl Iterator<Item = (BorrowedFd<'_>, PlaneLayout)>> {
         (self.data.raw.dmabuf != 0).then(|| {
             (0..self.data.raw.planes as usize).map(|plane| {
@@ -388,10 +393,15 @@ impl Frame {
             })
         })
     }
-    /// The producer supplied an explicit timeline or an implicit DMA-BUF fence.
-    fn wait_drawn(&self) -> Result<(), Error> {
+    /// Wait once per dequeue, on the reader. A skipped picture retains
+    /// UNSCHEDULED_RELEASE. It never has a reader to signal a release for.
+    pub fn wait_drawn(&self) -> Result<(), Error> {
+        self.data.drawn.get_or_init(|| self.acquire()).clone()
+    }
+
+    fn acquire(&self) -> Result<(), Error> {
         if let Some((fd, _)) = self.dmabuf().and_then(|mut planes| planes.next()) {
-            // SAFETY: this newly dequeued frame holds its memory until after the wait.
+            // SAFETY: this is the sole acquire and the frame owns the imported sync objects.
             match unsafe { rl_cast_acquire(&self.data.raw) } {
                 0 if !wait(fd, 1000) => {
                     return Err(Error::Lost(
@@ -415,4 +425,61 @@ impl Drop for Buffer {
         self.open
             .with(|cast| unsafe { rl_cast_release(cast, &mut self.raw) });
     }
+}
+
+#[test]
+fn only_a_kwin_video_producer_gets_the_portal_exception() {
+    unsafe extern "C" {
+        fn rl_cast_is_kwin(name: *const c_char, kind: *const c_char) -> bool;
+    }
+    let output = c"Stream/Output/Video".as_ptr();
+    // SAFETY: the two properties are either null or live C strings.
+    unsafe {
+        assert!(rl_cast_is_kwin(c"kwin_wayland".as_ptr(), output));
+        for other in [
+            c"gnome-shell".as_ptr(),
+            c"kwin_wayland_test".as_ptr(),
+            std::ptr::null(),
+        ] {
+            assert!(!rl_cast_is_kwin(other, output));
+        }
+        assert!(!rl_cast_is_kwin(
+            c"kwin_wayland".as_ptr(),
+            c"Video/Source".as_ptr()
+        ));
+        assert!(!rl_cast_is_kwin(c"kwin_wayland".as_ptr(), std::ptr::null()));
+    }
+}
+
+#[test]
+fn the_cursor_can_be_first_to_read_a_replaced_picture_and_only_waits_once() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+    };
+    let (mut signal, mut fence) = UnixStream::pair().unwrap();
+    // SAFETY: Raw contains only integers and nullable pointers. No PipeWire
+    // memory means implicit sync, and the fixture keeps its own fd open.
+    let mut raw: Raw = unsafe { std::mem::zeroed() };
+    raw.dmabuf = 1;
+    raw.planes = 1;
+    raw.fds[0] = fence.as_raw_fd();
+    let data = Arc::new(Buffer {
+        raw,
+        open: Arc::new(Open(Mutex::new(None))),
+        drawn: OnceLock::new(),
+    });
+    let cursor = Frame {
+        data: data.clone(),
+        cursor: None,
+        separated: true,
+        desktop_updated: false,
+    };
+    drop(data);
+    assert!(cursor.data.drawn.get().is_none());
+    signal.write_all(&[1]).unwrap();
+    cursor.wait_drawn().unwrap();
+    fence.read_exact(&mut [0]).unwrap();
+    assert!(!wait(cursor.dmabuf().unwrap().next().unwrap().0, 0));
+    cursor.wait_drawn().unwrap();
 }

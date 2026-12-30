@@ -3,6 +3,8 @@ use super::*;
 
 #[derive(Default)]
 pub struct Stats {
+    /// A fresh measurement might help this route's next Auto launch.
+    pub early_link_cut: AtomicBool,
     /// Completed GPU-to-system-memory copies, excluding cached repeats.
     pub qsv_readbacks: AtomicU64,
     /// Transitions off compute conversion, including startup demotion.

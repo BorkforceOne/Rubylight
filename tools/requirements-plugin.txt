@@ -1,0 +1,3 @@
+# Nightjar's offline preview generator and authoring schema check.
+Pillow==12.2.0
+jsonschema==4.26.0

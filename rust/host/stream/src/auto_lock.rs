@@ -20,12 +20,50 @@ const LOCK: &str = "rundll32.exe user32.dll,LockWorkStation";
 /// browser, holds a controller session, or uses an active Work session: the PC is
 /// in use from afar.
 pub(crate) fn devices_connected(h: &Host) -> bool {
-    let sessions = h.sessions.lock().unwrap();
-    let streams = !sessions.active.is_empty()
-        || !sessions.pending.is_empty()
-        || !sessions.teardown.is_empty();
+    occupied(h, Activity::AutoLock)
+}
+
+/// The check may run for its own pending, unclaimed launch only. Leave
+/// contention to the device already using the PC.
+pub(crate) fn busy_for_check(h: &Host, launch: Option<&str>) -> bool {
+    occupied(h, Activity::RateCheck(launch))
+}
+
+enum Activity<'a> {
+    AutoLock,
+    RateCheck(Option<&'a str>),
+}
+
+fn occupied(h: &Host, activity: Activity<'_>) -> bool {
+    let sessions = match activity {
+        Activity::AutoLock => h.sessions.lock().unwrap(),
+        Activity::RateCheck(_) => match h.sessions.try_lock() {
+            Ok(s) => s,
+            Err(_) => return true,
+        },
+    };
+    let pending = match activity {
+        Activity::RateCheck(Some(id)) => {
+            sessions.pending.len() != 1
+                || sessions
+                    .pending
+                    .get(id)
+                    .is_none_or(|p| p.claimed_until.is_some())
+        }
+        _ => !sessions.pending.is_empty(),
+    };
+    if pending || !sessions.active.is_empty() || !sessions.teardown.is_empty() {
+        return true;
+    }
     drop(sessions);
-    streams || !h.webrtc_links.is_empty() || h.controller_sessions.in_use() || h.workstation_busy()
+    let wait = matches!(activity, Activity::AutoLock);
+    h.webrtc_links.in_use(wait)
+        || h.controller_sessions.connected(wait)
+        || if wait {
+            h.workstation_busy()
+        } else {
+            h.workstation_in_use()
+        }
 }
 
 /// The maintenance loop's watch, looked at on every pass.

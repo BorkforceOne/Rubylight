@@ -11,6 +11,9 @@ on:
     paths:
       - 'client/protocol/**'
       - 'client/design/sounds/**'
+      - 'client/plugins/**'
+      - 'client/app/src/main/res/font/plugin_*'
+      - 'client/app/src/main/assets/PluginFonts-OFL.txt'
       - 'client/scripts/**'
       - 'client/packaging/homebrew/**'
       - 'client/app/build.gradle'
@@ -41,6 +44,9 @@ on:
     paths:
       - 'client/protocol/**'
       - 'client/design/sounds/**'
+      - 'client/plugins/**'
+      - 'client/app/src/main/res/font/plugin_*'
+      - 'client/app/src/main/assets/PluginFonts-OFL.txt'
       - 'client/scripts/**'
       - 'client/packaging/homebrew/**'
       - 'client/app/build.gradle'
