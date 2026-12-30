@@ -293,6 +293,38 @@ impl Host {
         );
     }
 
+    /// A pause ends the startup probe, including its retry loop. Claim
+    /// that failure once when settings switch to a working card, even
+    /// if the save raced the original probe's final result.
+    #[cfg(target_os = "linux")]
+    fn needs_card_probe(&self, before: &Config) -> bool {
+        use butterpollo_win_graphics::encoder::interrupted::messages::{BUSY, STOPPED};
+        let now = self.config.read().unwrap();
+        ["adapter_name", "adapter_pnp_id", "encoder"]
+            .iter()
+            .any(|key| before.get(key, "") != now.get(key, ""))
+            && !crate::win_bridge::encoder_stopped(&now)
+            && self
+                .encoder_probe_error
+                .lock()
+                .unwrap()
+                .take_if(|error| {
+                    matches!(
+                        error.as_str(),
+                        STOPPED | BUSY | crate::win_bridge::GPU_STOPPED
+                    )
+                })
+                .is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn card_changed(self: &Arc<Self>, before: &Config) {
+        self.refresh_card_warning();
+        if self.needs_card_probe(before) {
+            self.probe_when_idle();
+        }
+    }
+
     pub fn request_codec_probe(&self) {
         if self.codecs.load(std::sync::atomic::Ordering::Acquire) & STANDARD_CODECS == 0 {
             self.codec_probe_requested
@@ -409,11 +441,11 @@ impl Host {
                 if let Some(reason) = crate::win_bridge::encoder_stop_reason(&config) {
                     h.codecs.store(0, Ordering::Release);
                     h.metadata.lock().unwrap().take();
+                    *h.encoder_probe_error.lock().unwrap() = Some(reason.into());
                     #[cfg(target_os = "linux")]
-                    h.refresh_card_warning();
+                    h.card_changed(&config);
                     #[cfg(not(target_os = "linux"))]
                     h.warnings.set("video_encoder", reason);
-                    *h.encoder_probe_error.lock().unwrap() = Some(reason.into());
                     return;
                 }
                 let now = Instant::now();
@@ -474,13 +506,17 @@ impl Host {
             self.resume_packed_probe();
             return Ok(());
         }
+        self.probe_when_idle();
+        Ok(())
+    }
+
+    fn probe_when_idle(self: &Arc<Self>) {
         let host = self.clone();
         std::thread::spawn(move || {
             if host.wait_until_idle("encoder") {
                 host.probe_codecs();
             }
         });
-        Ok(())
     }
 
     /// A launch is being prepared, or a stream runs or closes.
@@ -1292,6 +1328,27 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn switching_away_from_a_paused_startup_restarts_the_probe_once() {
+        use butterpollo_win_graphics::encoder::interrupted::messages::STOPPED;
+        let f = Fixture::new();
+        let host = &f.host;
+        host.codecs.store(0, Ordering::Release);
+        *host.encoder_probe_error.lock().unwrap() = Some(STOPPED.into());
+        let before = host.config.read().unwrap().clone();
+        assert!(!host.needs_card_probe(&before));
+        host.config
+            .write()
+            .unwrap()
+            .values
+            .insert("adapter_pnp_id".into(), "other".into());
+        assert!(host.needs_card_probe(&before));
+        assert!(!host.needs_card_probe(&before));
+        *host.encoder_probe_error.lock().unwrap() = Some("unrelated failure".into());
+        assert!(!host.needs_card_probe(&before));
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

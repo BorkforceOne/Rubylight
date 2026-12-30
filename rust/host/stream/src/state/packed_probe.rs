@@ -102,7 +102,7 @@ impl Host {
     /// the only one, so turning full chroma on took a host restart.
     pub fn packed_settings_saved(self: &Arc<Self>, before: &Config) {
         #[cfg(target_os = "linux")]
-        self.refresh_card_warning();
+        self.card_changed(before);
         self.packed_settings_saved_with(before, crate::win_bridge::probe_packed);
     }
 
