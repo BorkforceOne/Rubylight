@@ -66,6 +66,7 @@ const PARTS = new RegExp(`^(${[
   /an? (DualSense|DualShock 4|Xbox controller)(, (which has|on which) .*)?|, (which keeps|without) its gyro/,
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
+  /\{SYSTEM\} (kept taking the main screen back|refused to make the virtual display the main screen again)/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
   /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening audio capture .*|Switch 2 Pro Controller unavailable .*|, or choose \{got\}| of \{value\}|Game \{value\}\. \{text\}/,
 ].map((part) => part.source).join('|')})$`);
