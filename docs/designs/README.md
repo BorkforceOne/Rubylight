@@ -32,6 +32,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [45-automatic-settings.md](45-automatic-settings.md) | Automatic stream settings and manual overrides | In progress |
 | [48-launch-monitor.md](48-launch-monitor.md) | Pick the PC's monitor before the stream starts | Implemented, awaiting device verification |
 | [49-measured-start.md](49-measured-start.md) | Choose a stream from local measurements | Shared decision only |
+| [50-plugins.md](50-plugins.md) | Plugins that change how Nightjar looks (nightjar #507, #520, #445) | Proposed |
 
 ## Finished designs
 
