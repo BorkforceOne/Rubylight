@@ -10,7 +10,9 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow};
 use block2::RcBlock;
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
+};
 use objc2_core_media::{
     CMSampleBuffer, CMTime, kCMTimeInvalid, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
@@ -18,8 +20,8 @@ use objc2_core_video::CVPixelBuffer;
 use objc2_video_toolbox::{
     VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AverageBitRate,
-    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_ExpectedFrameRate,
-    kVTCompressionPropertyKey_MaxKeyFrameInterval,
+    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_DataRateLimits,
+    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
     kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
     kVTCompressionPropertyKey_MinAllowedFrameQP, kVTCompressionPropertyKey_ProfileLevel,
     kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_ReferenceBufferCount,
@@ -201,6 +203,20 @@ impl Session {
             let bits = CFNumber::new_i64(i64::from(kbps) * 1000);
             // SAFETY: The key is a constant string of VideoToolbox, for a number of bits.
             unsafe { self.set(kVTCompressionPropertyKey_AverageBitRate, &bits)? };
+            if self.control == Control::Streaming && self.codec == Codec::Hevc {
+                // Limit a sliding second to 120% of target. Otherwise the encoder
+                // spends the unused bits of a still desktop when motion resumes.
+                let limit = CFArray::from_objects(&[
+                    &*CFNumber::new_i64(i64::from(kbps) * 150),
+                    &*CFNumber::new_f64(1.),
+                ]);
+                // SAFETY: VideoToolbox expects pairs of byte counts and seconds.
+                if let Err(error) =
+                    unsafe { self.set(kVTCompressionPropertyKey_DataRateLimits, &limit) }
+                {
+                    tracing::warn!(%error, "the encoder cannot limit bursts after still pictures");
+                }
+            }
             self.kbps = kbps;
         }
         Ok(())

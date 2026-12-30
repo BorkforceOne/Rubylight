@@ -142,7 +142,13 @@ impl Plan {
             matrix,
             full_range: stream.full_range(),
             references: stream.references,
-            control: if pixels <= BOUNDED_PIXELS_PER_SECOND {
+            // With one picture in flight the M5 misses 1080p120 deadlines.
+            // At low rates the same control discards up to three pictures
+            // after each keyframe, even when submitted on time.
+            control: if pixels <= BOUNDED_PIXELS_PER_SECOND
+                && !(rate_millihz > 60_000
+                    && (stream.bitrate_kbps < 20_000 || pixels >= 240_000_000))
+            {
                 Control::Bounded
             } else {
                 Control::Streaming

@@ -282,14 +282,15 @@ fn only_streams_that_macos_would_slow_down_are_hurried() {
         plan.hurried_fps()
     };
     assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
-    assert_eq!(hurried(1, 1920, 1080, 120), None);
+    assert_eq!(hurried(1, 1920, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
     assert_eq!(hurried(0, 1728, 1080, 60), None);
     assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
     assert_eq!(hurried(0, 1280, 720, 120), None);
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
-    let capped = hurried(0, 1728, 1080, 144).unwrap();
+    assert_eq!(hurried(0, 1728, 1080, 144), Some(288.));
+    let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
 }
 
@@ -302,7 +303,7 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
         };
         Plan::new(&config, &Config::default()).unwrap().control
     };
-    assert_eq!(control(1920, 1080, 120), Control::Bounded);
+    assert_eq!(control(1920, 1080, 120), Control::Streaming);
     assert_eq!(control(2560, 1440, 60), Control::Bounded);
     assert_eq!(control(2560, 1440, 120), Control::Streaming);
     assert_eq!(control(3840, 2160, 60), Control::Streaming);
