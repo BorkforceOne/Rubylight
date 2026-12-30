@@ -17,6 +17,8 @@ mod apply;
 mod baseline;
 pub mod launch_monitor;
 mod lifecycle;
+#[cfg(any(test, target_os = "macos"))]
+mod mac_release;
 mod mode_report;
 mod monitor_override;
 mod policy;
