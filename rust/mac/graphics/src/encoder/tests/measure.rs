@@ -205,9 +205,7 @@ fn measure_after_stillness() {
     let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
     let still: Vec<_> = (0..44).map(|_| images[0].clone()).collect();
     size::paced(&mut encoder, &images, 120, 120, |_| false);
-    encoder.set_repeat(true);
     size::paced(&mut encoder, &still, 2, 44, |_| false);
-    encoder.set_repeat(false);
     for second in 1..=4 {
         let began = Instant::now();
         let out = size::paced(&mut encoder, &images, 120, 120, |_| false);

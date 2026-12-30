@@ -34,7 +34,6 @@ const MOST_LEFT_OUT: u64 = 60;
 const STREAMING_KEYFRAME: f64 = 14.;
 
 pub(super) struct Job {
-    pub repeat: bool,
     pub image: GpuImage,
     pub metadata: Option<butterpollo_media_policy::hdr::Metadata>,
     pub idr: bool,
@@ -383,7 +382,6 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
             // The capture has only a few pictures to fill. This one is copied by now.
             let Job {
                 image,
-                repeat,
                 idr,
                 kbps,
                 cap,
@@ -406,7 +404,8 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         kbps
                     };
                     session.set_kbps(rate)?;
-                    session.encode(&picture, keyframe, repeat, asked.submitted, move |answer| {
+                    session.limit_after_idle(asked.submitted, kbps);
+                    session.encode(&picture, keyframe, asked.submitted, move |answer| {
                         ticket.answer(answer);
                     })
                 }
@@ -461,7 +460,7 @@ fn bounded(
     loop {
         session.set_floor(floor)?;
         let (send, answers) = mpsc::channel();
-        session.encode(picture, keyframe, false, asked.submitted, move |answer| {
+        session.encode(picture, keyframe, asked.submitted, move |answer| {
             let _ = send.send(answer);
         })?;
         let Some(made) = wait(&answers, deadline, || shared.stopped())? else {
