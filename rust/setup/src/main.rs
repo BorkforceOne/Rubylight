@@ -236,6 +236,15 @@ fn main() {
         // SAFETY: `LOAD_LIBRARY_SEARCH_SYSTEM32` is a valid flag constant.
         let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     }
+    // Internal, read-only service task. Never enter setup or show a dialog.
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--check-display-idle")])
+    {
+        std::process::exit(i32::from(
+            !(system::is_local_system() && install::idle_for_display_restart()),
+        ));
+    }
     // Before any window, so every dialog renders sharp on every monitor.
     ui_theme::per_monitor_dpi();
     ui_theme::allow_dark_mode();

@@ -335,3 +335,24 @@ fn a_timeout_hint_requires_independent_confirmation_and_respects_cooldown() {
         assert_eq!(watch.poll(true, now), Step::Wait);
     }
 }
+
+#[test]
+fn display_restart_requires_consecutive_timeouts_and_a_fresh_idle_answer() {
+    let mut silence = Silence::default();
+    silence.observed(Some(&tasks::Driver::Missing(String::new())));
+    silence.observed(Some(&tasks::Driver::Silent));
+    assert!(!silence.claim(|| panic!("only one timeout")));
+    silence.observed(Some(&tasks::Driver::Silent));
+    assert!(!silence.claim(|| Some(false)));
+    assert!(!silence.claim(|| None));
+    assert!(silence.claim(|| Some(true)));
+    silence.observed(Some(&tasks::Driver::Silent));
+    assert!(!silence.claim(|| panic!("already attempted")));
+    silence.observed(Some(&tasks::Driver::Installed));
+    silence.observed(Some(&tasks::Driver::Silent));
+    silence.observed(None);
+    silence.observed(Some(&tasks::Driver::Silent));
+    assert!(!silence.claim(|| Some(true)));
+    silence.observed(Some(&tasks::Driver::Silent));
+    assert!(silence.claim(|| Some(true)));
+}

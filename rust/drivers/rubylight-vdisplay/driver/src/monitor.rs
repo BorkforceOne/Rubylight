@@ -124,7 +124,9 @@ impl Drop for DdiGuard<'_> {
     }
 }
 
-const DDI_DRAIN_BUDGET: Duration = Duration::from_secs(2);
+// Allow the five-second swap worker join to complete. Never depart a
+// monitor while a callback still owns its borrowed framework handles.
+const DDI_DRAIN_BUDGET: Duration = Duration::from_secs(6);
 const RING_CLEAR_WAIT_BUDGET: Duration = Duration::from_secs(2);
 
 fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
@@ -620,7 +622,9 @@ impl Monitor {
                     self.ddi_inflight.load(Ordering::SeqCst),
                     DDI_DRAIN_BUDGET.as_millis()
                 );
-                break;
+                // The INF disables process sharing. A hung DDI leaves no
+                // safe way to release this monitor in the current process.
+                std::process::abort();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
