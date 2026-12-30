@@ -133,3 +133,30 @@ pub(super) fn load_library(path: &std::path::Path, default: Value) -> Result<Val
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn playnite_fullscreen_identity_survives_reload_and_rediscovery() {
+    let f = crate::state::test_support::Fixture::new();
+    let identity = |doc: &Value| {
+        let mut apps: Vec<App> = serde_json::from_value(doc["apps"].clone()).unwrap();
+        f.host.assign_apps(&mut apps).unwrap();
+        let uuid = apps[0].extra["uuid"].as_str().unwrap();
+        assert_eq!(uuid::Uuid::parse_str(uuid).unwrap().get_version_num(), 5);
+        (uuid.to_owned(), apps[0].id())
+    };
+    let mut doc = json!({"apps":[]});
+    let menu = |doc: &mut Value, wanted| {
+        assert!(butterpollo_session::playnite::fullscreen_entry(
+            doc["apps"].as_array_mut().unwrap(),
+            wanted
+        ));
+    };
+    menu(&mut doc, true);
+    let initial = identity(&doc);
+    normalize_library(&mut doc);
+    assert_eq!(identity(&doc), initial);
+    menu(&mut doc, false);
+    menu(&mut doc, true);
+    assert_eq!(identity(&doc), initial);
+}

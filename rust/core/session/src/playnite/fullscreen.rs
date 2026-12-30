@@ -23,13 +23,20 @@ fn marked(value: Option<&Value>) -> bool {
     }
 }
 
-fn equivalent(name: &str, cmd: &str) -> bool {
+fn equivalent(name: &str, cmd: &str, detached: Option<&Value>) -> bool {
     if [NAME, "Playnite Fullscreen", "Playnite Big Picture"]
         .iter()
         .any(|title| name.trim().eq_ignore_ascii_case(title))
     {
         return true;
     }
+    command(cmd)
+        || detached
+            .and_then(Value::as_array)
+            .is_some_and(|commands| commands.iter().filter_map(Value::as_str).any(command))
+}
+
+fn command(cmd: &str) -> bool {
     let cmd = cmd.to_ascii_lowercase();
     cmd.contains("playnite.fullscreenapp.exe")
         || (cmd.contains("playnite-launcher") && cmd.contains("--fullscreen"))
@@ -37,7 +44,8 @@ fn equivalent(name: &str, cmd: &str) -> bool {
 }
 
 pub(crate) fn is_entry(app: &Value) -> bool {
-    marked(app.get("playnite-fullscreen")) || equivalent(field(app, "name"), field(app, "cmd"))
+    marked(app.get("playnite-fullscreen"))
+        || equivalent(field(app, "name"), field(app, "cmd"), app.get("detached"))
 }
 
 // Only the exact defaults we wrote, including the host's older timeout, may be removed.
@@ -70,7 +78,7 @@ pub fn fullscreen_entry_due(apps: &[App], wanted: bool) -> bool {
             }
             present = true;
         } else if wanted && !present {
-            present = equivalent(&app.name, &app.cmd);
+            present = equivalent(&app.name, &app.cmd, app.extra.get("detached"));
         }
     }
     wanted && !present
@@ -103,6 +111,7 @@ pub fn fullscreen_entry(apps: &mut Vec<Value>, wanted: bool) -> bool {
         after_steam,
         json!({
             "name": NAME,
+            "uuid": uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, b"rubylight:library:playnite:fullscreen").to_string(),
             "image-path": "playnite_boxart.png",
             "playnite-fullscreen": true,
             "auto-detach": true,
@@ -146,6 +155,15 @@ mod tests {
             settings.enabled = false;
             assert!(!wants_fullscreen(&settings, true, &json!({})));
         }
+    }
+
+    #[test]
+    fn a_detached_fullscreen_command_is_already_a_menu() {
+        let custom = json!({"name":"My console", "detached":[r#""D:\Playnite\Playnite.FullscreenApp.exe""#]});
+        let app = serde_json::from_value(custom.clone()).unwrap();
+        assert!(!fullscreen_entry_due(&[app], true));
+        assert!(!fullscreen_entry(&mut vec![custom.clone()], true));
+        assert_eq!(library::dismissal_keys(&custom), [FULLSCREEN_KEY]);
     }
 
     #[test]
