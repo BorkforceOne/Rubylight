@@ -148,6 +148,13 @@ pub(in crate::encoder) struct Recording {
 }
 
 impl Recording {
+    // Keep ownership through an explicit retry, even after the helper
+    // has exited and its lease has released the shared page.
+    pub(super) fn failed_check(&self) -> (PathBuf, Option<File>) {
+        self.finished(true);
+        (self.page.path.clone(), self.page.file.try_clone().ok())
+    }
+
     fn millis(&self, at: Instant) -> u64 {
         1 + at.saturating_duration_since(self.page.start).as_millis() as u64
     }

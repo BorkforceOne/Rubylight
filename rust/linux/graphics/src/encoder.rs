@@ -57,6 +57,9 @@ pub struct ChildCheck(amd::Lease);
 pub use amd::CheckBusy;
 impl ChildCheck {
     pub fn pause(&self) {
+        if let Some(record) = &self.0.recording {
+            interrupted::child_failed(record);
+        }
         self.0.pause();
     }
 }
@@ -68,7 +71,12 @@ pub fn child_check(config: &Config) -> Result<Option<ChildCheck>> {
         return Ok(None);
     }
     let node = crate::capture::stream_node(config)?;
-    Ok(amd::enter("amf", node.to_str(), true)?.map(ChildCheck))
+    let node = node.to_str().context("missing AMD render node")?;
+    let Some(mut lease) = amd::enter("amf", Some(node), true)? else {
+        return Ok(None);
+    };
+    lease.recording = interrupted::child_check(node)?;
+    Ok(Some(ChildCheck(lease)))
 }
 
 /// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.

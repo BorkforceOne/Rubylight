@@ -197,6 +197,15 @@ impl Journal {
         }
     }
 
+    fn child_failed(&self, record: &Recording) {
+        let (path, file) = record.failed_check();
+        self.previous
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path, file);
+        self.paused.store(true, Ordering::Release);
+    }
+
     fn retry(&self) -> Result<bool> {
         let mut previous = self.previous.lock().unwrap_or_else(|e| e.into_inner());
         if previous.is_empty() {
@@ -269,6 +278,19 @@ pub fn selected(config: &butterpollo_config::config::Config) -> Option<&'static 
 pub fn retry() -> Result<bool> {
     let resumed = super::amd::retry()?;
     Ok(HOST.get().map(Journal::retry).transpose()?.unwrap_or(false) || resumed)
+}
+
+pub(super) fn child_check(node: &str) -> Result<Option<Arc<Recording>>> {
+    match HOST.get() {
+        Some(journal) => journal.record(node, "codec check"),
+        None => Ok(None),
+    }
+}
+
+pub(super) fn child_failed(record: &Recording) {
+    if let Some(journal) = HOST.get() {
+        journal.child_failed(record);
+    }
 }
 
 pub(super) fn begin(

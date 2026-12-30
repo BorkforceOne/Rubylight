@@ -131,3 +131,25 @@ fn reconnect_during_own_note_teardown_is_never_another_host() -> Result<()> {
     assert!(!journal.paused());
     Ok(())
 }
+
+#[test]
+fn a_failed_child_blocks_the_next_start_unless_explicitly_retried() -> Result<()> {
+    for retry in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let open = || Journal::open(dir.path().into(), "test-".into(), vec![1; 36]);
+        let host = open()?;
+        let check = host.begin(NODE, "codec check")?;
+        host.child_failed(&check);
+        drop(check);
+        assert!(host.paused());
+        if retry {
+            assert!(host.retry()?);
+            host.begin(NODE, NAME)?;
+        }
+        drop(host);
+        let next = open()?;
+        assert_eq!(next.reason(NODE), (!retry).then_some(messages::STOPPED));
+        assert!(next.begin("renderD129", NAME).is_ok());
+    }
+    Ok(())
+}
