@@ -89,21 +89,31 @@ fn find_running(
 /// The running Playnite's folder, then the user's association, installer
 /// record and default installation folder.
 pub fn install_dir(state: &Path) -> Option<PathBuf> {
-    resolve_dir(state, running().as_ref().map(|(_, exe)| exe.as_path()))
+    locate(state, running().as_ref().map(|(_, exe)| exe.as_path()))
+        .ok()
+        .flatten()
 }
 
-/// Keep a portable installation discoverable across restarts. Like the user's registry
-/// association, this hint belongs to the Windows account that ran Playnite.
-pub fn resolve_dir(state: &Path, running: Option<&Path>) -> Option<PathBuf> {
+/// None means the signed-in user or a volume is not available yet. Do not remove a tile then.
+pub fn available(state: &Path, running: Option<&Path>) -> Option<bool> {
+    locate(state, running).ok().map(|folder| folder.is_some())
+}
+
+fn locate(state: &Path, running: Option<&Path>) -> std::io::Result<Option<PathBuf>> {
     let record = crate::process::user_sid().map(|sid| state.join(format!("playnite-{sid}.txt")));
-    resolve_from(record, running, registered_dir)
+    if running.is_none() && record.is_none() {
+        return Err(std::io::ErrorKind::NotConnected.into());
+    }
+    resolve_from(record, running, registered_dirs)
 }
 
+/// Prefer the running program, then a registered installation, then the
+/// portable folder last used by this Windows account.
 fn resolve_from(
     record: Option<PathBuf>,
     running: Option<&Path>,
-    registered: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
+    registered: impl FnOnce() -> Vec<PathBuf>,
+) -> std::io::Result<Option<PathBuf>> {
     if let Some(dir) = running.and_then(Path::parent) {
         if let (Some(file), Some(path)) = (&record, dir.to_str())
             && std::fs::read_to_string(file).ok().as_deref() != Some(path)
@@ -111,15 +121,37 @@ fn resolve_from(
         {
             tracing::debug!(%error, "could not remember the Playnite folder");
         }
-        return Some(dir.to_owned());
+        return Ok(Some(dir.to_owned()));
     }
-    registered().or_else(|| {
-        let path = PathBuf::from(std::fs::read_to_string(record?).ok()?);
-        (path.is_absolute() && executable(&path).is_some()).then_some(path)
-    })
+    let mut candidates = registered();
+    let mut unavailable = None;
+    if let Some(file) = record {
+        match std::fs::read_to_string(file) {
+            Ok(dir) => candidates.push(PathBuf::from(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => unavailable = Some(e),
+        }
+    }
+    for dir in candidates.into_iter().filter(|dir| dir.is_absolute()) {
+        if executable(&dir).is_some() {
+            return Ok(Some(dir));
+        }
+        // A missing file on an accessible drive is a removal. A missing drive,
+        // locked directory or unreachable network share is inconclusive.
+        let root = dir.ancestors().last().unwrap_or(&dir);
+        if let Err(e) = std::fs::metadata(root).and_then(|_| {
+            for name in PROCESSES {
+                dir.join(name).try_exists()?;
+            }
+            Ok(())
+        }) {
+            unavailable = Some(e);
+        }
+    }
+    unavailable.map_or(Ok(None), Err)
 }
 
-fn registered_dir() -> Option<PathBuf> {
+fn registered_dirs() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(sid) = crate::process::user_sid() {
         if let Some(command) = registry_string(
@@ -159,10 +191,7 @@ fn registered_dir() -> Option<PathBuf> {
     {
         candidates.push(PathBuf::from(local).join("Playnite"));
     }
-    find_install(candidates)
-}
-fn find_install(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    candidates.into_iter().find(|dir| executable(dir).is_some())
+    candidates
 }
 /// A wall-clock time on this PC (Unix seconds as if it were UTC) as Unix seconds,
 /// by the time zone's rule on that date: Playnite's times without an offset.

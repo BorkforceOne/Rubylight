@@ -541,15 +541,16 @@ pub fn watch(h: &Shared) {
         .then(butterpollo_win_io::playnite::running)
         .flatten();
     #[cfg(windows)]
-    let found = settings.enabled
-        && (running.is_some() || settings.fullscreen_entry.is_none())
-        && butterpollo_win_io::playnite::resolve_dir(
+    let found = if settings.enabled && (running.is_some() || settings.fullscreen_entry.is_none()) {
+        butterpollo_win_io::playnite::available(
             &h.directory,
             running.as_ref().map(|(_, program)| program.as_path()),
         )
-        .is_some();
+    } else {
+        Some(false)
+    };
     #[cfg(not(windows))]
-    let found = false;
+    let found = Some(false);
     refresh_fullscreen(h, &settings, found, cfg!(windows));
     if settings.auto_sync
         && let Some((pid, _)) = running
@@ -580,7 +581,11 @@ pub fn watch(h: &Shared) {
     }
 }
 
-fn refresh_fullscreen(h: &Shared, settings: &Settings, found: bool, supported: bool) {
+fn refresh_fullscreen(h: &Shared, settings: &Settings, found: Option<bool>, supported: bool) {
+    if supported && settings.enabled && settings.fullscreen_entry.is_none() && found.is_none() {
+        return;
+    }
+    let found = found.unwrap_or(false);
     // Recheck the dismissal under the writer lock so a concurrent delete wins.
     let wants =
         |document: &Value| supported && playnite::wants_fullscreen(settings, found, document);

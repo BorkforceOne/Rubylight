@@ -569,7 +569,7 @@ fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
     *f.host.config.write().unwrap() =
         butterpollo_config::config::Config::parse("playnite_auto_sync=false").unwrap();
     let settings = Settings::from_config(&f.host.config.read().unwrap());
-    let tick = || refresh_fullscreen(&f.host, &settings, true, true);
+    let tick = || refresh_fullscreen(&f.host, &settings, Some(true), true);
     // The first tick adds the entry; after that the library on disk stays as it is, byte for
     // byte, and no new version is published.
     tick();
@@ -600,7 +600,10 @@ fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
             .iter()
             .any(|a| a.name == "Playnite (Fullscreen)")
     };
-    refresh_fullscreen(&f.host, &settings, false, true);
+    refresh_fullscreen(&f.host, &settings, None, true);
+    assert!(includes());
+    assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+    refresh_fullscreen(&f.host, &settings, Some(false), true);
     assert!(!includes());
     tick();
     assert!(includes());
@@ -618,7 +621,7 @@ fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
     crate::library::restore(&f.host, Some(&[playnite::FULLSCREEN_KEY.into()])).unwrap();
     tick();
     assert!(includes());
-    refresh_fullscreen(&f.host, &settings, true, false);
+    refresh_fullscreen(&f.host, &settings, Some(true), false);
     assert!(!includes());
 }
 

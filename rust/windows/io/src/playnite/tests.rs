@@ -271,7 +271,11 @@ fn discovery_skips_stale_paths_and_finds_either_mode_with_unicode() {
     let fullscreen = dir.join(PROCESSES[1]);
     std::fs::write(&fullscreen, []).unwrap();
     assert_eq!(
-        find_install([temp.path().join("missing"), dir.clone()]),
+        resolve_from(None, None, || vec![
+            temp.path().join("missing"),
+            dir.clone()
+        ])
+        .unwrap(),
         Some(dir.clone())
     );
     assert_eq!(executable(&dir), Some(fullscreen));
@@ -287,19 +291,24 @@ fn remember_a_portable_copy_after_it_closes_but_prefer_an_installation_and_forge
     let exe = dir.join(PROCESSES[0]);
     std::fs::write(&exe, []).unwrap();
     let record = Some(temp.path().join("account.txt"));
-    assert_eq!(resolve_from(record.clone(), None, || None), None);
+    assert_eq!(resolve_from(record.clone(), None, Vec::new).unwrap(), None);
     assert_eq!(
-        resolve_from(record.clone(), Some(&exe), || None),
+        resolve_from(record.clone(), Some(&exe), Vec::new).unwrap(),
         Some(dir.clone())
     );
-    assert_eq!(resolve_from(record.clone(), None, || None), Some(dir));
-    let installed = temp.path().join("installed");
     assert_eq!(
-        resolve_from(record.clone(), None, || Some(installed.clone())),
+        resolve_from(record.clone(), None, Vec::new).unwrap(),
+        Some(dir)
+    );
+    let installed = temp.path().join("installed");
+    std::fs::create_dir(&installed).unwrap();
+    std::fs::write(installed.join(PROCESSES[0]), []).unwrap();
+    assert_eq!(
+        resolve_from(record.clone(), None, || vec![installed.clone()]).unwrap(),
         Some(installed)
     );
     std::fs::remove_file(exe).unwrap();
-    assert_eq!(resolve_from(record, None, || None), None);
+    assert_eq!(resolve_from(record, None, Vec::new).unwrap(), None);
 }
 
 #[test]
@@ -466,4 +475,10 @@ fn pipe_streams_multi_megabyte_payload_and_stops_promptly_on_drop() {
     );
     let _ = server_done_tx.send(());
     thread.join().unwrap();
+}
+
+#[test]
+fn an_unreadable_portable_record_is_not_an_uninstall() {
+    let temp = tempfile::tempdir().unwrap();
+    assert!(resolve_from(Some(temp.path().to_path_buf()), None, Vec::new).is_err());
 }
