@@ -1,4 +1,5 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "這張 AMD 顯示卡無法編碼要求的影片。請選擇其他編解碼器或較低的解析度。",
 "AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD 無法直接編碼第一個畫面。現在由同一個編碼器從系統記憶體讀取畫面。",
 "AMD video is paused": "AMD 影片處理已暫停",
 "AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD 影片處理已停止回應。請在首頁選擇「再試一次」。如果仍處於暫停狀態，請重新啟動電腦。",

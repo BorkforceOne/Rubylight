@@ -1,4 +1,5 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Bu AMD kartı istenen videoyu kodlayamıyor. Başka bir kodlayıcı veya daha düşük bir çözünürlük seçin.",
 "AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD ilk kareyi doğrudan kodlayamadı. Aynı kodlayıcı artık kareleri sistem belleğinden okuyor.",
 "AMD video is paused": "AMD video işleme duraklatıldı",
 "AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD video işleme yanıt vermiyor. Ana sayfada “Tekrar dene”yi seçin. Duraklama sürerse bilgisayarı yeniden başlatın.",

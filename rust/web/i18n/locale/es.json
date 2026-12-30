@@ -1,4 +1,5 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Esta tarjeta AMD no puede codificar el vídeo solicitado. Elige otro códec o una resolución menor.",
 "AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD no pudo codificar directamente la primera imagen. El mismo codificador ahora lee las imágenes de la memoria del sistema.",
 "AMD video is paused": "Vídeo de AMD en pausa",
 "AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "El vídeo de AMD dejó de responder. Selecciona «Reintentar» en Inicio. Si sigue en pausa, reinicia el PC.",

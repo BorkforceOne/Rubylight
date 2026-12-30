@@ -1,4 +1,5 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "この AMD カードでは指定の映像をエンコードできません。別のコーデックを選ぶか、解像度を下げてください。",
 "AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD は最初の画像を直接エンコードできませんでした。同じエンコーダーがシステムメモリから画像を読み取るようになりました。",
 "AMD video is paused": "AMD の映像処理は一時停止中です",
 "AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD の映像処理が応答しなくなりました。ホームで「再試行」を選択してください。再開しない場合は PC を再起動してください。",

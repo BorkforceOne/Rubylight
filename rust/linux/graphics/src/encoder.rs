@@ -391,10 +391,14 @@ fn open(
         }
     })?;
     if backend == "amf" && encoder.vaapi_supports() == Some(false) {
-        return Err(NotOnThisGpu(format!(
-            "AMD VA-API cannot encode {} at {width}x{height} in {} bits. Choose another codec or a smaller resolution.",
-            settings.encoder_name(), if settings.ten_bit { 10 } else { 8 }
-        )).into());
+        tracing::warn!(
+            codec = settings.encoder_name(),
+            width,
+            height,
+            ten_bit = settings.ten_bit,
+            "AMD VA-API reports no encoding support for this mode"
+        );
+        return Err(NotOnThisGpu(interrupted::messages::UNSUPPORTED.into()).into());
     }
     let pipeline = pipeline_enabled(
         backend,
