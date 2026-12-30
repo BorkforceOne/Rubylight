@@ -6,7 +6,7 @@
 //! command line once per device.
 //!
 //! A device is there exactly as long as its helper process lives. Each helper runs under a small
-//! shell that ends it when this host's end of a pipe closes, so a host that crashes takes its
+//! supervisor that ends it when this host's end of a pipe closes, so a host that crashes takes its
 //! devices with it. A record per helper lets the next host end one that outlived both.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -40,18 +40,78 @@ const END_WAIT: Duration = Duration::from_secs(3);
 const PEER_WAIT: Duration = Duration::from_secs(2);
 const RECORDS: &str = "usb-helpers";
 
-/// Ends the helper when the host's end of the pipe on its standard input closes: when the host
-/// closes it, exits or is killed. The helper removes its device on SIGTERM. Once the helper is gone
-/// its number may be another process's, so the watch ends with it.
-const WATCHED: &str = r#"exec 3<&0
-"$@" </dev/null 3<&- &
-p=$!
-echo "HELPER_PID $p"
-{ read -r _ <&3; kill -TERM "$p"; } >/dev/null 2>&1 &
-w=$!
-wait "$p"
-kill "$w" 2>/dev/null
-"#;
+/// Keep ownership of the child until it has exited, even if the host is killed.
+/// The owner is the only process signalling the helper, so the PID cannot be
+/// recycled between checking it and escalating to SIGKILL.
+fn supervise(mut child: Child) -> Result<()> {
+    use std::io::Write;
+    let mut pipe = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut output = child.stdout.take().context("missing USB helper output")?;
+    let relay = writeln!(std::io::stdout(), "HELPER_PID {}", child.id()).and_then(|_| {
+        std::thread::Builder::new()
+            .name("usb-output".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut output, &mut std::io::stdout());
+            })
+    });
+    if relay.is_ok() {
+        loop {
+            if child.try_wait()?.is_some() {
+                return Ok(());
+            }
+            // SAFETY: one live pollfd for the host's pipe. EOF is also readable.
+            let ready = unsafe { libc::poll(&mut pipe, 1, 100) };
+            if ready > 0
+                || (ready < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted)
+            {
+                break;
+            }
+        }
+    }
+    Live.signal(child.id() as i32, libc::SIGTERM);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait()?;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    relay?;
+    Ok(())
+}
+
+/// Hidden supervisor entry point. Resolve and verify the installed app here,
+/// immediately before spawning it. The caller cannot select a program to run.
+pub fn watch_mac_usb(tcp: u16, busid: &str) -> Result<()> {
+    ensure!(tcp != 0 && valid_bus(busid), "invalid USB/IP attachment");
+    let path = binary(&AtomicBool::new(false)).context("MacUSBIP signature not accepted")?;
+    let mut command = Command::new(&path);
+    command
+        .args(["--usbip-cli", "attach"])
+        .arg(format!("127.0.0.1:{tcp}"))
+        .arg(busid);
+    supervise(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()?,
+    )
+}
+
+fn valid_bus(busid: &str) -> bool {
+    !busid.is_empty()
+        && busid.len() <= 32
+        && busid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+}
 
 /// What this module asks of other processes. Tests answer for them.
 pub(super) trait Processes {
@@ -311,7 +371,7 @@ fn binary(cancel: &AtomicBool) -> Option<PathBuf> {
 struct Running {
     id: u32,
     tcp: u16,
-    shell: Child,
+    supervisor: Child,
     /// Closing it ends the helper.
     hold: Option<ChildStdin>,
     helper: Arc<Mutex<Option<i32>>>,
@@ -324,24 +384,21 @@ impl Running {
         drop(self.hold.take());
         let deadline = Instant::now() + within;
         let ended = loop {
-            match self.shell.try_wait() {
+            match self.supervisor.try_wait() {
                 Ok(Some(_)) | Err(_) => break true,
                 Ok(None) if Instant::now() >= deadline => break false,
                 Ok(None) => std::thread::sleep(Duration::from_millis(5)),
             }
         };
         if !ended {
-            // The shell still waits for the helper, so the id is still the helper's.
-            if let Some(pid) = *self.helper.lock().unwrap() {
-                tracing::warn!(
-                    pid,
-                    "the USB helper did not remove its device in time; ending it"
-                );
-                Live.signal(pid, libc::SIGKILL);
-            }
-            let _ = self.shell.kill();
-            let _ = self.shell.wait();
+            // The supervisor owns this private process group until it is reaped.
+            // SAFETY: a live unreaped child leads the group created in start_command.
+            unsafe { libc::kill(-(self.supervisor.id() as i32), libc::SIGKILL) };
+            let _ = self.supervisor.kill();
+            let _ = self.supervisor.wait();
         }
+        // Synchronize with registration in the reader, including a late first line.
+        *self.helper.lock().unwrap() = Some(-1);
         if let Some(record) = self.record.lock().unwrap().take() {
             let _ = std::fs::remove_file(record);
         }
@@ -499,12 +556,7 @@ impl UsbipDriver {
     /// Starts a helper that attaches `busid` from the export on loopback port `tcp_port`, and
     /// returns once macOS has the device. The number names this attachment.
     pub fn attach(&self, tcp_port: u16, busid: &str) -> Result<u32> {
-        ensure!(
-            busid
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')),
-            "invalid USB/IP bus id"
-        );
+        ensure!(valid_bus(busid), "invalid USB/IP bus id");
         let key = (tcp_port, busid.to_owned());
         ensure!(
             !ATTACHED.lock().unwrap().contains_key(&key),
@@ -518,7 +570,12 @@ impl UsbipDriver {
             "MacUSBIP is no longer as its author signed it"
         );
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let (running, ready) = start(&self.binary, id, tcp_port, busid)?;
+        let mut owner = Command::new(std::env::current_exe()?);
+        owner
+            .arg("--watch-mac-usb")
+            .arg(tcp_port.to_string())
+            .arg(busid);
+        let (running, ready) = start_command(&mut owner, id, tcp_port)?;
         let outcome = loop {
             match ready.recv_timeout(Duration::from_millis(20)) {
                 Ok(outcome) => break outcome,
@@ -594,15 +651,8 @@ impl UsbipDriver {
 type Ready = mpsc::Receiver<std::result::Result<(), String>>;
 
 /// Starts the watched helper and a thread that reads what it says.
-fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Ready)> {
-    let mut shell = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(WATCHED)
-        .arg("rubylight-usb")
-        .arg(binary)
-        .args(["--usbip-cli", "attach"])
-        .arg(format!("127.0.0.1:{tcp}"))
-        .arg(busid)
+fn start_command(owner: &mut Command, id: u32, tcp: u16) -> Result<(Running, Ready)> {
+    let mut supervisor = owner
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -610,8 +660,8 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
         .process_group(0)
         .spawn()
         .context("starting the USB helper")?;
-    let hold = shell.stdin.take();
-    let output = shell
+    let hold = supervisor.stdin.take();
+    let output = supervisor
         .stdout
         .take()
         .context("the USB helper has no output")?;
@@ -627,7 +677,11 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
                     let Ok(pid) = pid.trim().parse::<i32>() else {
                         continue;
                     };
-                    *found.lock().unwrap() = Some(pid);
+                    let mut current = found.lock().unwrap();
+                    if pid <= 1 || current.is_some() {
+                        continue;
+                    }
+                    *current = Some(pid);
                     *noted.lock().unwrap() = records()
                         .ok()
                         .and_then(|folder| record(&Live, &folder, pid));
@@ -645,7 +699,7 @@ fn start(binary: &Path, id: u32, tcp: u16, busid: &str) -> Result<(Running, Read
     let running = Running {
         id,
         tcp,
-        shell,
+        supervisor,
         hold,
         helper,
         record: record_path,
@@ -906,29 +960,65 @@ mod tests {
         Ok(())
     }
 
-    /// The watching shell with a stand-in for the helper: it must end the stand-in when the
+    #[test]
+    fn fake_owner() -> Result<()> {
+        let Some(script) = std::env::var_os("RUBYLIGHT_TEST_MAC_USB_STANDIN") else {
+            return Ok(());
+        };
+        supervise(
+            Command::new(script)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()?,
+        )
+    }
+
+    /// The watching process with a stand-in for the helper: it must end the stand-in when the
     /// host's pipe closes, as it does when the host is killed.
     #[test]
     fn the_helper_ends_when_the_hosts_pipe_closes() -> Result<()> {
-        let folder = tempfile::tempdir()?;
-        let script = folder.path().join("helper");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\ntrap 'echo DETACH_BEGIN; exit 0' TERM\necho ATTACH_READY\nwhile :; do sleep 0.05; done\n",
-        )?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        let port = 1;
-        let (running, ready) = start(&script, 77, port, "1-1")?;
-        assert_eq!(ready.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
-        let helper = running.helper.lock().unwrap().unwrap();
-        assert!(Live.started(helper).is_some());
-        assert_eq!(PEERS.0.lock().unwrap().get(&port), Some(&(77, helper)));
-        let began = Instant::now();
-        running.end(Duration::from_secs(5));
-        assert!(began.elapsed() < Duration::from_secs(4));
-        assert!(Live.started(helper).is_none());
-        assert_eq!(PEERS.0.lock().unwrap().get(&port), None);
+        for ignores_term in [true, false] {
+            let folder = tempfile::tempdir()?;
+            let script = folder.path().join("helper");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\ntrap '{}' TERM\necho ATTACH_READY\nwhile :; do sleep 0.05; done\n",
+                    if ignores_term { "" } else { "exit 0" }
+                ),
+            )?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+            let port = 1;
+            let mut owner = Command::new(std::env::current_exe()?);
+            owner
+                .args([
+                    "--exact",
+                    "input::usb_helper::tests::fake_owner",
+                    "--quiet",
+                    "--nocapture",
+                ])
+                .env("RUBYLIGHT_TEST_MAC_USB_STANDIN", &script);
+            let (mut running, ready) = start_command(&mut owner, 77, port)?;
+            assert_eq!(ready.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
+            let helper = running.helper.lock().unwrap().unwrap();
+            assert!(Live.started(helper).is_some());
+            assert_eq!(PEERS.0.lock().unwrap().get(&port), Some(&(77, helper)));
+            let began = Instant::now();
+            drop(running.hold.take());
+            // No help from Running::end, as when the host dies.
+            while running.supervisor.try_wait()?.is_none()
+                && began.elapsed() < Duration::from_secs(4)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let gone = Live.started(helper).is_none();
+            running.end(Duration::from_secs(1));
+            assert!(gone);
+            assert!(began.elapsed() < Duration::from_secs(4));
+            assert!(Live.started(helper).is_none());
+            assert_eq!(PEERS.0.lock().unwrap().get(&port), None);
+        }
         Ok(())
     }
 }

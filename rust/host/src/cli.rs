@@ -60,6 +60,9 @@ pub struct Args {
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true)]
     watch_mac_audio: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, num_args = 2)]
+    watch_mac_usb: Option<Vec<String>>,
     /// Keeps this display the main one until standard input closes. The host runs it for a stream.
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, value_name = "ID")]
@@ -167,6 +170,10 @@ pub fn run() -> Result<()> {
     if args.pairing_popup {
         // The helper uses its own main thread for SDL. It never loads a profile.
         std::process::exit(butterpollo_win_io::pairing_popup::run_helper());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(device) = &args.watch_mac_usb {
+        return butterpollo_win_io::input::watch_mac_usb(device[0].parse()?, &device[1]);
     }
     #[cfg(target_os = "macos")]
     if let Some(profile) = &args.watch_mac_audio {

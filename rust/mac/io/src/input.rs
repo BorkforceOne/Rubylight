@@ -28,7 +28,9 @@ pub use butterpollo_session::gamepad_thread::PadReport;
 pub use desktop::*;
 pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, set_rect_hooks};
 pub use gamepads::{GamepadThread, Gamepads};
-pub use usb_helper::{UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache};
+pub use usb_helper::{
+    UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache, watch_mac_usb,
+};
 
 use backend::Backend;
 use display_rect::{DisplayEnumerator, Lookup};
