@@ -114,12 +114,18 @@ test('the row has the app’s tiles around Return to stream, in its order, and g
   }
   const own = (tiles: typeof row) => tiles.map(({ id, yields = 0 }) => [id, yields])
 
-  const before = between(body, 'let left = [', '];').split(',\n').map((entry) => entry.trim())
+  const automatic = between(body, 'let (left, mut right) = if prefs.automatic {', '} else {')
+  assert.match(automatic, /\(defaults\.into_iter\(\)\.flatten\(\)\.collect\(\), right\)\s*$/)
+  const before = between(body, 'let defaults = [', '];').split(',\n').map((entry) => entry.trim())
   assert.deepEqual(own(left), before.filter(Boolean).map(read))
 
-  const after = [...body.matchAll(/right = vec!\[(\w+)\]|right\.(?:push|extend)\((tile\([^)]*\)|\w+)\)/g)].map(([, begins, next]) => begins ?? next ?? '')
+  // More and the ways out follow either layout. Ignore the custom pins between those two sections.
+  const shared = between(body, '(pins, right)\n    };', '    Row {')
+  const additions = /right = vec!\[(\w+)\]|right\.(?:push|extend)\((tile\([^)]*\)|\w+)\)/g
+  const after = [...(automatic + shared).matchAll(additions)].map(([, begins, next]) => begins ?? next ?? '')
   assert.deepEqual(own(right.slice(0, after.length)), after.map(read))
-  assert.match(body, /right\.extend\(\s*dock\.footer\s*\.iter\(\)/, 'the ways out come last')
+  assert.match(shared, /right\.push\(more\);\s*right\.extend\(\s*dock\.footer\s*\.iter\(\)/, 'More precedes the ways out')
+  assert.doesNotMatch(shared.slice(shared.indexOf('dock.footer')), /right\./, 'the ways out come last')
   // closing the game alone is only there where the PC offers it
   const ways = between(policy, 'FOOTER: [&str; 3] = [', ']').match(/\w+/g)?.filter((id) => id !== 'close_game')
   assert.deepEqual(own(right.slice(after.length)), ways?.map((id) => [id, 0]))
