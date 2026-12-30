@@ -217,7 +217,7 @@ pub(super) async fn clipboard_read(
         return match tokio::task::spawn_blocking(read).await {
             Ok(Ok(Some(png))) => (
                 [(header::CONTENT_TYPE, "image/png")],
-                Transfer::image(&h, &device, png.into()).download(None, c),
+                Transfer::image(&h, &device, png.into()).download(None, false, c),
             )
                 .into_response(),
             Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
@@ -315,6 +315,9 @@ pub async fn clipboard_write(
         if !matches!(clipboard_client(&h, &c, 1 << 16, &args), Ok((_, id)) if id == device) {
             return StatusCode::FORBIDDEN.into_response();
         }
+        if body.len() > clipboard_limit(&h, Some(kind)) {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
         let write = move || {
             let _turn = turn;
             clipboard::write_png(&body)
@@ -399,6 +402,17 @@ fn active_clipboard_device(
     Ok(client.uuid)
 }
 
+fn image_access(h: &Shared, bytes: u64) -> Result<(), StatusCode> {
+    let config = h.config.read().unwrap();
+    if !config.clipboard_image() {
+        Err(StatusCode::FORBIDDEN)
+    } else if bytes > config.clipboard_image_max_bytes() {
+        Err(StatusCode::PAYLOAD_TOO_LARGE)
+    } else {
+        Ok(())
+    }
+}
+
 /// `POST /api/v1/clipboard/blob`: uploads an out-of-band PNG or large file-offer JSON
 /// for `KIND_REF = 3` clipboard sync frames.
 pub(super) async fn clipboard_blob_upload(
@@ -454,6 +468,12 @@ pub(super) async fn clipboard_blob_upload(
         Ok(b) => b,
         Err(status) => return status.into_response(),
     };
+    if !matches!(active_clipboard_device(&h, &c, perm, is_offer), Ok(id) if id == device) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !is_offer && let Err(status) = image_access(&h, body.len() as u64) {
+        return status.into_response();
+    }
     let Ok(blob_ref) =
         crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.insert_blob(&device, &mime, body, limit)
     else {
@@ -478,16 +498,20 @@ pub(super) async fn clipboard_blob_download(
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if mime == rubylight_protocol::clipboard_sync::MIME_FILE_OFFER
-        && h.device_guests.guest_id(&h, &device).is_some()
-    {
-        return StatusCode::FORBIDDEN.into_response();
+    let offer = mime == rubylight_protocol::clipboard_sync::MIME_FILE_OFFER;
+    if offer {
+        let perm = (1 << 17) | butterpollo_session::native::FILE_DOWNLOAD;
+        if !matches!(active_clipboard_device(&h, &c, perm, true), Ok(id) if id == device) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    } else if let Err(status) = image_access(&h, data.len() as u64) {
+        return status.into_response();
     }
     let ct = axum::http::HeaderValue::from_str(&mime)
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"));
     (
         [(header::CONTENT_TYPE, ct)],
-        Transfer::image(&h, &device, data).download(None, c),
+        Transfer::image(&h, &device, data).download(None, offer, c),
     )
         .into_response()
 }
@@ -582,8 +606,11 @@ pub(super) async fn file_transfer_download(
             progress.done += start;
             let file = tokio::fs::File::from_std(file).take(len);
             let source = Body::from_stream(ReaderStream::with_capacity(file, transfer::SLICE));
-            let body =
-                Transfer::new(&h, &device, source, progress, false).download(Some(permit), c);
+            let body = Transfer::new(&h, &device, source, progress, false).download(
+                Some(permit),
+                false,
+                c,
+            );
             let mut response = (
                 [
                     (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
@@ -646,6 +673,9 @@ pub(super) async fn file_transfer_chunk_upload(
             Err(status) => return status.into_response(),
         }
     };
+    if !matches!(active_clipboard_device(&h, &c, perm, true), Ok(id) if id == device) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match crate::stream::clipboard_blobs::CLIPBOARD_BLOBS
         .complete_chunk_ticket(&device, &ticket, result)
     {
@@ -802,6 +832,59 @@ mod tests {
         ] {
             assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{what}");
         }
+    }
+
+    #[tokio::test]
+    async fn stored_clipboard_blobs_obey_the_current_switches_and_image_limit() {
+        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        use axum::extract::Path;
+        use rubylight_protocol::clipboard_sync::{MIME_FILE_OFFER, MIME_PNG};
+        let f = Fixture::new();
+        let host = &f.host;
+        let device = f.client(u32::MAX);
+        let id = device.uuid.clone();
+        let _stream = f.session(device, Role::Stream);
+        let get = |id: &String| {
+            clipboard_blob_download(
+                State(host.clone()),
+                Extension(f.connection(true)),
+                Path(id.clone()),
+            )
+        };
+        let set = |key: &str, value: &str| {
+            host.config
+                .write()
+                .unwrap()
+                .values
+                .insert(key.into(), value.into());
+        };
+        let png = store
+            .insert_blob(&id, MIME_PNG, vec![1; 2 << 20], 2 << 20)
+            .unwrap();
+        let files = store
+            .insert_blob(&id, MIME_FILE_OFFER, vec![1; 10], 100)
+            .unwrap();
+        set("clipboard_image", "false");
+        assert_eq!(get(&png.id).await.status(), StatusCode::FORBIDDEN);
+        set("clipboard_image", "true");
+        set("clipboard_image_max_mb", "1");
+        assert_eq!(get(&png.id).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        set("clipboard_image_max_mb", "2");
+        let png_body = get(&png.id).await;
+        assert_eq!(png_body.status(), StatusCode::OK);
+        set("clipboard_image", "false");
+        assert!(
+            axum::body::to_bytes(png_body.into_body(), 2 << 20)
+                .await
+                .is_err()
+        );
+        set("file_transfer", "false");
+        assert_eq!(get(&files.id).await.status(), StatusCode::FORBIDDEN);
+        set("file_transfer", "true");
+        let offer = get(&files.id).await;
+        assert_eq!(offer.status(), StatusCode::OK);
+        assert!(axum::body::to_bytes(offer.into_body(), 100).await.is_ok());
+        store.release_device(&id);
     }
 
     #[tokio::test]
