@@ -276,14 +276,15 @@ mod tests {
             "org.nspasteboard.ConcealedType",
             "org.nspasteboard.TransientType",
             "com.agilebits.onepassword",
-            "PasswordPboardType",
         ] {
             let items = [new_item(), new_item()];
             set(&items[0], TEXT, &NSString::from_str("example")).unwrap();
             assert!(readable(&items));
-            set(&items[1], marker, &NSString::from_str("")).unwrap();
+            set(&items[1], marker, &NSString::from_str("1")).unwrap();
             assert!(!readable(&items));
         }
+        // The legacy name is not a UTI and cannot be set by NSPasteboardItem.
+        assert!(private("PasswordPboardType"));
     }
     #[test]
     fn windows_utf16_budget_includes_terminator() {
@@ -293,8 +294,21 @@ mod tests {
     }
     #[test]
     fn local_file_urls_round_trip() {
-        let files = [PathBuf::from("/tmp/a #1"), PathBuf::from("/tmp/ü%")];
-        assert_eq!(paths(&file_items(&files).unwrap()).unwrap(), files);
+        use std::os::unix::fs::MetadataExt;
+        let folder = tempfile::tempdir().unwrap();
+        let files = [folder.path().join("a #1"), folder.path().join("ü%")];
+        for file in &files {
+            std::fs::write(file, b"sample").unwrap();
+        }
+        let copied = paths(&file_items(&files).unwrap()).unwrap();
+        // NSURL returns filesystem spelling (decomposed Unicode on Darwin).
+        assert_eq!(files.len(), copied.len());
+        for (original, actual) in files.iter().zip(copied) {
+            assert_eq!(
+                original.metadata().unwrap().ino(),
+                actual.metadata().unwrap().ino()
+            );
+        }
         for bad in ["https://example.com/a", "file://example.com/a"] {
             let item = new_item();
             set(&item, FILE, &NSString::from_str(bad)).unwrap();
