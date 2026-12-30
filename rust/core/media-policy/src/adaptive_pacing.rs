@@ -736,6 +736,7 @@ impl AdaptivePacing {
             && self
                 .probe
                 .is_some_and(|p| p.stable == self.seed_rate(encoder_kbps));
+        let failed_picture = self.failed_frames != 0;
         let substantial = keyframe_failed
             || self.failed_frames >= 2
             || (self.lost_frames >= 2 && packets > 0 && self.lost_packets >= packets.div_ceil(50));
@@ -756,7 +757,15 @@ impl AdaptivePacing {
         });
         let mut reason = None;
         let wifi_pacing = self.wifi_pacing();
-        if (substantial || (self.probe.is_some() && loss)) && recent && (frames > 0 || probe_loss) {
+        let retry_failed = recent
+            && (frames > 0 || probe_loss)
+            && self.post_loss.as_mut().is_some_and(|p| {
+                p.limit_failed(now, old, loss, failed_picture && self.probe.is_none())
+            });
+        if (substantial || retry_failed || (self.probe.is_some() && loss))
+            && recent
+            && (frames > 0 || probe_loss)
+        {
             self.unhealthy_since = None;
             self.queue_watch = None;
             if known_pace {
@@ -773,6 +782,10 @@ impl AdaptivePacing {
                 self.reject_step(Some(now), probe.stable, single_repair, one_startup_picture);
                 reason = Some(PacingReason::ProbeLoss);
                 probe.stable
+            } else if retry_failed && !substantial {
+                self.reject_probe(old, false);
+                reason = Some(PacingReason::ProbeLoss);
+                self.ceiling
             } else {
                 self.startup = false;
                 reason = Some(PacingReason::PacketLoss);
@@ -988,13 +1001,17 @@ impl AdaptivePacing {
                             if self.known_pace() {
                                 self.wifi.hurried = Some(now);
                             }
-                        } else if let Some(post_loss) = &mut self.post_loss {
-                            post_loss.retry_after_clean(old, now.saturating_duration_since(clean));
                         } else if self.startup {
                             // The initial wire-demand floor can already equal a
                             // low physical ceiling. Confirm it without probing.
                             self.limit = None;
                             self.startup = false;
+                        } else if let Some(post_loss) = &mut self.post_loss {
+                            post_loss.retry_after_clean(
+                                old,
+                                now,
+                                now.saturating_duration_since(clean),
+                            );
                         }
                     }
                 }

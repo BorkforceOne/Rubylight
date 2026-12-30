@@ -129,6 +129,8 @@ pub(super) struct PostLoss {
     /// Startup probes can already lose packets at the port's hard limit.
     retry_repair: bool,
     retries: u8,
+    /// Rate proven before a long recheck, until the next quiet interval ends.
+    released: Option<(u64, std::time::Instant)>,
     fec_percent: usize,
     keyframe_failed: bool,
 }
@@ -142,6 +144,7 @@ impl PostLoss {
             learned_ceiling: None,
             retry_repair: false,
             retries: 0,
+            released: None,
             fec_percent: 20,
             keyframe_failed: false,
         }
@@ -189,15 +192,15 @@ impl PostLoss {
         if self.config.lock_on_probe_loss {
             self.retry_repair =
                 single_repair && self.retries == 0 && self.learned_ceiling.is_none();
+            let stable = self
+                .released
+                .take()
+                .map_or(stable, |(cap, _)| stable.min(cap));
             self.learned_ceiling = Some(self.learned_ceiling.map_or(stable, |c| c.min(stable)));
         }
     }
 
-    /// The sender recomputes the original route and failed-rate bounds on
-    /// its next frame. Releasing this one bound never raises the rate itself.
-    pub(super) fn retry_after_clean(&mut self, current: u64, clean: std::time::Duration) {
-        // A brief interruption can look like a slow port. Try one ordinary
-        // recovery step, leaving longer quiet intervals at a real bottleneck.
+    fn retry_interval(&self) -> std::time::Duration {
         let minutes = match self.retries {
             0 if self.retry_repair => 1,
             0 => 5,
@@ -205,17 +208,56 @@ impl PostLoss {
             2 => 30,
             _ => 60,
         };
-        if self.learned_ceiling == Some(current) && clean.as_secs() >= minutes * 60 {
+        std::time::Duration::from_secs(minutes * 60)
+    }
+
+    /// The next frame recomputes the original route and failed-rate bounds.
+    /// A step can pass on small pictures without proving a higher port speed.
+    pub(super) fn retry_after_clean(
+        &mut self,
+        current: u64,
+        now: std::time::Instant,
+        clean: std::time::Duration,
+    ) {
+        if self.learned_ceiling == Some(current) && clean >= self.retry_interval() {
             self.learned_ceiling = None;
             self.retries = self.retries.saturating_add(1);
             self.retry_repair = false;
+            self.released = Some((current, now + self.retry_interval()));
         }
+    }
+
+    pub(super) fn limit_failed(
+        &mut self,
+        now: std::time::Instant,
+        current: u64,
+        loss: bool,
+        failed_picture: bool,
+    ) -> bool {
+        // A short probe of small pictures can overestimate even the
+        // original port limit. When an ordinary picture actually fails at
+        // that limit, retreat one eighth. Repairs alone are not evidence.
+        if failed_picture && self.learned_ceiling == Some(current) {
+            self.learned_ceiling = Some(current - current / 8);
+            return true;
+        }
+        let Some((limit, until)) = self.released else {
+            return false;
+        };
+        if now >= until {
+            self.released = None;
+        } else if loss && current > limit {
+            self.learned_ceiling = Some(limit);
+            self.released = None;
+            return true;
+        }
+        false
     }
 
     pub(super) fn packet_loss_rate(&mut self, old: u64, floor: u64, ceiling: u64) -> u64 {
         self.retry_repair = false;
         let (num, den) = self.config.packet_loss_cut;
-        let next = (old.saturating_mul(num) / den).clamp(floor, ceiling);
+        let next = (old.saturating_mul(num) / den).clamp(floor, self.cap_ceiling(ceiling, floor));
         if self.config.lock_on_packet_loss {
             self.learned_ceiling = Some(self.learned_ceiling.map_or(next, |c| c.min(next)));
         }

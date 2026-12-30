@@ -54,6 +54,7 @@ impl WiredCandidate {
 enum FrameMix {
     DurKMixed,
     PeriodicKeyframes,
+    Variable,
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +170,9 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
         } else {
             0
         };
-        let keyframe = frame == 1 || frame == 61 || (frame > 61 && (frame - 61) % 300 == 0);
+        let keyframe = frame == 1
+            || frame == 61
+            || (!matches!(sc.mix, FrameMix::Variable) && frame > 61 && (frame - 61) % 300 == 0);
         loss_guard.sending_at(frame, keyframe, now);
         let rate = if let Some(ap) = pacing.as_mut() {
             ap.rate(FAST, needed, sc.bitrate_kbps)
@@ -199,7 +202,17 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
                     base_payload
                 }
             }
-            FrameMix::PeriodicKeyframes => {
+            FrameMix::Variable if !keyframe => {
+                // A fixed sequence of ordinary pictures from half to one and
+                // a half times average, with occasional larger scene changes.
+                let n = frame.wrapping_mul(2_654_435_761);
+                if n.is_multiple_of(1201) {
+                    base_payload * 3
+                } else {
+                    base_payload * (50 + (n >> 24) as usize % 101) / 100
+                }
+            }
+            FrameMix::Variable | FrameMix::PeriodicKeyframes => {
                 if keyframe {
                     base_payload * 4
                 } else {
@@ -554,7 +567,17 @@ fn an_hour_at_a_hundred_megabits_keeps_wired_retries_rare() {
         transient_outage_at_handoff: false,
     };
     let m = simulate_wired_handoff(sc, WiredCandidate::Cand3PktHalf, 60 * 3600);
+    eprintln!("hour {m:?}");
     assert_eq!(m.post_frames, 216_000);
     assert!((2..=4).contains(&m.probe_losses), "{m:?}");
+    assert!(m.unrecoverable_frames <= 4, "{m:?}");
+    let varied = Scenario {
+        mix: FrameMix::Variable,
+        queue_bytes: 64 * 1024,
+        ..sc
+    };
+    let m = simulate_wired_handoff(varied, WiredCandidate::Cand3PktHalf, 60 * 3600);
+    eprintln!("hour {m:?}");
+    assert_eq!(m.post_frames, 216_000);
     assert!(m.unrecoverable_frames <= 4, "{m:?}");
 }

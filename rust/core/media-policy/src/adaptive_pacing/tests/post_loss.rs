@@ -228,3 +228,33 @@ fn a_wired_limit_allows_one_small_step_after_increasing_clean_intervals() {
     }
     assert_eq!(stream.pacing.current(), 400_000_000);
 }
+
+#[test]
+fn wired_startup_finishes_even_when_the_seed_reaches_the_port_limit() {
+    let mut stream = Stream::fresh(true);
+    stream.pacing = AdaptivePacing::new_after_loss(Some(0), Some(80_000_000));
+    for _ in 0..4 {
+        assert_eq!(stream.pacing.rate(SEED, DEMAND, 40_000), SEED);
+        stream.healthy();
+    }
+    assert!(!stream.pacing.startup);
+}
+
+#[test]
+fn later_loss_above_a_released_wired_limit_restores_the_original_limit() {
+    let mut stream = wired_recovery_probe();
+    let frame = stream.last + 1;
+    let repaired = Block::Recovered { lost: 2, data: 100 };
+    stream.report(frame, frame, repaired);
+    assert_eq!(stream.healthy(), Some((210_000_000, 200_000_000)));
+    for _ in 0..720 {
+        stream.pacing.rate(FAST, DEMAND, 40_000);
+        stream.healthy();
+    }
+    assert_eq!(stream.pacing.current(), 400_000_000);
+    assert!(stream.pacing.probe.is_none());
+    let frame = stream.last + 1;
+    stream.report(frame, frame, repaired);
+    assert_eq!(stream.healthy(), Some((400_000_000, 200_000_000)));
+    assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+}
