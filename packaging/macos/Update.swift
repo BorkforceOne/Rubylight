@@ -71,14 +71,31 @@ func install(_ image: URL, version: String) throws {
     try replace(app, image: image, version: version, verify: signer.verify)
 }
 
+// A busy image must not turn a completed installation into a reported failure.
+func detachUpdate(_ mount: URL, run: (String, [String]) throws -> Void = command,
+                  pause: () -> Void = { Thread.sleep(forTimeInterval: 1) }) {
+    for attempt in 0...3 {
+        if attempt > 0 { pause() }
+        do {
+            try run("/usr/bin/hdiutil", ["detach", mount.path])
+            return
+        } catch { continue }
+    }
+    do {
+        try run("/usr/bin/hdiutil", ["detach", "-force", mount.path])
+    } catch {
+        NSLog("Rubylight could not eject the update image at %@: %@", mount.path, error.localizedDescription)
+    }
+}
+
 func replace(_ app: URL, image: URL, version: String, verify: (URL) throws -> Void) throws {
     let files = FileManager.default
     let mount = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: mount, withIntermediateDirectories: false)
-    defer { try? files.removeItem(at: mount) }
+    defer { _ = rmdir(mount.path) }
     try command("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen",
                                      "-mountpoint", mount.path, image.path])
-    defer { try? command("/usr/bin/hdiutil", ["detach", mount.path]) }
+    defer { detachUpdate(mount) }
     let source = mount.appendingPathComponent("Rubylight.app")
     guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
         throw Failure("Invalid application in disk image.")

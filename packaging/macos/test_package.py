@@ -65,6 +65,18 @@ for t in [0.0, 20, 60] { precondition(!history.shouldStop(at: now.addingTimeInte
 precondition(history.shouldStop(at: now.addingTimeInterval(61)))
 
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
+let mount = root.appendingPathComponent("test image")
+for busy in [0, 2, 4, 5] {
+    var calls = 0
+    var pauses = 0
+    detachUpdate(mount, run: { tool, args in
+        precondition(tool == "/usr/bin/hdiutil")
+        precondition(args == (calls < 4 ? ["detach", mount.path] : ["detach", "-force", mount.path]))
+        calls += 1
+        if calls <= busy { throw Failure("busy") }
+    }, pause: { pauses += 1 })
+    precondition(calls == min(5, busy + 1) && pauses == min(3, busy))
+}
 let app = root.appendingPathComponent("Rubylight.app")
 let latest = root.appendingPathComponent(CommandLine.arguments[2])
 keepLatest(latest, for: app, identifier: "test.host")
@@ -72,7 +84,7 @@ precondition(recoveryAdvice(for: app, identifier: "test.host").contains("Rubylig
 """)
             binary = root / "installation"
             subprocess.run(["xcrun", "swiftc", Path(__file__).with_name("Installation.swift"),
-                            main, "-o", binary], check=True)
+                            Path(__file__).with_name("Update.swift"), main, "-o", binary], check=True)
 
             def copy(name, identifier="test.host"):
                 folder = root / name
