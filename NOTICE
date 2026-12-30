@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar includes the local plugin choice in manual backups,
+excluding folder sync and startup markers (ClientBackupManager.java, adapted
+from Moonlight V+ by qiin2333 and contributors, GPL-3.0, credited below).
+
 2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
 2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/client/src/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
