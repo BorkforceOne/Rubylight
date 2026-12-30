@@ -44,6 +44,7 @@ pub(super) fn wait_grid_cadence(
     inline_sender: &mut InlineSender,
     peer: SocketAddr,
     latest: &Source,
+    #[cfg(windows)] last_image: Option<&std::sync::Weak<GpuImage>>,
     admission_trace: &mut Option<AdmissionTrace>,
 ) -> Result<()> {
     let due = cadence.deadline();
@@ -60,20 +61,25 @@ pub(super) fn wait_grid_cadence(
                 let poll_tick = Instant::now();
                 let output = recovery.collect(encoder, &ctx.s.launch.warnings, Instant::now)?;
                 inline_sender.send_frames(ctx, output, peer, Duration::ZERO, latest, poll_tick)?;
-                let now = Instant::now();
-                if now < due {
-                    if encoder.as_ref().is_some_and(|e| recovery.pending(e))
-                        && poll_fits(encoder.as_ref(), now, due)
-                    {
-                        let (until, output) = output_wait(encoder.as_ref(), now, due);
-                        ctx.timer.until_or_event(until, output)?;
-                    } else {
-                        ctx.timer.until(due);
-                    }
-                }
-            } else {
-                ctx.timer.until(due);
             }
+            let now = Instant::now();
+            if now >= due {
+                break;
+            }
+            let (until, output) = if encoder.as_ref().is_some_and(|e| recovery.pending(e))
+                && poll_fits(encoder.as_ref(), now, due)
+            {
+                output_wait(encoder.as_ref(), now, due)
+            } else {
+                (due, None)
+            };
+            #[cfg(windows)]
+            if until == due {
+                ctx.timer
+                    .until_claim(due, output.as_slice(), || latest.fresh_for_grid(last_image))?;
+                continue;
+            }
+            ctx.timer.until_or_event(until, output)?;
         }
         Ok(())
     })
@@ -176,8 +182,14 @@ pub(super) fn check_admission(
                 };
                 // The claim itself is met precisely; a poll for the
                 // encoder's output is not worth spinning for.
-                if until == deadline && output.is_none() {
-                    latest.wait_if_current_precise(ctx.timer, capture_wake, raw_image, until)?;
+                if until == deadline {
+                    latest.wait_if_current_precise(
+                        ctx.timer,
+                        capture_wake,
+                        raw_image,
+                        until,
+                        output,
+                    )?;
                 } else {
                     latest.wait_if_current_or(ctx.timer, capture_wake, raw_image, until, output)?;
                 }

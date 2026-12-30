@@ -304,6 +304,29 @@ The host keeps an explicit session state (idle, preparing, launching, streaming,
 
 Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/core/session/src/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
 
+On Windows, each ENet peer has one [desktop input worker](../rust/windows/io/src/input/worker.rs).
+Key, mouse, touch and pen events share its queue so a click stays between the same
+modifier press and release. A controller update goes straight to the controller worker.
+The desktop worker opens the virtual devices before processing the first queued input.
+It owns the state used to route a release back to the device that
+accepted its press. On disconnect it drains the queue and releases held controls.
+[Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
+moves and wheel deltas without crossing a click, key or state change. Moves from
+different fingers can interleave. There is one pending refresh. The worker drains
+long pastes in groups of up to 16 characters. Completing device discovery starts
+the clock. After 250 ms without progress, the worker skips stale presses but keeps
+movement and releases in order so a drag ends where the button went up. Keys and
+touchpad clicks still held by the player stay down. On overflow the worker clears
+pending input, releases held controls and accepts new input on the same connection.
+The control loop reports an input warning on dropped input or a desktop call
+taking a second. Logs include counts without key or text contents. A synchronous driver call can
+delay other peers' desktop input until Windows returns. The stream timing field
+`input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
+logs report `queue_max_ms` and `inject_max_ms` separately.
+A [pointer handoff](../rust/windows/io/src/input/worker/handoff.rs) cancels
+the previous holder’s queued pointer events. The next worker waits for the
+release, up to 100 ms from the handoff. The control loop keeps serving peers.
+
 ## Stream extensions
 
 Each of these sits beside the paths above; none replaces one.
