@@ -27,7 +27,13 @@ void main()
 		ivec2 pixel = corner + ivec2(i & 1, i >> 1);
 		vec3 v = rgb(vec2(pixel) + .5);
 		imageStore(planes[0], pixel, vec4(coded(p.luma, v)));
-		colour += v * ((i & 1) == 0 ? .25 : .125);
+		colour += v * (PLANAR || (i & 1) == 0 ? .25 : .125);
+	}
+	// PyroWave decoders sample chroma at the centre of the 2x2 block.
+	if (PLANAR) {
+		imageStore(planes[1], at, vec4(coded(p.cb, colour)));
+		imageStore(planes[2], at, vec4(coded(p.cr, colour)));
+		return;
 	}
 	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
 	// A pointer or menu is composited per pixel, after sampling the desktop.
@@ -39,10 +45,5 @@ void main()
 	} else {
 		colour = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
 	}
-	if (PLANAR) {
-		imageStore(planes[1], at, vec4(coded(p.cb, colour)));
-		imageStore(planes[2], at, vec4(coded(p.cr, colour)));
-	} else {
-		imageStore(planes[1], at, vec4(coded(p.cb, colour), coded(p.cr, colour), 0, 0));
-	}
+	imageStore(planes[1], at, vec4(coded(p.cb, colour), coded(p.cr, colour), 0, 0));
 }
