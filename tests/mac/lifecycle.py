@@ -54,7 +54,9 @@ def exercise(args, work, launch_host, motion):
             first.unlink(missing_ok=True)
             env = dict(os.environ, BUTTERPOLLO_TEST_HOST='127.0.0.1', BUTTERPOLLO_TEST_PORT=str(args.port),
                        BUTTERPOLLO_TEST_FIRST_FRAME=str(first), BUTTERPOLLO_TEST_MIN_FPS=str(round(fps * args.min_fps_share)))
-            command = [args.client, url, codec, str(w), str(h), str(fps), '8' if clip else '2' if args.relaunch else '5', str(args.bitrate), '4']
+            # The receiver measures steady delivery after two seconds of warmup.
+            duration = 8 if clip else 3 if args.relaunch else 5
+            command = [args.client, url, codec, str(w), str(h), str(fps), str(duration), str(args.bitrate), '4']
             log = work / (name + '.log')
             with log.open('w') as out, subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT) as receiver:
                 try:
