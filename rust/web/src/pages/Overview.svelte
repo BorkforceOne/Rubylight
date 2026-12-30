@@ -676,7 +676,7 @@
   <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} browserReady={Boolean(metadata?.webrtc?.running && !unavailable)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
-{#if !macHost && sessions && !sessionsError && !streams.length && !firstRun}
+{#if sessions && !sessionsError && !streams.length && !firstRun}
   <RecentClips {apps} justFinished={playedHere} />
   <StreamTipCard />
 {/if}

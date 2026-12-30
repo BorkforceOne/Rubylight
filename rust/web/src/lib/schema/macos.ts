@@ -5,6 +5,7 @@ import { linuxSettings } from './linux';
 
 const offered = new Set([
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',
+  'quick_suspend', 'dvr_enabled', 'dvr_ring_seconds', 'dvr_max_ram_mb', 'dvr_quota_gb', 'dvr_directory',
   'webrtc_server', 'webrtc_port', 'webrtc_media_port',
   'port', 'address_family', 'bind_address', 'enable_discovery', 'upnp',
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',

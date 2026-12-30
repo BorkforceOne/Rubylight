@@ -36,7 +36,7 @@ test('a Mac build quotes paths as POSIX does', async () => {
 
 test('pages with nothing behind them on a Mac say so and offer nothing', async () => {
   const { MAC_UNAVAILABLE } = platform;
-  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work], ['Clips', MAC_UNAVAILABLE.clips]]) {
+  for (const [name, text] of [['Workstations', MAC_UNAVAILABLE.work]]) {
     const body = await page(`/src/pages/${name}.svelte`);
     says(body, text);
     assert.doesNotMatch(body, /<button|<input|<select/, name);
@@ -47,9 +47,10 @@ test('pages with nothing behind them on a Mac say so and offer nothing', async (
 test('the Mac offers browser play and its network settings', async () => {
   const body = await page('/src/pages/Stream.svelte');
   says(body, 'stereo sound');
+  says(await page('/src/pages/Clips.svelte'), 'Instant replays');
   assert.doesNotMatch(body, otherSystems);
   const { schema } = await load('/src/lib/settings-schema.ts');
-  for (const key of ['webrtc_server', 'webrtc_port', 'webrtc_media_port']) {
+  for (const key of ['webrtc_server', 'webrtc_port', 'webrtc_media_port', 'dvr_enabled', 'dvr_directory', 'quick_suspend']) {
     assert.ok(schema.settings.some(setting => setting.key === key), key);
   }
 });
