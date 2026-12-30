@@ -373,6 +373,7 @@ impl LinkRate {
         fec: usize,
         period: Duration,
         current_kbps: u32,
+        delivery: Option<u64>,
     ) {
         self.expire_encoder_floor(now);
         let from_kbps = if self.state == State::Full {
@@ -410,6 +411,14 @@ impl LinkRate {
             self.failed_probes += 1;
         }
         let mut target = cur * QUEUE_CUT_PERCENT / 100;
+        if let Some(video_bps) = delivery {
+            // The ring counts actual video wire bytes. Convert to the controller's
+            // total budget with the same headroom and audio reserve as total_bps.
+            self.delivered_bps = video_bps;
+            let total = (video_bps * 10).div_ceil(9) + budget.audio_bps;
+            let measured = (total * DELIVERED_PERCENT / 100).max(cur * MIN_CUT_PERCENT / 100);
+            target = target.min(measured);
+        }
         if let Some(back_to) = back_to {
             target = target.min(back_to);
         }
@@ -506,7 +515,7 @@ mod tests {
         let period = Duration::from_micros(16_667);
 
         // First standing-queue cut (12 % step down) starts at HOLD.
-        rate.queue_cut(now, 20, period, 50_000);
+        rate.queue_cut(now, 20, period, 50_000, None);
         assert_eq!(rate.queue_steps, 1);
         assert_eq!(rate.retry_wait, HOLD);
         assert_eq!(rate.hold, HOLD);
@@ -515,7 +524,7 @@ mod tests {
         // must be recognized as a repeat edge so retry_wait and hold back off.
         let t2 = now + Duration::from_secs(3);
         let cur_kbps = rate.encoder_kbps(20, period);
-        rate.queue_cut(t2, 20, period, cur_kbps);
+        rate.queue_cut(t2, 20, period, cur_kbps, None);
         assert_eq!(rate.queue_steps, 2);
         assert!(rate.learned.is_some());
         assert_eq!(rate.retry_wait, RETRY_FIRST);
@@ -524,7 +533,7 @@ mod tests {
         // Third consecutive standing-queue cut doubles both waits again.
         let t3 = t2 + Duration::from_secs(3);
         let cur_kbps = rate.encoder_kbps(20, period);
-        rate.queue_cut(t3, 20, period, cur_kbps);
+        rate.queue_cut(t3, 20, period, cur_kbps, None);
         assert_eq!(rate.queue_steps, 3);
         assert_eq!(rate.retry_wait, RETRY_FIRST * 2);
         assert_eq!(rate.hold, HOLD * 4);

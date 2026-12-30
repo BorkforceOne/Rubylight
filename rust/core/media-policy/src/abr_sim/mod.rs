@@ -220,6 +220,8 @@ impl Fnv {
 
 /// A client report on its way to the host.
 enum Report {
+    /// The first datagram reached the client, whether or not the frame completes.
+    Seen(u32),
     Status(Status),
     /// The client could not rebuild the frame: Moonlight asks for a reference invalidation.
     Lost(u32),
@@ -360,6 +362,8 @@ fn simulate(sc: &Scenario) -> Trace {
     let mut rc_debt = 0u64;
     let mut inbox = Inbox::default();
     let mut due = Vec::new();
+    let progress = sc.stream.wireless && sc.stream.link_rate && cc.is_none();
+    let mut latest = 0u32;
     let seconds = sc.duration_ms.div_ceil(1_000) as usize;
     let mut t = Trace {
         frames: Vec::new(),
@@ -467,6 +471,7 @@ fn simulate(sc: &Scenario) -> Trace {
             sent_frames += 1;
             sent_bytes += bytes;
             let mut results = Vec::with_capacity(packets as usize);
+            let mut first_arrival = None;
             let mut last_arrival = frame_us;
             let mut complete = true;
             // The send thread is serial: a frame starts once the one before has left.
@@ -480,6 +485,7 @@ fn simulate(sc: &Scenario) -> Trace {
                     let fate = link.offer(sent_us, DATAGRAM);
                     let arrival = match fate {
                         Fate::Arrived(us) => {
+                            first_arrival.get_or_insert(us);
                             last_arrival = last_arrival.max(us);
                             t.delivered_bytes += DATAGRAM;
                             if i < data {
@@ -524,6 +530,14 @@ fn simulate(sc: &Scenario) -> Trace {
             }
             let report_at = last_arrival.max(frame_us + period.as_micros() as u64)
                 + sc.stream.feedback_ms * 1_000;
+            if progress && let Some(first) = first_arrival {
+                // A ping at the host represents the latest picture seen one
+                // return trip earlier.
+                inbox.push(
+                    first + sc.stream.feedback_ms * 1_000,
+                    Report::Seen(wire_frame),
+                );
+            }
             sender_free_us = send_us;
             if !complete {
                 t.lost_frames += 1;
@@ -538,6 +552,7 @@ fn simulate(sc: &Scenario) -> Trace {
         inbox.take_due(now_us, &mut due);
         for report in due.drain(..) {
             match report {
+                Report::Seen(frame) => latest = latest.max(frame),
                 Report::Status(status) => {
                     lr.on_status(&status, at(now_us));
                     if lr.frame_lost(&status) {
@@ -566,7 +581,10 @@ fn simulate(sc: &Scenario) -> Trace {
             2 * link.base_delay_us() + link.queue_us(now_us) + sc.stream.feedback_ms * 1_000,
         );
         if now_ms % PING_MS == 0 {
-            lr.on_ping(at(now_us), &[4, 0, 0, 0, 0, 0, 0, 0]);
+            lr.on_ping(
+                at(now_us),
+                &rubylight_protocol::control::progress_ping(latest),
+            );
             t.queue.push(link.queue_us(now_us));
         }
         if now_ms % TICK_MS == 0 {
