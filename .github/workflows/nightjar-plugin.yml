@@ -3,7 +3,7 @@ name: Nightjar plugin submission
 on:
   pull_request:
     paths:
-      - 'client/plugins/**'
+      - 'client/plugins/*/**'
 
 permissions:
   contents: read
@@ -17,25 +17,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Identify plugin-only submissions
-        id: scope
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+      - name: Check one plugin folder against the merge commit’s first parent
         run: |
-          if git diff --quiet "$BASE" HEAD -- . ':(exclude)client/plugins/**'; then
-            echo "only=true" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet HEAD^1 HEAD -- . ':(exclude,glob)client/plugins/*/**'; then
+            echo "Change one plugin folder only. Submit other files separately."
+            exit 1
           fi
-      - name: Check one new folder and render the launcher
-        if: steps.scope.outputs.only == 'true'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
           python3 -m pip install -r tools/requirements-plugin.txt
           python3 client/scripts/test_plugin.py
-          python3 client/scripts/plugin.py check --added-since "$BASE" --artifacts "$RUNNER_TEMP/plugin-renders"
+          python3 client/scripts/plugin.py check --added-since HEAD^1 --artifacts "$RUNNER_TEMP/plugin-renders"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: steps.scope.outputs.only == 'true'
+        if: always()
         with:
           name: plugin-renders
           path: ${{ runner.temp }}/plugin-renders/
-          if-no-files-found: error
+          if-no-files-found: warn
