@@ -186,20 +186,20 @@ fn check_import<T>(
     }
 }
 
-pub(crate) fn imports(image: &GpuImage) -> Result<()> {
+/// Admission is separate from the import result. A busy check can
+/// delay or refuse this start, never teach capture to leave the GPU.
+pub(crate) fn import_check(image: &GpuImage) -> Result<impl FnOnce() -> Result<()> + '_> {
     crate::device_loss::DeviceLost::check()?;
-    let buffer = image
-        .texture
-        .dmabuf()?
-        .context("the picture is in memory")?;
     let backend = encoder_policy::backend("auto", image.gpu.vendor, &image.gpu.display.adapter)?;
+    let node = image.gpu.render_node()?;
+    let mut launch = amd::enter(backend, Some(node), false)?;
     let settings = native::Settings {
         backend: match backend {
             "nvenc" => native::Backend::Nvenc,
             _ => native::Backend::Vaapi,
         },
         codec: native::Codec::H264,
-        device: Some(image.gpu.render_node()?.to_owned()),
+        device: Some(node.to_owned()),
         // As small as every encoder takes, and even.
         width: 320,
         height: 240,
@@ -218,31 +218,38 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
-    let mut launch = amd::enter(backend, settings.device.as_deref(), false)?;
     if let Some(launch) = &mut launch {
         launch.record("import", &settings)?;
     }
-    let mut encoder = native::Encoder::open(&settings)?;
-    let result = check_import(
-        backend,
-        &mut encoder,
-        |encoder| encoder.check_import(&buffer).map_err(Into::into),
-        |encoder| {
-            let mut bytes = 0;
-            encoder.encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len())?;
-            ensure!(bytes > 0, "the encoder gave no picture");
-            Ok(())
-        },
-    );
-    if result.is_err() {
-        worker::retire_failed_input(image.texture.clone(), || encoder.wait_for_inputs());
-    }
-    if (result.is_ok() || encoder.refused_buffer())
-        && let Some(maker) = image.texture.maker()
-    {
-        route::learn(image.gpu.key(), maker, result.is_ok());
-    }
-    result
+    Ok(move || {
+        let _launch = launch;
+        let buffer = image
+            .texture
+            .dmabuf()?
+            .context("the picture is in memory")?;
+        let mut encoder = native::Encoder::open(&settings)?;
+        let result = check_import(
+            backend,
+            &mut encoder,
+            |encoder| encoder.check_import(&buffer).map_err(Into::into),
+            |encoder| {
+                let mut bytes = 0;
+                encoder
+                    .encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len())?;
+                ensure!(bytes > 0, "the encoder gave no picture");
+                Ok(())
+            },
+        );
+        if result.is_err() {
+            worker::retire_failed_input(image.texture.clone(), || encoder.wait_for_inputs());
+        }
+        if (result.is_ok() || encoder.refused_buffer())
+            && let Some(maker) = image.texture.maker()
+        {
+            route::learn(image.gpu.key(), maker, result.is_ok());
+        }
+        result
+    })
 }
 
 fn encoding_threads() -> u32 {

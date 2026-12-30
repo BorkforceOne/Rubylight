@@ -197,7 +197,7 @@ fn settle(
     if test && let Some(frame) = capture.next(Some(Instant::now() + FIRST_PICTURE))? {
         let image = picture(frame, device, desktop);
         let started = Instant::now();
-        let result = crate::encoder::imports(&image);
+        let result = crate::encoder::import_check(&image)?();
         tracing::info!(
             took_ms = started.elapsed().as_secs_f64() * 1000.,
             result = %result.as_ref().map_or_else(|error| format!("{error:#}"), |()| "works".into()),

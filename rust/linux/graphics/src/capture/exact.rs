@@ -203,7 +203,7 @@ impl<'a> ExactWindow<'a> {
             image.texture.on_gpu(),
             "the X server doesn't draw on the graphics card"
         );
-        crate::encoder::imports(&image)
+        crate::encoder::import_check(&image)?()
     }
 
     pub fn damage_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
