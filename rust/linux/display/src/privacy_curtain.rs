@@ -169,6 +169,7 @@ impl Drop for CurtainHandle {
 }
 
 struct Ready {
+    setup: Option<std::sync::MutexGuard<'static, ()>>,
     sender: Option<mpsc::SyncSender<Result<Coverage>>>,
     coverage: Coverage,
     captured: String,
@@ -185,6 +186,7 @@ impl Ready {
     }
 
     fn mapped(&mut self) -> Result<()> {
+        self.setup.take();
         self.sender
             .take()
             .context("privacy window already mapped")?
@@ -242,6 +244,14 @@ impl CurtainHandle {
                     .is_some_and(|n| n as usize == image.bgra.len())
         });
         Self::start(cancelled, on_emergency, move |ready, stop, cancel| {
+            // A stalled handshake has no socket we can interrupt. Let retries
+            // fail closed instead of accumulating blocked display threads.
+            static SETUP: Mutex<()> = Mutex::new(());
+            ready.setup = Some(
+                SETUP
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("display setup busy"))?,
+            );
             ready.captured = spec.captured_output.unwrap_or_default();
             if desktop::is_wayland() {
                 let connection = desktop::connect()?;
@@ -274,6 +284,7 @@ impl CurtainHandle {
             .name("privacy-curtain".into())
             .spawn(move || {
                 let mut ready = Ready {
+                    setup: None,
                     sender: Some(sender),
                     coverage: Coverage::default(),
                     captured: String::new(),
