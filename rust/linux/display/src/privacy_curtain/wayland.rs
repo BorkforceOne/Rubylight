@@ -1,6 +1,6 @@
 //! One non-interactive layer surface per selected output. The compositor
 //! keeps a static buffer until a resize. There is no per-frame work.
-use super::{MonitorRect, PosterBitmap, Ready, desktop, rows};
+use super::{PosterBitmap, Ready, desktop, rows};
 use anyhow::{Context, Result, ensure};
 use desktop::wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
@@ -178,7 +178,6 @@ delegate_noop!(State: ignore ZwlrLayerShellV1);
 
 pub(super) fn run(
     connection: Connection,
-    targets: &[MonitorRect],
     poster: Option<PosterBitmap>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
@@ -186,10 +185,6 @@ pub(super) fn run(
     let (globals, mut events) = registry_queue_init::<State>(&connection)?;
     let q = events.handle();
     let compositor: WlCompositor = globals.bind(&q, 1..=4, ())?;
-    let layer: Option<ZwlrLayerShellV1> = (!targets.is_empty())
-        .then(|| globals.bind(&q, 1..=4, ()))
-        .transpose()
-        .context("this compositor needs the exclusive display layout for privacy")?;
     let mut state = State {
         shm: globals.bind(&q, 1..=1, ())?,
         poster,
@@ -199,7 +194,8 @@ pub(super) fn run(
         failure: None,
     };
     for global in globals.contents().clone_list() {
-        if global.interface == "wl_output" && global.version >= 4 {
+        if global.interface == "wl_output" {
+            ensure!(global.version >= 4, "cannot verify unnamed Wayland output");
             let output = globals
                 .registry()
                 .bind(global.name, 4, &q, state.outputs.len());
@@ -207,6 +203,17 @@ pub(super) fn run(
         }
     }
     events.roundtrip(&mut state)?;
+    ensure!(!state.closed, "outputs changed during curtain setup");
+    let names = state
+        .outputs
+        .iter()
+        .map(|o| o.1.as_str())
+        .collect::<Vec<_>>();
+    let targets = ready.plan(&names)?;
+    let layer: Option<ZwlrLayerShellV1> = (!targets.is_empty())
+        .then(|| globals.bind(&q, 1..=4, ()))
+        .transpose()
+        .context("this compositor needs the exclusive display layout for privacy")?;
     let region = compositor.create_region(&q, ());
     for target in targets {
         let (output, _, _) = state
