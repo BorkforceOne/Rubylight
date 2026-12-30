@@ -70,10 +70,14 @@ def main():
     p.add_argument('--slot', type=pathlib.Path, help='signed app launcher with lock, stage and run commands')
     checks = p.add_mutually_exclusive_group()
     checks.add_argument('--browser', action='store_true', help='console playback with Playwright, Chromium and afplay')
+    checks.add_argument('--relaunch', action='store_true', help='five instant same-size and resized launches, app switch and shutdown')
     checks.add_argument('--short', action='store_true', help='reconnect, resize, replay, quit, restart and crash recovery (needs ffmpeg)')
     a = p.parse_args(); failed = 0
     if a.short:
         a.config.append('dvr_enabled=true')
+    if a.relaunch:
+        # The two fixtures have no commands or outside processes to replace.
+        a.config.append('remote_takeover_confirm=never')
     if a.browser:
         a.config.extend(['webrtc_server=true', f'webrtc_port={a.port + 40}', f'webrtc_media_port={a.port + 41}'])
     if a.slot:
@@ -87,6 +91,8 @@ def main():
     motion = work / 'motion'
     subprocess.run(['cc', '-fobjc-arc', '-O2', '-framework', 'AppKit', '-framework', 'QuartzCore', '-framework', 'CoreAudio', str(pathlib.Path(__file__).with_name('motion.m')), '-o', str(motion)], check=True)
     profile = work / 'config'; write_profile(profile, a.port)
+    if a.relaunch:
+        (profile / 'apps.json').write_text('{"apps":[{"name":"Desktop","cmd":""},{"name":"Second","cmd":""}]}')
     with (profile / 'sunshine.conf').open('a') as conf: conf.writelines(line.replace('=', ' = ', 1) + '\n' for line in a.config)
     log = work / 'host.log'; print('logs in', work, flush=True)
     with log.open('w') as out:
@@ -100,8 +106,8 @@ def main():
                 return wait_ready(SlotHost(a.slot, profile, out), a.port, began)[0]
             return start(exe, profile, a.port, out)[0]
 
-        if a.short or a.browser:
-            if a.short:
+        if a.short or a.relaunch or a.browser:
+            if a.short or a.relaunch:
                 from lifecycle import exercise
             else:
                 from browser import exercise
