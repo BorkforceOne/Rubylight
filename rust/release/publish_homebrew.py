@@ -31,6 +31,7 @@ def stable(tag):
 
 
 def render(tag, work):
+    """The cask, and GitHub's digest of each file it was verified against."""
     version = tag.removeprefix("v")
     name = f"rubylight-{version}-macos-arm64.dmg"
     sidecar = name + ".sha256"
@@ -48,10 +49,11 @@ def render(tag, work):
         digests[filename] = digest
     if (work / sidecar).read_text().split() != [digests[name], name]:
         raise ValueError("The published checksum does not match the disk image")
-    return packages.homebrew(packages.Release(version, digests, packages.REPOSITORY))
+    return (packages.homebrew(packages.Release(version, digests, packages.REPOSITORY)),
+            {filename: assets[filename] for filename in digests})
 
 
-def push(tag, text, work):
+def push(tag, text, verified, work):
     # Use the release person's gh login without writing credentials to the checkout.
     git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
     tap = work / "tap"
@@ -65,7 +67,10 @@ def push(tag, text, work):
     path.write_text(text)
     subprocess.run([*git, "add", "--", CASK], cwd=tap, check=True)
     subprocess.run([*git, "commit", "-m", f"Update Rubylight to {tag}", "--", CASK], cwd=tap, check=True)
-    stable(tag)
+    # Release files can be replaced or deleted under the same tag since they were verified.
+    current = stable(tag)
+    if any(current.get(name) != digest for name, digest in verified.items()):
+        raise ValueError("The release's files changed since they were verified")
     subprocess.run([*git, "push", "origin", "HEAD"], cwd=tap, check=True)
 
 
@@ -81,11 +86,11 @@ def main():
             raise ValueError("Use the release tag with its v prefix")
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
-            text = render(args.tag, work)
+            text, verified = render(args.tag, work)
             if args.dry_run:
                 print(text, end="")
             else:
-                push(args.tag, text, work)
+                push(args.tag, text, verified, work)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

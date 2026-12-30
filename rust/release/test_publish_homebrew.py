@@ -73,23 +73,56 @@ class Publish(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "checksum does not match"):
             brew.render(TAG, self.root)
 
-    def test_push_only_the_host_cask_and_allow_a_repeat(self):
+    def tap(self):
+        """A disposable tap with another app's cask in it."""
         remote = self.root / "tap.git"
         seed = self.root / "seed"
         identity = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
                     for key, value in (("NAME", "Test"), ("EMAIL", "test@example.invalid"))}
-        with patch.dict(os.environ, identity), patch.object(brew, "TAP", str(remote)), \
-                patch.object(brew, "published", self.release):
-            subprocess.run(["git", "init", "-q", seed], check=True)
-            (seed / "Casks").mkdir()
-            (seed / "Casks/nightjar.rb").write_text("unchanged")
-            subprocess.run(["git", "add", "Casks"], cwd=seed, check=True)
-            subprocess.run(["git", "commit", "-qm", "seed"], cwd=seed, check=True)
-            subprocess.run(["git", "clone", "-q", "--bare", seed, remote], check=True)
-            for i in range(2):
-                work = self.root / str(i)
-                work.mkdir()
-                brew.push(TAG, "test cask\n", work)
-            changed = subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD"],
-                                              cwd=remote, text=True)
-            self.assertEqual(changed.strip(), brew.CASK)
+        for change in (patch.dict(os.environ, identity), patch.object(brew, "TAP", str(remote))):
+            change.start()
+            self.addCleanup(change.stop)
+        subprocess.run(["git", "init", "-q", seed], check=True)
+        (seed / "Casks").mkdir()
+        (seed / "Casks/nightjar.rb").write_text("unchanged")
+        subprocess.run(["git", "add", "Casks"], cwd=seed, check=True)
+        subprocess.run(["git", "commit", "-qm", "seed"], cwd=seed, check=True)
+        subprocess.run(["git", "clone", "-q", "--bare", seed, remote], check=True)
+        return remote
+
+    def verified(self):
+        return {asset["name"]: asset["digest"] for asset in self.release()["assets"]}
+
+    def push(self, name, verified):
+        work = self.root / name
+        work.mkdir()
+        brew.push(TAG, "test cask\n", verified, work)
+
+    def test_push_only_the_host_cask_and_allow_a_repeat(self):
+        remote = self.tap()
+        with patch.object(brew, "published", self.release):
+            for name in ("first", "again"):
+                self.push(name, self.verified())
+        changed = subprocess.check_output(["git", "diff", "--name-only", "HEAD^", "HEAD"],
+                                          cwd=remote, text=True)
+        self.assertEqual(changed.strip(), brew.CASK)
+
+    def test_files_changed_after_the_check_are_never_pushed(self):
+        remote = self.tap()
+        head = ["git", "rev-parse", "HEAD"]
+        before = subprocess.check_output(head, cwd=remote)
+        verified = self.verified()
+        original = dict(self.files)
+        for name in original:
+            for data in (b"replaced", None):
+                self.files = {**original, name: data}
+                if data is None:
+                    del self.files[name]
+                with self.subTest(name=name, data=data), patch.object(brew, "published", self.release), \
+                        self.assertRaisesRegex(ValueError, "changed since"):
+                    self.push(f"{name}-{data}", verified)
+        self.assertEqual(subprocess.check_output(head, cwd=remote), before)
+
+    def test_render_names_the_files_it_verified(self):
+        with patch.object(brew, "published", self.release), patch("subprocess.run", self.download):
+            self.assertEqual(brew.render(TAG, self.root)[1], self.verified())
