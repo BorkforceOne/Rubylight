@@ -178,59 +178,6 @@ impl Slot {
     }
 }
 
-/// After a quiet spell Wi-Fi may still be waking up. Pace the first
-/// 100 ms normally, and never front-load a partial picture on Windows.
-#[cfg(windows)]
-fn windows_opening_limit(
-    resume: &mut Instant,
-    now: Instant,
-    due: Instant,
-    budget: usize,
-    burst: usize,
-    picture_bytes: usize,
-) -> usize {
-    if now.saturating_duration_since(due) >= Duration::from_millis(50) {
-        *resume = now + Duration::from_millis(100);
-    }
-    if now >= *resume && picture_bytes <= burst {
-        burst
-    } else {
-        budget
-    }
-}
-
-#[cfg(all(windows, test))]
-#[test]
-fn windows_opening_burst_requires_a_complete_picture_and_a_warm_link() {
-    let packet = 1392;
-    let batch = 5 * packet;
-    let burst = 20 * packet;
-    let start = Instant::now();
-    let mut resume = start;
-    let mut first = |at: u64, due: u64, packets: usize| {
-        windows_opening_limit(
-            &mut resume,
-            start + Duration::from_millis(at),
-            start + Duration::from_millis(due),
-            batch,
-            burst,
-            packets * packet,
-        )
-    };
-    for packets in 1..=64 {
-        assert_eq!(
-            first(1, 0, packets),
-            if packets <= 20 { burst } else { batch }
-        );
-    }
-    assert_eq!(first(60, 0, 20), batch);
-    for now in (68..160).step_by(8) {
-        assert_eq!(first(now, now - 8, 20), batch);
-    }
-    assert_eq!(first(160, 152, 20), burst);
-    assert_eq!(first(168, 160, 21), batch);
-}
-
 /// What the paced sender keeps of the frame it is sending. A streamed frame
 /// arrives as one part per FEC block and this lives from its first part to
 /// its last; a whole frame is a single part.
@@ -300,8 +247,6 @@ struct Transport<'a> {
     timer: Timer,
     batch: Batch,
     pacer: network_pacing::Pacer,
-    #[cfg(windows)]
-    burst_resume: Instant,
     /// Which pictures skip the pace cap of a client with a small receive buffer.
     recv_burst: network_pacing::RecvBurst,
     link: Option<Link>,
@@ -359,8 +304,6 @@ impl<'a> Transport<'a> {
             timer: Timer::new()?,
             batch,
             pacer: network_pacing::Pacer::new(pacing_due),
-            #[cfg(windows)]
-            burst_resume: pacing_due,
             recv_burst,
             link: None,
             watch,
@@ -443,13 +386,7 @@ impl Transport<'_> {
         self.send_buffer.fit(&self.socket, picture.bps);
         // Only where the adaptive controller found room above the demand for a client it knows is
         // behind an access point. Keyframes and repairs stay spread.
-        let can_burst = cfg!(target_os = "linux")
-            || (cfg!(windows)
-                && frame.wire_frame > network_pacing::STARTUP_BATCH_FRAMES
-                && frame.whole
-                && frame.stream.is_none_or(|part| part.first && part.last)
-                && frame.counts.len() == 1);
-        let opening_burst = (can_burst
+        let opening_burst = (cfg!(target_os = "linux")
             && !frame.idr
             && !frame.after_invalidation
             && configured_kbps == 0
@@ -664,15 +601,6 @@ impl Transport<'_> {
             .zip(&frame.counts)
             .map(|(slab, &count)| count * slab.stride())
             .sum();
-        #[cfg(windows)]
-        let opening = windows_opening_limit(
-            &mut self.burst_resume,
-            cur.dequeued,
-            self.pacer.due(),
-            budget,
-            opening,
-            part_bytes,
-        );
         let part_wire = part_bytes + part_packets * wire_overhead;
         cur.packets += part_packets;
         cur.wire_bytes += part_wire;
