@@ -24,9 +24,6 @@ pub fn ensure_streaming_session() -> Result<()> {
     // A launch is the one moment somebody waits for the picture, so this is where macOS may ask.
     // It asks once per program; afterwards the message has to lead to the setting.
     let screen = crate::permission::screen_recording();
-    if !crate::permission::post_events() {
-        crate::permission::request_post_events();
-    }
     if !screen {
         crate::permission::request_screen_recording();
     }

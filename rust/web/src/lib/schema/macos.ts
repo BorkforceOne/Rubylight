@@ -4,6 +4,7 @@ import type { Setting } from '../settings-types';
 import { linuxSettings } from './linux';
 
 const offered = new Set([
+  'updates', 'update_check_interval', 'update_check_time', 'notify_pre_releases',
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',
   'port', 'address_family', 'bind_address', 'enable_discovery', 'upnp',
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',

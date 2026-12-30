@@ -697,7 +697,11 @@ async fn run_logged(
                 .unwrap()
                 .boolean("hide_tray_controls", false),
         ) {
-            Ok((tray, events)) => (Some(tray), Some(events)),
+            Ok((tray, events)) => {
+                #[cfg(target_os = "macos")]
+                butterpollo_win_io::tray::setup(ports.web, &h.config.read().unwrap());
+                (Some(tray), Some(events))
+            }
             Err(e) => {
                 tracing::warn!(error=%e,"tray unavailable");
                 (None, None)

@@ -517,7 +517,7 @@ fn metadata(
     let enhancements = butterpollo_stream::nvidia_enhance::status(shared);
     butterpollo_stream::host_warnings::automatic_gpu(&shared.warnings, &config);
     let virtual_display_os = butterpollo_win_display::display::virtual_display_os();
-    Ok(json!({
+    let metadata = json!({
         "status": true,
         "platform": std::env::consts::OS,
         "version": env!("CARGO_PKG_VERSION"),
@@ -572,7 +572,16 @@ fn metadata(
         "nvidia_enhancements": enhancements,
         "credentials_exists": shared.credentials.read().unwrap().is_some(),
         "webrtc": webrtc_status,
-    }))
+    });
+    #[cfg(target_os = "macos")]
+    let metadata = {
+        use butterpollo_win_io::permission;
+        let mut metadata = metadata;
+        metadata["capture_status"]["input_denied"] =
+            json!(permission::needs_input(&config) && !permission::post_events());
+        metadata
+    };
+    Ok(metadata)
 }
 
 #[cfg(test)]

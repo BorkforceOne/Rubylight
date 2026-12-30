@@ -53,7 +53,10 @@ test('Troubleshoot on a Mac keeps restart and backup only', async () => {
 });
 
 test('the update and power panels show the host’s own words', async () => {
-  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates], ['PowerPanel', platform.MAC_UNAVAILABLE.power]]) {
+  const panel = await page('/src/components/maintenance/UpdatesPanel.svelte');
+  says(panel, 'Updates');
+  assert.doesNotMatch(panel, /unavailable|aren.t available/i);
+  for (const [panel, text] of [['PowerPanel', platform.MAC_UNAVAILABLE.power]]) {
     const body = await page(`/src/components/maintenance/${panel}.svelte`);
     says(body, text);
     assert.doesNotMatch(body, /<button|<input|<select/, panel);
@@ -76,18 +79,25 @@ test('Home checks picture, display and sound on a Mac', async () => {
     encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
     capture_status: { virtual_display_configured: true, displays: [], permission: 'Allow it.' },
   }).at(-1);
+  const input = hostChecks({
+    encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
+    capture_status: { virtual_display_configured: true, displays: [], input_denied: true },
+  }).at(-1);
+  assert.equal(input.id, 'accessibility');
+  assert.equal(input.tone, 'warn');
+  assert.ok(!input.blocking);
   assert.deepEqual([refused.id, refused.blocking, refused.text], ['capture', true, 'Allow it.']);
 });
 
 test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
-  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'sleep_after_idle_minutes', 'system_tray',
     'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }
-  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
+  for (const key of ['updates', 'update_check_interval', 'sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
     'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
   // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
   assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);

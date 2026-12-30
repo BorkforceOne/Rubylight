@@ -102,7 +102,7 @@ impl Tray {
     }
     pub fn new_options(
         _: PathBuf,
-        port: u16,
+        _port: u16,
         hidden: bool,
     ) -> Result<(Self, mpsc::Receiver<Action>)> {
         ensure!(bundled(), "Start Rubylight.app to use the menu bar");
@@ -134,27 +134,43 @@ impl Tray {
                 let _ = events.send(Action::Quit);
             })?;
         *MENU.lock().unwrap() = Some(tx);
-        send(json!({"port":port,"hidden":hidden}))?;
+        send(json!({"hidden":hidden}))?;
         Ok((Self, rx))
     }
+}
+pub fn setup(port: u16, config: &butterpollo_config::config::Config) {
+    let _ = send(json!({"port":port,"input":crate::permission::needs_input(config)}));
 }
 pub fn open_web(port: u16) -> Result<()> {
     open_web_page(port, PAGE_HOME)
 }
 pub fn open_web_page(port: u16, page: &str) -> Result<()> {
-    ensure!(page.starts_with('/'), "Invalid console page");
+    let url = console_url(port, page)?;
     ensure!(
         std::process::Command::new("/usr/bin/open")
-            .arg(format!("https://localhost:{port}{page}"))
+            .arg(url)
             .status()?
             .success(),
         "Could not open the console"
     );
     Ok(())
 }
+fn console_url(port: u16, page: &str) -> Result<String> {
+    ensure!(page.starts_with('/'), "Invalid console page");
+    Ok(format!("https://localhost:{port}{page}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_opens_the_configured_local_console() {
+        assert_eq!(
+            console_url(47990, PAGE_HOME).unwrap(),
+            "https://localhost:47990/"
+        );
+        assert!(console_url(47990, "https://example.com").is_err());
+    }
     #[test]
     fn menu_preserves_the_displayed_game_and_hidden_controls() {
         let line = "game 00000000-0000-0000-0000-000000000001 2";

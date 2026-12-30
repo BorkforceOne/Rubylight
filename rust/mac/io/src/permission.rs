@@ -18,16 +18,15 @@ pub fn screen_recording() -> bool {
 pub fn post_events() -> bool {
     CGPreflightPostEventAccess()
 }
-/// What a stream still needs from the person at this Mac. Never shows a prompt.
+/// Screen access blocks capture. Input is optional even if the player leaves it enabled.
 pub fn missing() -> Option<&'static str> {
-    if !screen_recording() {
-        Some(SCREEN_RECORDING)
-    } else if !post_events() {
-        Some(ACCESSIBILITY)
-    } else {
-        None
-    }
+    (!screen_recording()).then_some(SCREEN_RECORDING)
 }
+
+pub fn needs_input(config: &butterpollo_config::config::Config) -> bool {
+    config.boolean("keyboard", true) || config.boolean("mouse", true)
+}
+
 pub fn request_screen_recording() {
     static ASKED: Once = Once::new();
     ask(
@@ -56,4 +55,16 @@ fn ask(name: &str, request: fn() -> bool, asked: &'static Once) {
             tracing::warn!(%error, "macOS could not be asked for a permission");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_config::config::Config;
+    #[test]
+    fn controllers_alone_do_not_require_accessibility() {
+        let config = Config::parse("keyboard=false\nmouse=false\ncontroller=true").unwrap();
+        assert!(!needs_input(&config));
+        assert!(needs_input(&Config::default()));
+    }
 }
