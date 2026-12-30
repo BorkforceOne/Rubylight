@@ -100,7 +100,8 @@ test('topic tabs omit unmodified automatic choices, debug switches and launcher 
 });
 
 test('automatic choices fold in their own group and keep their search links and overrides', () => {
-  for (const key of ['keyboard_mode', 'minimum_fps_target', 'amd_av1_tiles', 'nvenc_split_encode',
+  assert.equal(AUTOMATIC_KEYS.has('minimum_fps_target'), false);
+  for (const key of ['keyboard_mode', 'amd_av1_tiles', 'nvenc_split_encode',
     'fec_percentage', 'dd_config_revert_delay', 'nvenc_twopass', 'amd_preanalysis']) assert.ok(AUTOMATIC_KEYS.has(key), key);
   for (const key of AUTOMATIC_KEYS) {
     const setting = byKey.get(key);

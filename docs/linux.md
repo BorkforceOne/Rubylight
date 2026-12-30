@@ -250,6 +250,10 @@ Work opens all the same, and Rubylight's start page says why:
 
 ## Picture and latency
 
+- To lock the stream to the device’s requested fps, choose **Settings → Picture → Frame pacing
+  → Constant frame rate → Constant**. The host repeats pictures on a still desktop and in
+  slower games, using more bandwidth and power. **Automatic** saves both when nothing moves.
+
 - PyroWave keeps up when a game fills the card: the system package encodes it in
   a small worker of its own, whose GPU work goes before the game's. The game then
   draws fewer frames, because the stream really gets its pictures. Only that worker

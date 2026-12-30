@@ -99,6 +99,7 @@ export function numberError(setting: Setting, text: string, badInput = false): s
   if (value === null) return 'Enter a valid number.';
   if (setting.key === 'max_bitrate') return bitrateError(text);
   if (setting.key === 'sleep_after_idle_minutes' && value > 0 && value < 5) return 'Enter 0 (off) or 5 to 1440 minutes.';
+  if (setting.key === 'minimum_fps_target' && value === -1) return '';
   const { min, max, step } = setting.control;
   if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
     if (min !== undefined && max !== undefined) return `Enter a number from ${min} to ${max}.`;

@@ -100,6 +100,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   prefer_sdr_10bit: ['banding', 'gradient', 'stripes in the sky', '10 bit'],
   hdr_sdr_tone_map: ['washed out colors', 'too bright', 'grey picture'],
   frame_pacing: ['vsync', 'stutter', 'judder', 'input lag', 'latency'],
+  minimum_fps_target: ['constant fps', 'lock fps', 'steady', 'static screen'],
   max_bitrate: ['blocky picture', 'bandwidth', 'mbps', 'data usage'],
   fec_percentage: ['packet loss', 'glitches', 'artifacts', 'lost packets'],
   packet_pacing: ['lag spikes', 'bufferbloat', 'stutter'],
