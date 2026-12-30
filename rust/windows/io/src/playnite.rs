@@ -95,7 +95,7 @@ pub fn install_dir(state: &Path) -> Option<PathBuf> {
 }
 
 /// None means the signed-in user or a volume is not available yet. Do not remove a tile then.
-pub fn available(state: &Path, running: Option<&Path>) -> Option<bool> {
+pub fn installation_found(state: &Path, running: Option<&Path>) -> Option<bool> {
     locate(state, running).ok().map(|folder| folder.is_some())
 }
 

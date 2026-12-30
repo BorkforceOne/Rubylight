@@ -544,7 +544,7 @@ pub fn watch(h: &Shared) {
         .flatten();
     #[cfg(windows)]
     let found = if settings.enabled && (running.is_some() || settings.fullscreen_entry.is_none()) {
-        butterpollo_win_io::playnite::available(
+        butterpollo_win_io::playnite::installation_found(
             &h.directory,
             running.as_ref().map(|(_, program)| program.as_path()),
         )
