@@ -449,7 +449,14 @@ impl<R, L, D: Driver> State<R, L, D> {
     /// Its owner alone activates, parks and changes the feedback waker.
     #[cfg(windows)]
     pub fn share_for_guide(&mut self, pads: std::sync::Weak<GamepadThread<D>>) {
+        if let Some(extra) = self.gamepads.take() {
+            extra.set_guide_override(false);
+            drop(extra.stop());
+        }
         self.guide_pads = Some(pads);
+        if self.guide_hotkey.is_pressed() {
+            self.set_guide(true);
+        }
     }
     fn set_guide(&self, pressed: bool) {
         if let Some(pads) = &self.guide_pads {

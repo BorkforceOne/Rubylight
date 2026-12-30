@@ -170,6 +170,9 @@ impl Injector {
         front.desktop = Some(Desktop::start(
             move || {
                 let mut device = Self::with_policy(&output, profile, policy, warnings);
+                // The control peer is already acquiring its controllers.
+                // A shortcut during opening must not spawn a second transport.
+                device.input.share_for_guide(Weak::new());
                 device.start_virtual_devices();
                 device
             },
