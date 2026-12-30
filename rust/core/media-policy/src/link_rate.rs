@@ -536,6 +536,11 @@ impl LinkRate {
         self.state
     }
 
+    /// An initial rate and the probes up from it precede any in-play cut.
+    pub fn measured_start_only(&self) -> bool {
+        self.reason == "rate_check"
+    }
+
     pub fn ceiling_kbps(&self) -> u32 {
         self.ceiling_kbps
     }

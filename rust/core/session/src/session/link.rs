@@ -111,8 +111,8 @@ impl<P, A> Session<P, A> {
     pub fn configure_link_rate(&self, enabled: bool, maximum_kbps: u32) {
         self.rebuild_link_rate(&self.config, enabled, maximum_kbps);
     }
-    /// Apply a fresh measurement through the same congestion limits, notices,
-    /// warning and restore path as a step the running controller takes.
+    /// Apply a fresh measurement through the same congestion and restore
+    /// path as a live step. The initial setting is silent.
     pub fn start_measured(&self, delivered_kbps: u32) {
         if self.config.codec == 3 {
             return;
@@ -292,32 +292,35 @@ impl<P, A> Session<P, A> {
             .rate
             .take_change()
             .map(|change| note_link_change(&mut link, now, change));
-        let notice = report.as_ref().map(|report| {
-            use butterpollo_media_policy::link_notice::{LinkNotice, LinkReason, LinkState};
-            use butterpollo_media_policy::link_rate::ChangeKind;
-            if report.change.kind == ChangeKind::Full && congestion_limited {
-                let kbps = applied.max(1);
-                congestion.set_noticed_kbps(Some(kbps));
-                LinkNotice {
-                    state: LinkState::Limited,
-                    reason: LinkReason::Network,
-                    ceiling_kbps: congestion_ceiling.max(kbps),
-                    current_kbps: kbps,
-                }
-            } else {
-                let mut notice = link_notice(report);
-                if report.change.kind == ChangeKind::Full {
-                    congestion.set_noticed_kbps(None);
-                } else {
-                    if congestion_limited {
-                        notice.current_kbps = applied.max(1);
-                        notice.ceiling_kbps = notice.ceiling_kbps.max(notice.current_kbps);
+        let notice = report
+            .as_ref()
+            .filter(|_| !link.rate.measured_start_only() || congestion_limited)
+            .map(|report| {
+                use butterpollo_media_policy::link_notice::{LinkNotice, LinkReason, LinkState};
+                use butterpollo_media_policy::link_rate::ChangeKind;
+                if report.change.kind == ChangeKind::Full && congestion_limited {
+                    let kbps = applied.max(1);
+                    congestion.set_noticed_kbps(Some(kbps));
+                    LinkNotice {
+                        state: LinkState::Limited,
+                        reason: LinkReason::Network,
+                        ceiling_kbps: congestion_ceiling.max(kbps),
+                        current_kbps: kbps,
                     }
-                    congestion.set_noticed_kbps(Some(notice.current_kbps));
+                } else {
+                    let mut notice = link_notice(report);
+                    if report.change.kind == ChangeKind::Full {
+                        congestion.set_noticed_kbps(None);
+                    } else {
+                        if congestion_limited {
+                            notice.current_kbps = applied.max(1);
+                            notice.ceiling_kbps = notice.ceiling_kbps.max(notice.current_kbps);
+                        }
+                        congestion.set_noticed_kbps(Some(notice.current_kbps));
+                    }
+                    notice
                 }
-                notice
-            }
-        });
+            });
         drop(congestion);
         self.store_limited(current, applied, full);
         drop(link);
@@ -357,14 +360,21 @@ impl<P, A> Session<P, A> {
             ChangeKind::EncoderFloor => "encoder_floor",
             ChangeKind::Full => "full",
         };
+        if change.reason == "rate_check" {
+            tracing::info!(
+                stream_id = %self.launch.id,
+                link_rate_change = kind,
+                reason = change.reason,
+                from_kbps = change.from_kbps,
+                to_kbps = change.to_kbps,
+                delivered_kbps = change.delivered_kbps,
+                "using the measured starting bitrate"
+            );
+            return;
+        }
         match change.kind {
             ChangeKind::StepDown | ChangeKind::Floor | ChangeKind::EncoderFloor => {
                 let message = match change.kind {
-                    ChangeKind::StepDown if change.reason == "rate_check" => format!(
-                        "The connection check showed that {} of video would not fit. Video starts at {} and rises as the connection allows.",
-                        mbps(ceiling),
-                        mbps(lowest_kbps)
-                    ),
                     ChangeKind::StepDown | ChangeKind::Floor | ChangeKind::EncoderFloor
                         if change.reason == "send_losses" =>
                     {
