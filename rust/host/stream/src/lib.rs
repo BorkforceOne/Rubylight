@@ -38,6 +38,7 @@ pub mod nucleus;
 pub mod nvhttp;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
+pub mod outbound;
 pub mod pairing_approvals;
 pub mod pc_access;
 pub mod playnite;
