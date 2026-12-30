@@ -1,0 +1,118 @@
+name: Triage
+
+# First look at a new issue of Rubylight or Nightjar: it answers when that saves the author a wait,
+# and otherwise stays silent (tools/triage.py; the instructions are in .github/triage/).
+# `look` lets a model search the report's logs, the source and earlier issues with two read-only
+# tools. It has the model's key and no right to write. `post` has the app's token and no model: it
+# checks the wording again and posts. The reasons stand in the run's summary, also when it is silent.
+# Nothing is posted until the repository variable TRIAGE_POST is `true`.
+# nightjar calls this file from client/.github/workflows/triage.yml.
+
+run-name: "Triage: ${{ github.repository }}#${{ github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      issue:
+        type: string
+    secrets:
+      OPENCODE_API_KEY:
+        required: true
+      PRETRIAGE_APP_KEY:
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: triage-${{ github.event.issue.number || inputs.issue }}
+
+env:
+  ISSUE: ${{ github.event.repository.name }}#${{ github.event.issue.number || inputs.issue }}
+
+jobs:
+  look:
+    # A new issue, or the author's comment on one that waits for something from them.
+    # A fork has no app and skips it.
+    if: >-
+      vars.PRETRIAGE_CLIENT_ID && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.issue.user.type != 'Bot' &&
+        github.event.issue.author_association != 'OWNER') ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+        github.event.issue.state == 'open' && github.event.comment.user.id == github.event.issue.user.id &&
+        contains(github.event.issue.labels.*.name, 'needs info')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: read
+    env:
+      OPENCODE: https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz
+      OPENCODE_SHA256: 528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217
+    steps:
+      # Both apps' source is here, so an issue of either is looked at with all of it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: RamazanKara/Rubylight
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install opencode
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/opencode.tar.gz" "$OPENCODE"
+          echo "$OPENCODE_SHA256  $RUNNER_TEMP/opencode.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/opencode.tar.gz" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Gather the report, its logs, earlier issues and release notes
+        run: python3 -B tools/triage.py gather "$RUNNER_TEMP/triage" "$ISSUE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Look
+        run: python3 -B tools/triage.py look "$RUNNER_TEMP/triage"
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: triage
+          path: ${{ runner.temp }}/triage/result.json
+          retention-days: 30
+
+  post:
+    needs: look
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: RamazanKara/Rubylight
+          ref: main
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: triage
+          path: triage
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          client-id: ${{ vars.PRETRIAGE_CLIENT_ID }}
+          private-key: ${{ secrets.PRETRIAGE_APP_KEY }}
+          permission-issues: write
+      - run: python3 -B tools/triage.py post triage "$ISSUE" --bot "$BOT" $MODE
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          MODE: ${{ vars.TRIAGE_POST != 'true' && '--dry-run' || '' }}
