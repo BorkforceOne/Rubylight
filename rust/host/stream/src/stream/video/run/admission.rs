@@ -44,7 +44,7 @@ pub(super) fn wait_grid_cadence(
     inline_sender: &mut InlineSender,
     peer: SocketAddr,
     latest: &Source,
-    #[cfg(any(windows, target_os = "macos"))] last_image: Option<&std::sync::Weak<GpuImage>>,
+    #[cfg(windows)] last_image: Option<&std::sync::Weak<GpuImage>>,
     admission_trace: &mut Option<AdmissionTrace>,
 ) -> Result<()> {
     let due = cadence.deadline();
@@ -73,7 +73,7 @@ pub(super) fn wait_grid_cadence(
             } else {
                 (due, None)
             };
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(windows)]
             if until == due {
                 ctx.timer
                     .until_claim(due, output.as_slice(), || latest.fresh_for_grid(last_image))?;
