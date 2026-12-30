@@ -161,6 +161,7 @@ pub mod encoded;
 pub mod encoder_backlog;
 pub mod encoder_focus;
 pub mod encoder_gpu;
+pub mod encoder_padding;
 pub mod encoder_policy;
 pub mod encoder_start;
 pub mod enhancement_cost;

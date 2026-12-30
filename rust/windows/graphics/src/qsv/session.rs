@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_media_policy::{rate_change::Settled, rtsp::Negotiated};
+use butterpollo_media_policy::{encoder_padding, rate_change::Settled, rtsp::Negotiated};
 use butterpollo_win_abi::qsv::*;
 use std::{
     mem::zeroed,
@@ -916,7 +916,7 @@ impl Session {
 
         // SAFETY: the completed encode used the original allocation and the
         // checked range lies inside that allocation.
-        let bytes = unsafe {
+        let mut bytes = unsafe {
             let data = self.bitstream.as_mut_ptr().add(start);
             let slice = std::slice::from_raw_parts(data, length);
             crate::frame_pool::copy_with_headroom(slice, headroom)
@@ -927,6 +927,7 @@ impl Session {
             self.usage.av1(self.repeat, report);
         }
         let (real, far) = self.usage.picture(&bytes, &self.coded, bitrate);
+        encoder_padding::cut(&mut bytes, real, self.coded.codec);
         if let Some(far) = far {
             tracing::info!(
                 bitrate_kbps = bitrate,

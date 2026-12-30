@@ -416,6 +416,41 @@ fn for_everybody_else_nothing_changes() -> Result<()> {
     Ok(())
 }
 
+/// It asks for a keyframe every half second, as one did whose decoder took none of them.
+#[test]
+fn a_device_that_shows_nothing_gets_an_encoder_that_keeps_no_older_pictures() -> Result<()> {
+    let warp = Device::warp_for_test()?;
+    for (loses, encoders) in [(false, 2), (true, 1)] {
+        let gpu = intel(&warp, &format!("shows nothing {loses}"));
+        behave(Mode::Plain, Api::Vpl);
+        let config = Config::default();
+        let mut encoder = Encoder::with_runtime(&stream(HEVC, 0), gpu.clone(), &config, open)?;
+        encoder.set_next_frame(1);
+        let mut made_all = Vec::new();
+        let log = logged(|| {
+            for frame in 1..=200 {
+                if loses && frame == 10 {
+                    assert!(encoder.invalidate_ref_frames(8, 9));
+                }
+                let asked = frame % 30 == 1;
+                let encoded = encoder.encode_gpu(&picture(&gpu, frame)?, asked, 10_000)?;
+                assert_eq!(encoded[0].idr, asked, "{frame}");
+                made_all.extend(made());
+            }
+            Ok(())
+        })?;
+        assert_eq!(opened().len(), encoders, "{loses}");
+        assert_eq!(encoder.supports_invalidation(), loses);
+        // The first four keyframes after the start are 30 pictures apart: the fourth is of the new one.
+        let (before, after) = made_all.split_at(120);
+        assert!(before.iter().all(|made| made.references > 1));
+        assert!(after.iter().all(|made| (made.references > 1) == loses));
+        let said = |line: &&String| line.contains("keeps no older pictures for it any more");
+        assert_eq!(log.iter().filter(said).count(), usize::from(!loses));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_failure_of_the_card_itself_still_ends_in_main_memory() -> Result<()> {
     let gpu = intel(&Device::warp_for_test()?, "both");

@@ -22,7 +22,7 @@ use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     bitstream::{ClientView, PictureOrder, Unsupported},
     encoder_policy,
-    ltr::{Counter, Plan, References, Repair},
+    ltr::{Counter, Plan, References, Repair, Unseen},
     rtsp::Negotiated,
 };
 
@@ -64,6 +64,7 @@ pub(super) struct Repairs {
     wrong: u32,
     /// The encoder dropped a picture it was to keep, and the log says so.
     dropped: bool,
+    unseen: Unseen,
 }
 
 /// What is asked of the encoder with one picture.
@@ -92,6 +93,7 @@ impl Repairs {
             next_frame: 1,
             wrong: 0,
             dropped: false,
+            unseen: Unseen::default(),
         };
         repairs.begin(references);
         repairs
@@ -139,6 +141,7 @@ impl Repairs {
 
     /// The client lost wire frames `first..=last`. False asks for a keyframe.
     pub(super) fn invalidate(&mut self, first: u64, last: u64) -> bool {
+        self.unseen.lost_some();
         let Some(way) = &mut self.way else {
             return false;
         };
@@ -228,6 +231,17 @@ impl Repairs {
                 Err(NeedsKeyframe)
             }
         }
+    }
+
+    /// The device asks for a keyframe with the encoder's picture `picture`. True if it most likely
+    /// decodes none while older ones are kept: then none are from now on.
+    pub(super) fn unseen(&mut self, picture: u64, stream: &Negotiated) -> bool {
+        let gives_up = self.on() && self.unseen.keyframe(picture, stream.fps_millihz());
+        if gives_up {
+            self.way = None;
+            self.wrong = self.wrong.max(2);
+        }
+        gives_up
     }
 
     /// No more repairs, whatever `error` was.

@@ -52,6 +52,45 @@ pub struct Repair {
     pub confirmed: Vec<u64>,
 }
 
+/// Tells a device that can't decode a stream from one that loses pictures of it.
+///
+/// A device that reports lost pictures does so when it lost some. If it asks for one keyframe
+/// after another from the start instead, no picture gets through its decoder, and the references an
+/// encoder keeps for repairs may be why: a phone never showed HEVC from an Intel card that kept
+/// some, and played H.264 and AV1 from it, which keep none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unseen {
+    asked: u32,
+    /// The picture the last one counted was asked for with.
+    last: u64,
+    loses: bool,
+}
+
+impl Unseen {
+    const KEYFRAMES: u32 = 4;
+    const SECONDS: u64 = 10;
+
+    /// The device reported a lost picture, so it decodes the others.
+    pub fn lost_some(&mut self) {
+        self.loses = true;
+    }
+
+    /// A keyframe is asked for with the encoder's picture number `picture`. True once, when the
+    /// device most likely shows nothing. Requests less than a quarter of a second apart are one.
+    pub fn keyframe(&mut self, picture: u64, fps_millihz: u32) -> bool {
+        let second = u64::from(fps_millihz.div_ceil(1000).max(1));
+        if self.loses
+            || picture > Self::SECONDS * second
+            || (self.asked > 0 && picture < self.last + second.div_ceil(4))
+        {
+            return false;
+        }
+        self.asked += 1;
+        self.last = picture;
+        self.asked == Self::KEYFRAMES
+    }
+}
+
 impl AckedRefs {
     /// The link lost a frame (a reference invalidation or keyframe request for loss).
     pub fn on_loss(&mut self, now: Instant) {

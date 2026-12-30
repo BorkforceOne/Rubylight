@@ -772,8 +772,12 @@ impl Encoder {
         let started = Instant::now();
         self.session.ready()?;
         // A lost picture, as far as the encoder can tell.
-        if idr && self.session.frame_index() > 0 {
+        let picture = self.session.frame_index();
+        if idr && picture > 0 {
             self.session.line_trouble();
+            if self.repairs.unseen(picture, &self.coded) {
+                self.keep_none(bitrate);
+            }
         }
         let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
         self.session.set_repeat(self.repeat);
@@ -841,6 +845,19 @@ impl Encoder {
         }
         output.push(encoded);
         Ok(())
+    }
+
+    /// The device shows nothing of a stream whose encoder keeps older pictures: opens one that keeps
+    /// none, as for the codecs without repairs. If that fails, the stream goes on as it was.
+    fn keep_none(&mut self, bitrate: u32) {
+        let why = anyhow::anyhow!("the device asks for one keyframe after another");
+        self.coded.references = 1;
+        let refused = self.session.refused().clone();
+        let opened = self.open_again(bitrate, refused, &why);
+        tracing::warn!(
+            opened = %opened.map_or_else(|error| format!("{error:#}"), |()| "yes".into()),
+            "the device asks for one keyframe after another and reports no lost picture; Intel Quick Sync keeps no older pictures for it any more"
+        );
     }
 
     /// Whether another encoder may do better after `error`.

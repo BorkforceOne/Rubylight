@@ -665,3 +665,27 @@ fn failed_invalidate_clears_pending_so_throttled_idr_never_uses_stale_repair() {
     assert!(!hevc.invalidation_pending());
     assert!(!hevc.plan(161, false).after_invalidation);
 }
+
+#[test]
+fn a_device_that_shows_nothing_asks_for_keyframes_and_reports_no_loss() {
+    let asked = |unseen: &mut Unseen, pictures: &[u64]| -> Vec<bool> {
+        let asks = pictures.iter();
+        asks.map(|&picture| unseen.keyframe(picture, 120_000))
+            .collect()
+    };
+    // As a phone asked at 120 fps: the fourth settles it, and it is said once.
+    let mut unseen = Unseen::default();
+    let answers = asked(&mut unseen, &[31, 57, 117, 177, 237, 297]);
+    assert_eq!(answers, [false, false, false, true, false, false]);
+
+    // One burst is one request, and one a stream has now and then says nothing about its start.
+    assert!(!asked(&mut Unseen::default(), &[31, 32, 33, 34, 35, 60, 61]).contains(&true));
+    let late = [300, 900, 1_201, 1_500, 1_800, 2_100];
+    assert!(!asked(&mut Unseen::default(), &late).contains(&true));
+
+    // A device that loses pictures decodes the others.
+    let mut unseen = Unseen::default();
+    asked(&mut unseen, &[31, 61, 91]);
+    unseen.lost_some();
+    assert!(!asked(&mut unseen, &[121, 151, 181, 211]).contains(&true));
+}
