@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::link::{Fate, Link, LinkCfg};
+use super::stream::smoothed_ms;
 use crate::adaptive_pacing::{AdaptivePacing, Traffic};
 use crate::network_pacing::{self, Pacer};
 use crate::packet::VideoPacketizer;
@@ -177,15 +178,6 @@ fn all() -> Vec<Scenario> {
     ]
 }
 
-/// ENet's smoothed round trip in whole milliseconds, rounded up as the host sets it.
-fn smoothed_ms(mean: Option<u64>, sample: u64) -> u64 {
-    match mean {
-        None => sample,
-        Some(mean) if sample >= mean => mean + (sample - mean).div_ceil(8),
-        Some(mean) => mean - (mean - sample).div_ceil(8),
-    }
-}
-
 #[derive(Default)]
 struct Mean {
     total: u64,
@@ -308,7 +300,7 @@ fn run(sc: &Scenario) -> Row {
                 pacing.on_ping(at(now), &[4, 0, 0, 0, 0, 0, 0, 0]);
             }
             if now % ENET_PING_US < TICK_US {
-                let us = 2 * link.base_delay_us() + link.wait_us(now);
+                let us = 2 * link.base_delay_us(now) + link.wait_us(now);
                 rtt_ms = Some(smoothed_ms(rtt_ms, us.div_ceil(1_000)));
             }
             let rtt = Duration::from_millis(rtt_ms.unwrap_or(0));
