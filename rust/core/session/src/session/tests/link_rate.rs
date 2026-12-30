@@ -390,6 +390,33 @@ fn the_streams_own_bitrate_stands_beside_a_cut_and_under_congestion_control() {
     assert_eq!(s.own_bitrate(), 20_000);
 }
 
+/// A host limit set during the stream counts as one set before it: the answer to the
+/// bitrate question never names more, and names the full rate again without it.
+#[test]
+fn a_host_limit_moved_after_a_careful_start_bounds_the_streams_own_bitrate() {
+    let rates = |s: &Session| (s.bitrate.load(Ordering::Acquire), s.own_bitrate());
+    for congestion in [false, true] {
+        let (s, _) = link_session(0, true);
+        s.configure_congestion(congestion, 0, false);
+        s.start_measured(9_000);
+        let (initial, own) = rates(&s);
+        assert!(initial < 18_000 && own == 20_000, "{initial} of {own}");
+        // Above the bitrate in use: only what it returns to moves.
+        for (maximum, own) in [(18_000, 18_000), (30_000, 20_000), (19_000, 19_000)] {
+            assert!(s.move_bitrate_ceiling(&s.config, maximum));
+            assert_eq!(rates(&s), (initial, own), "{maximum}");
+        }
+        // Below it the limit is the stream's own, and lifting it gives the full rate back.
+        let below = initial - 500;
+        for (maximum, own) in [(below, below), (0, 20_000)] {
+            assert!(!s.move_bitrate_ceiling(&s.config, maximum), "{maximum}");
+            s.rebuild_link_rate(&s.config, true, maximum);
+            s.configure_congestion(congestion, maximum, false);
+            assert_eq!(rates(&s), (own, own), "{maximum}");
+        }
+    }
+}
+
 #[test]
 fn every_controller_change_has_its_notice() {
     use butterpollo_media_policy::link_notice::{LinkReason, LinkState};
