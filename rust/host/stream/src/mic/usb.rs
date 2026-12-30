@@ -39,6 +39,13 @@ impl Drop for Selection<'_> {
     }
 }
 
+fn pull_if_active(source: &Mutex<Playout>, stop: &AtomicBool, pull: impl FnOnce(&mut Playout)) {
+    let mut queue = source.lock().unwrap();
+    if !stop.load(Ordering::Acquire) {
+        pull(&mut queue);
+    }
+}
+
 pub(super) fn play(
     directory: &Path,
     decoder: &Arc<Mutex<Option<OpusDecoder>>>,
@@ -52,32 +59,29 @@ pub(super) fn play(
     let muted = stop.clone();
     let mut samples = Vec::with_capacity(48);
     let mut warned = None;
+    let pending = audio_route::UsbRoute::prepare(directory)?;
     let device = audio_route::UsbMicrophone::attach(move |out| {
         if muted.load(Ordering::Acquire) || out.is_empty() {
             return;
         }
-        source
-            .lock()
-            .unwrap()
-            .pull_concealing(out.len(), 0, out.len(), &mut samples, &mut |buf| {
+        pull_if_active(&source, &muted, |queue| {
+            queue.pull_concealing(out.len(), 0, out.len(), &mut samples, &mut |buf| {
                 conceal_frame(&decoder, buf, &mut warned, Instant::now())
             });
-        out[..samples.len()].copy_from_slice(&samples);
+            out[..samples.len()].copy_from_slice(&samples);
+        });
     })?;
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    let _route = match audio_route::MicrophoneRoute::acquire_endpoint(directory, Some(&device.id)) {
-        Ok(route) => {
-            warnings.clear(ROUTING_WARNING);
-            Some(route)
-        }
+    let route = pending;
+    match route.select(&device.id) {
+        Ok(()) => warnings.clear(ROUTING_WARNING),
         Err(error) => {
             tracing::warn!(%error, "Windows could not select Rubylight Microphone");
             warnings.set(ROUTING_WARNING, "Select Rubylight Microphone in your app.");
-            None
         }
-    };
+    }
     let _note = Selection::new(warnings, "Rubylight Microphone");
     opened.store(true, Ordering::Release);
     let mut level = audio_route::SteamMicrophoneGain::for_endpoint(&device.id);
@@ -87,6 +91,7 @@ pub(super) fn play(
             device.linked(),
             "Rubylight Microphone disconnected. Check USB audio support in Rubylight Setup."
         );
+        route.observe()?;
         if Instant::now() >= next {
             if let Ok(gain) = &level
                 && let Err(error) = gain.limit()
@@ -114,6 +119,27 @@ pub(super) fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retiring_callback_leaves_the_new_speaker_queued() {
+        let stop = AtomicBool::new(false);
+        let source = Mutex::new(Playout::default());
+        let barrier = std::sync::Barrier::new(2);
+        thread::scope(|scope| {
+            let mut queue = source.lock().unwrap();
+            scope.spawn(|| {
+                assert!(!stop.load(Ordering::Acquire));
+                barrier.wait();
+                pull_if_active(&source, &stop, |q| {
+                    q.take(&mut [0.; 48]);
+                });
+            });
+            barrier.wait();
+            stop.store(true, Ordering::Release);
+            queue.push(&[0.5; 48]);
+        });
+        assert_eq!(source.lock().unwrap().take(&mut [0.; 48]), 48);
+    }
 
     #[test]
     fn automatic_prefers_a_complete_cable_and_honours_explicit_choices() {

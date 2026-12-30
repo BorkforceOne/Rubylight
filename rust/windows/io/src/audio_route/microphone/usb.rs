@@ -87,3 +87,61 @@ impl Drop for Timer {
         }
     }
 }
+
+use super::super::notify::EndpointWatch;
+use super::{MicrophoneRoute, microphone_path, microphone_pending};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Arm before plug, then move this guard after the device on the stack
+/// so normal restoration runs while Windows still sees the USB endpoint.
+pub struct UsbRoute {
+    route: MicrophoneRoute,
+    changed: Arc<AtomicBool>,
+    _watch: EndpointWatch,
+}
+impl UsbRoute {
+    pub fn prepare(directory: &std::path::Path) -> Result<Self> {
+        let changed = Arc::new(AtomicBool::new(false));
+        let flag = changed.clone();
+        let watch = EndpointWatch::new_restore_watch(
+            Arc::new(|| {}),
+            Arc::new(move || flag.store(true, Ordering::Release)),
+        )?;
+        Ok(Self {
+            route: MicrophoneRoute::begin(directory, true)?,
+            changed,
+            _watch: watch,
+        })
+    }
+
+    pub fn select(&self, id: &str) -> Result<()> {
+        let directory = &self.route.directory;
+        let mut journal =
+            microphone_pending(directory)?.context("missing USB microphone journal")?;
+        id.clone_into(&mut journal.applied);
+        butterpollo_session::state::write_json(&microphone_path(directory), &Some(&journal))?;
+        let policy = Policy::new()?;
+        for index in journal.apply(&defaults_for(eCapture)?) {
+            policy.set_default(id, ROLES[index])?;
+        }
+        Ok(())
+    }
+
+    pub fn observe(&self) -> Result<()> {
+        if !self.changed.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let directory = &self.route.directory;
+        let mut journal =
+            microphone_pending(directory)?.context("missing USB microphone journal")?;
+        let current = defaults_for(eCapture)?;
+        // Read presence last. A fallback after unplug isn't a manual choice.
+        if endpoint()?.as_ref() == Some(&journal.applied) && journal.observe_selection(&current) {
+            butterpollo_session::state::write_json(&microphone_path(directory), &Some(&journal))?;
+        }
+        Ok(())
+    }
+}

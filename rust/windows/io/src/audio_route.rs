@@ -41,7 +41,7 @@ use journal::{
 };
 pub use microphone::check as mic_check;
 use microphone::microphone_owns_recording;
-pub use microphone::usb::Usb as UsbMicrophone;
+pub use microphone::usb::{Usb as UsbMicrophone, UsbRoute};
 pub use microphone::{
     MicrophoneFormats, MicrophoneRoute, SavedDefaults, SteamMicrophoneGain,
     install_steam_microphone, match_steam_microphone_format, recover_microphone, steam_microphone,
