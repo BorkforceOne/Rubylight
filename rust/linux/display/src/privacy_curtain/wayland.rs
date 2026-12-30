@@ -34,7 +34,7 @@ struct Cover {
 struct State {
     shm: WlShm,
     poster: Option<PosterBitmap>,
-    outputs: Vec<(WlOutput, String)>,
+    outputs: Vec<(WlOutput, String, u32)>,
     covers: Vec<Cover>,
     closed: bool,
     failure: Option<anyhow::Error>,
@@ -64,13 +64,12 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { interface, .. } = event
-            && interface == "wl_output"
-        {
-            // A new physical output would not be covered. Invalidate the
-            // host's "active" indication on a layout change.
-            state.closed = true;
-        }
+        // Re-enumerate even if the departing output was excluded from capture.
+        state.closed |= match event {
+            wl_registry::Event::Global { interface, .. } => interface == "wl_output",
+            wl_registry::Event::GlobalRemove { name } => state.outputs.iter().any(|o| o.2 == name),
+            _ => false,
+        };
     }
 }
 
@@ -203,16 +202,16 @@ pub(super) fn run(
             let output = globals
                 .registry()
                 .bind(global.name, 4, &q, state.outputs.len());
-            state.outputs.push((output, String::new()));
+            state.outputs.push((output, String::new(), global.name));
         }
     }
     events.roundtrip(&mut state)?;
     let region = compositor.create_region(&q, ());
     for target in targets {
-        let (output, _) = state
+        let (output, _, _) = state
             .outputs
             .iter()
-            .find(|(_, name)| *name == target.display_name)
+            .find(|(_, name, _)| *name == target.display_name)
             .context("privacy output no longer available")?;
         let surface = compositor.create_surface(&q, ());
         let role = layer.get_layer_surface(

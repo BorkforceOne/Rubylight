@@ -1459,7 +1459,9 @@
       "save_clip": "Klibi kaydet"
     },
     "curtain_blank": "Siyah",
-    "curtain_poster": "Poster"
+    "curtain_poster": "Poster",
+    "curtain_warning": "Tüm monitörler örtülmedi. Bilgisayar ekranı görünebilir.",
+    "curtain_unknown": "Örtü doğrulanamadı"
   },
   "support": {
     "bundle_desc": "Destek paketi, sorun giderme için ana bilgisayarın günlüklerini ve tanılama bilgilerini içerir; adresler, kullanıcı ve cihaz adları ve oyun adları işaretlerle değiştirilir.",

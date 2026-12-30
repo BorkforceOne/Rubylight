@@ -389,6 +389,11 @@ impl CurtainState {
             .is_some_and(|s| self.override_mode.unwrap_or(s.mode) != PrivacyCurtainMode::Off)
     }
 
+    /// Fast session tick check, without allocating a desired image path or output list.
+    pub fn raised(&self) -> bool {
+        !self.emergency_dismissed && self.sessions.keys().any(|id| self.requested(id))
+    }
+
     pub fn active_session_count(&self) -> usize {
         self.sessions.len()
     }

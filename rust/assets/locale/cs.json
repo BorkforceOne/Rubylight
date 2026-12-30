@@ -1459,7 +1459,9 @@
       "save_clip": "Uložit klip"
     },
     "curtain_blank": "Černá",
-    "curtain_poster": "Plakát"
+    "curtain_poster": "Plakát",
+    "curtain_warning": "Neúplné zakrytí. Obrazovka počítače může být vidět.",
+    "curtain_unknown": "Zakrytí nepotvrzeno"
   },
   "support": {
     "bundle_desc": "Balíček podpory obsahuje protokoly a diagnostiku hostitele pro řešení problémů; adresy, jména uživatelů a zařízení a názvy her jsou nahrazeny značkami.",

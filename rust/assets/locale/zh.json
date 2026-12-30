@@ -1459,7 +1459,9 @@
       "save_clip": "保存剪辑"
     },
     "curtain_blank": "黑屏",
-    "curtain_poster": "海报"
+    "curtain_poster": "海报",
+    "curtain_warning": "未完全遮挡。电脑屏幕可能可见。",
+    "curtain_unknown": "遮挡未确认"
   },
   "support": {
     "bundle_desc": "支持包包含用于排查问题的主机日志和诊断信息，其中的地址、用户名和设备名以及游戏名称已替换为标记。",

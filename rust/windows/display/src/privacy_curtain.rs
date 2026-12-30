@@ -147,8 +147,15 @@ struct PaintState {
 /// window before returning.
 pub struct CurtainHandle {
     shutdown: Option<Arc<ShutdownEvent>>,
-    coverage: Arc<Mutex<Coverage>>,
+    coverage: Arc<Mutex<Observation>>,
     worker: Option<thread::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Observation {
+    sample: Coverage,
+    // Preserve a gap even when SetWindowPos or a replacement immediately fixes it.
+    lost: bool,
 }
 
 /// Pure check for whether `name` is the regular interactive `"Default"` desktop
@@ -169,11 +176,15 @@ pub(crate) fn desktop_is_switched(start: Option<&str>, current: Option<&str>) ->
 
 impl CurtainHandle {
     pub fn coverage(&self) -> Coverage {
-        let mut sample = *self.coverage.lock().unwrap();
+        let mut sample = self.coverage.lock().unwrap().sample;
         if self.needs_retry() {
             sample.covered = 0;
         }
         sample
+    }
+
+    pub fn take_loss(&self) -> bool {
+        std::mem::take(&mut self.coverage.lock().unwrap().lost)
     }
 
     pub fn needs_retry(&self) -> bool {
@@ -348,7 +359,7 @@ fn run_curtain_thread(
     captured_output: Option<String>,
     paint_state: Arc<PaintState>,
     shutdown: Arc<ShutdownEvent>,
-    ready_tx: mpsc::SyncSender<Arc<Mutex<Coverage>>>,
+    ready_tx: mpsc::SyncSender<Arc<Mutex<Observation>>>,
     on_emergency_dismiss: impl Fn(),
 ) {
     // Atomically verify the active input desktop is `"Default"` and attach this
@@ -358,9 +369,12 @@ fn run_curtain_thread(
         tracing::info!(
             "non-default, secure, or unattachable input desktop active; refusing to raise privacy curtain"
         );
-        let _ = ready_tx.send(Arc::new(Mutex::new(Coverage {
-            total: Coverage::physical(&monitors),
-            covered: 0,
+        let _ = ready_tx.send(Arc::new(Mutex::new(Observation {
+            lost: false,
+            sample: Coverage {
+                total: Coverage::physical(&monitors),
+                covered: 0,
+            },
         })));
         return;
     };
@@ -484,9 +498,12 @@ fn run_curtain_thread(
                 })
                 .count() as u32
         };
-        let count = Arc::new(Mutex::new(Coverage {
-            covered: verified(&windows),
-            total: Coverage::physical(&monitors),
+        let count = Arc::new(Mutex::new(Observation {
+            lost: false,
+            sample: Coverage {
+                covered: verified(&windows),
+                total: Coverage::physical(&monitors),
+            },
         }));
         let timer_id = SetTimer(None, 0, DESKTOP_CHECK_INTERVAL_MS, None);
         let _ = ready_tx.send(count.clone());
@@ -496,8 +513,8 @@ fn run_curtain_thread(
         // before blocking in MsgWaitForMultipleObjects, and check the manual-reset
         // shutdown event first so a signal latched before the loop starts exits
         // immediately without stranding unread messages behind the wait.
-        'message_loop: while timer_id != 0 {
-            if WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
+        'message_loop: loop {
+            if timer_id == 0 || WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
                 break;
             }
             let mut check = false;
@@ -523,16 +540,24 @@ fn run_curtain_thread(
                 let current = crate::desktop::input_desktop_name();
                 if desktop_is_switched(Some(&desktop_at_start), current.as_deref()) {
                     // Leave the popups on Default. Never draw on the secure desktop.
-                    count.lock().unwrap().covered = 0;
+                    count.lock().unwrap().sample.covered = 0;
                     continue;
                 }
                 windows.retain(|(hwnd, _)| ours(*hwnd));
                 let Ok(monitors) = monitor_rects() else {
-                    count.lock().unwrap().covered = 0;
+                    count.lock().unwrap().sample.covered = 0;
                     continue;
                 };
                 let targets =
                     select_target_monitors(&monitors, captured_output.as_deref(), exclude);
+                let total = Coverage::physical(&monitors);
+                let before = verified(&windows);
+                let lost = count.lock().unwrap().sample.complete()
+                    && (before < windows.len() as u32
+                        || before < total
+                        || targets
+                            .iter()
+                            .any(|target| !windows.iter().any(|(_, old)| old == target)));
                 arrange(&mut windows, targets, create, close);
                 for (hwnd, monitor) in &windows {
                     let _ = SetWindowPos(
@@ -545,10 +570,10 @@ fn run_curtain_thread(
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                 }
-                *count.lock().unwrap() = Coverage {
-                    total: Coverage::physical(&monitors),
-                    covered: verified(&windows),
-                };
+                let covered = verified(&windows);
+                let mut observation = count.lock().unwrap();
+                observation.lost |= lost;
+                observation.sample = Coverage { total, covered };
                 // New popups may already have paint messages waiting.
                 continue;
             }
@@ -566,7 +591,7 @@ fn run_curtain_thread(
         if timer_id != 0 {
             let _ = KillTimer(None, timer_id);
         }
-        count.lock().unwrap().covered = 0;
+        count.lock().unwrap().sample.covered = 0;
         for (hwnd, _) in windows {
             if ours(hwnd) {
                 close(hwnd);

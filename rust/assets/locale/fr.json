@@ -1459,7 +1459,9 @@
       "save_clip": "Enregistrer le clip"
     },
     "curtain_blank": "Noir",
-    "curtain_poster": "Affiche"
+    "curtain_poster": "Affiche",
+    "curtain_warning": "Masquage incomplet. L’écran du PC peut être visible.",
+    "curtain_unknown": "Masquage non confirmé"
   },
   "support": {
     "bundle_desc": "Le paquet d’assistance contient les journaux et diagnostics de l’hôte pour le dépannage ; les adresses, les noms d’utilisateurs et d’appareils et les titres de jeux y sont remplacés par des marqueurs.",

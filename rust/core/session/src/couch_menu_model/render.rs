@@ -44,6 +44,34 @@ pub fn render(menu: &Menu, snap: &Snapshot, layout: &Layout) -> Frame {
     }
 }
 
+/// A non-interactive warning in the existing encoder overlay.
+pub fn warning(layout: &Layout, text: &str) -> Frame {
+    let width = layout.width();
+    let style = Types::new(layout).message;
+    let lines = style.wrap(text, (width - layout.px(32.)) as f32, 3);
+    let height = (layout.px(24. + 24. * lines.len() as f32) + 15) / 16 * 16;
+    let mut canvas = Canvas::panel([width, height], layout.unit);
+    for (i, line) in lines.iter().enumerate() {
+        let y = layout.px(24. + 24. * i as f32) as f32;
+        canvas.text(
+            line,
+            style,
+            [layout.px(16.) as f32, baseline(style, y)],
+            WARN,
+        );
+    }
+    Frame {
+        origin: [
+            ((layout.stage()[0] - width) / 32 * 16) as u32 * layout.scale,
+            16 * layout.scale,
+        ],
+        size: [width as u32 * layout.scale, height as u32 * layout.scale],
+        target: layout.target,
+        scale: layout.scale,
+        rgba: canvas.rgba.into(),
+    }
+}
+
 /// The baseline that centres capitals on `middle`.
 fn baseline(style: Type, middle: f32) -> f32 {
     // Figtree's capitals are 0.7 em tall.
