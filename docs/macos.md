@@ -7,8 +7,8 @@ Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before 
 
 | Works | Not yet |
 | --- | --- |
-| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder. AV1 on a Mac that can encode it, which the M5 and M6 can't | PyroWave |
-| 10-bit color, full color (4:4:4) and HDR from an HDR screen | HDR on a virtual display |
+| H.264 and HEVC in hardware. AV1 on a Mac that can encode it | PyroWave |
+| 10-bit color, full color (4:4:4) and HDR from an HDR screen over HEVC | HDR on a virtual display |
 | A virtual display in your device's own size and refresh rate, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
 | System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
@@ -85,6 +85,17 @@ use **Go → Go to Folder** in Finder to open `~/Library/Application Support` an
 `Rubylight` folder.
 
 ## Screen and sound
+
+For HDR10, use an HDR-capable physical display on an Apple silicon Mac with macOS 15 or
+later. Choose that display on the host and enable HDR on your device. The Mac captures
+HDR for that stream and leaves the desktop settings alone. For a virtual display, turn
+off HDR on the device. You can still use 10-bit SDR over HEVC.
+
+For sharp coloured text, choose HEVC with native 4:4:4 if both devices support it.
+The host checks each profile by encoding a picture. AV1 requires a hardware encoder
+that can send a complete 8-bit picture with its sequence header. An AV1 decoder alone
+cannot do this. For high resolutions at 120 Hz, prefer HEVC and reduce the refresh
+rate if frames arrive unevenly.
 
 A stream wakes the Mac's screen output, which can turn on a monitor or TV connected to it. The virtual
 display is the main display meanwhile, so the menu bar, new windows and the lock screen's password

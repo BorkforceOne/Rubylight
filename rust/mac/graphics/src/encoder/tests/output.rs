@@ -4,10 +4,10 @@ use butterpollo_media_policy::display_policy;
 
 /// What a standard's definition makes of a colour, written out on its own here.
 fn expected([red, green, blue]: [u8; 3], csc_mode: u8) -> [f64; 3] {
-    let (kr, kb) = if csc_mode >> 1 == 0 {
-        (0.299, 0.114)
-    } else {
-        (0.2126, 0.0722)
+    let (kr, kb) = match csc_mode >> 1 {
+        0 => (0.299, 0.114),
+        2 => (0.2627, 0.0593),
+        _ => (0.2126, 0.0722),
     };
     let [r, g, b] = [red, green, blue].map(|value| f64::from(value) / 255.);
     let y = kr * r + (1. - kr - kb) * g + kb * b;
@@ -311,18 +311,6 @@ fn low_latency_control_is_kept_to_what_it_can_carry() {
 }
 
 #[test]
-fn throughput_only_applies_to_the_measured_chip_and_codec() {
-    let _alone = alone();
-    let image = upload(&bars(640, 480));
-    let measured = (crate::host_diag::chip().as_deref() == Some("Apple M5")).then_some(1_440_000);
-    for (codec, name) in [(0, "MaxThroughput"), (1, "HevcMaxThroughput")] {
-        let encoder = Encoder::new_gpu(&stream(codec, 640, 480), &image).unwrap();
-        assert_eq!(encoder.capability(name), measured);
-        assert_eq!(encoder.capability("Av1CapMaxThroughput"), None);
-    }
-}
-
-#[test]
 fn hevc_profiles_round_trip_colour_and_signal_the_requested_depth() {
     let _alone = alone();
     let image = upload(&bars(640, 368));
@@ -362,13 +350,17 @@ fn hevc_profiles_round_trip_colour_and_signal_the_requested_depth() {
             let picture = Decoder::default().decode(1, full, bytes);
             for (bar, colour) in BARS.into_iter().enumerate() {
                 let got = picture.at(bar * 80 + 40, 180);
-                for (got, want) in got.into_iter().zip(expected(colour, config.csc_mode)) {
-                    if !hdr {
-                        assert!(
-                            (f64::from(got) - want).abs() <= 3.,
-                            "{ten_bit} {yuv444} {full} {colour:?}: {got} vs {want}"
-                        );
-                    }
+                // The synthetic channels are code values, already PQ for HDR.
+                let mode = if hdr {
+                    4 + u8::from(full)
+                } else {
+                    config.csc_mode
+                };
+                for (got, want) in got.into_iter().zip(expected(colour, mode)) {
+                    assert!(
+                        (f64::from(got) - want).abs() <= 3.,
+                        "{ten_bit} {yuv444} {hdr} {full} {colour:?}: {got} vs {want}"
+                    );
                 }
             }
         }
@@ -388,5 +380,27 @@ fn av1_requires_hardware_and_a_streamable_keyframe() {
     match Encoder::new(&config, "").and_then(|mut encoder| encoder.encode(&image, true, 0)) {
         Ok(out) => assert!(out.first().is_some_and(|p| p.idr && !p.bytes.is_empty())),
         Err(error) => println!("AV1 unavailable: {error:#}"),
+    }
+}
+
+#[test]
+#[allow(clippy::print_stdout)]
+fn rates_are_measured_once_and_never_while_busy() {
+    let _alone = alone();
+    let temp = tempfile::tempdir().unwrap();
+    for codec in [0, 1] {
+        let config = stream(codec, 640, 480);
+        let encoder = Encoder::new(&config, "").unwrap();
+        assert_eq!(encoder.measured_throughput(temp.path(), &|| true), None);
+        let began = Instant::now();
+        let rate = encoder.measured_throughput(temp.path(), &|| false);
+        println!(
+            "codec {codec}: {rate:?} macroblocks/s in {:?}",
+            began.elapsed()
+        );
+        if !cfg!(debug_assertions) {
+            assert!((1..=1_440_000).contains(&rate.unwrap()));
+        }
+        assert_eq!(encoder.measured_throughput(temp.path(), &|| true), rate);
     }
 }

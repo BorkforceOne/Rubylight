@@ -55,7 +55,9 @@ old key's authorization of a later Developer ID team.
 
 Virtual displays use CoreGraphics' private `CGVirtualDisplay`, resolved when needed, so a macOS
 without it streams the Mac's own screen. One thread owns them all. macOS removes one only while the
-screen output is awake, so the owner holds it awake until the removal is seen. From 3840 pixels in
+screen output is awake. The owner holds a sleep assertion for at most ten seconds while
+waiting to start removal and reacquires it on wake. It waits up to 1.5 seconds after release
+for the display to disappear. From 3840 pixels in
 width a virtual display is at double density, because macOS halves it otherwise. macOS can bring a
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
@@ -64,6 +66,19 @@ The stream's display is the main one, where macOS shows the lock screen and new 
 that changes the arrangement never again sees displays come and go, so a helper process
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
 host. When it can't, the stream goes on without.
+
+ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
+silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
+10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
+displays stay SDR. VideoToolbox scales and converts to the negotiated range and chroma.
+HEVC keyframes carry static mastering data. An encoder must return a picture before the
+host publishes its profile. AV1 needs a complete sequence header in the bitstream.
+
+The bounded rate controller processes one picture at a time. High pixel rates, low
+bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. The host asks
+VideoToolbox for a one-second HEVC rate limit after a pause. A driver may still
+overshoot when motion resumes. Recovery requests a keyframe. The browser throughput
+estimate uses short 1440p encodes while idle and caches the result by chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.
