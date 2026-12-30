@@ -734,7 +734,7 @@ pub(super) fn prepare_launch_display(
     }
     // Save the original HDMI/DP endpoints before Windows can disconnect them (#217).
     // A layout retry must keep the first snapshot, even after Windows picked another sink.
-    let before_exclusive = || {
+    let before_display_change = || {
         if cfg!(windows)
             && config.boolean("stream_audio", true)
             && config.get("audio_capture_mode", "system") == "system"
@@ -773,8 +773,8 @@ pub(super) fn prepare_launch_display(
         );
         match retained {
             Ok(lease) => {
-                if lease.exclusive_layout() {
-                    before_exclusive();
+                if lease.resume_may_disconnect_audio(&config) {
+                    before_display_change();
                 }
                 lease.follow_resume_settings(app.as_ref(), launch, &stream, &config)?;
                 return lease.resume(&h.directory, &config, launch.warnings.clone());
@@ -789,7 +789,7 @@ pub(super) fn prepare_launch_display(
         &stream,
         &config,
         &|| h.launch_stopped(),
-        &before_exclusive,
+        &before_display_change,
     )
 }
 pub(super) fn prepare_launch_app(

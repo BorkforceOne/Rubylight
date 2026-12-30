@@ -793,6 +793,15 @@ impl Ready {
         self.target.current().0
     }
 
+    /// Resume may put a physical display back into its streaming mode.
+    pub(crate) fn resume_may_disconnect_audio(&self, config: &Config) -> bool {
+        self.exclusive_layout
+            || (!self.virtual_mode
+                && !self.joined
+                && !self.game_window
+                && config.get("dd_configuration_option", "verify_only") != "disabled")
+    }
+
     pub fn exclusive_layout(&self) -> bool {
         self.exclusive_layout
     }

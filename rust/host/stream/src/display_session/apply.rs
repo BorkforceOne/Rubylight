@@ -100,7 +100,7 @@ pub(crate) fn prepare_for_launch(
     stream: &Negotiated,
     config: &Config,
     stop: &Stop,
-    before_exclusive: &(dyn Fn() + Sync),
+    before_display_change: &(dyn Fn() + Sync),
 ) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
     // No GPU device may be older than the display this makes, not even an earlier launch's.
@@ -139,7 +139,7 @@ pub(crate) fn prepare_for_launch(
                 config,
                 physical_only,
                 stop,
-                before_exclusive,
+                before_display_change,
             )?)
         })
     };
@@ -229,7 +229,7 @@ impl Prepared {
         config: &Config,
         physical_only: bool,
         stop: &Stop,
-        before_exclusive: &dyn Fn(),
+        before_display_change: &dyn Fn(),
     ) -> Result<(Self, limiter::Lease)> {
         butterpollo_win_io::wake::wake_console_if_idle("launch");
         let guest_room = launch.is_guest_room();
@@ -253,17 +253,6 @@ impl Prepared {
             joining_physical || display_is_fixed(background),
         )?;
         let virtual_mode = selection.virtual_mode;
-        if !display_is_fixed(background)
-            && super::virtual_dd::can_disable_monitors(
-                launch,
-                app.as_ref(),
-                config,
-                client_display,
-                virtual_mode,
-            )
-        {
-            before_exclusive();
-        }
         if virtual_mode {
             h.refresh_vdisplay_capabilities();
         }
@@ -306,6 +295,7 @@ impl Prepared {
                     &selection,
                     joining_physical,
                     (framegen, device_mode),
+                    before_display_change,
                     stop,
                 )
             },
@@ -329,6 +319,7 @@ impl Prepared {
         selection: &VirtualSelection<'_>,
         joining_physical: bool,
         (framegen, device_mode): (Policy, Option<super::DeviceMode>),
+        before_display_change: &dyn Fn(),
         stop: &Stop,
     ) -> Result<(Self, RemoteMonitorRollback<'a>)> {
         let output_override = display_output_override(launch, app.as_ref());
@@ -387,6 +378,20 @@ impl Prepared {
             remembered_resolution(launch, virtual_mode, shares, device_mode.is_some());
         if let Some(resolution) = saved_res {
             request.resolution = Some(resolution);
+        }
+        // A mode or HDR change can briefly remove the same HDMI endpoint
+        // as an exclusive layout. Use the final request, including overrides.
+        if !display_is_fixed(background)
+            && super::virtual_dd::may_disconnect_audio(
+                launch,
+                app.as_ref(),
+                config,
+                client_display,
+                virtual_mode,
+                &request,
+            )
+        {
+            before_display_change();
         }
         let (width, height) = if virtual_mode {
             virtual_display_size(

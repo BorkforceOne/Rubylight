@@ -376,20 +376,25 @@ pub(super) fn planned_exclusive_layout(
 
 /// After display selection, before creating or moving any display. A virtual display
 /// may have fallen back to a real one, whose layout is a separate setting.
-pub(super) fn can_disable_monitors(
+pub(super) fn may_disconnect_audio(
     launch: &Launch,
     app: Option<&butterpollo_session::state::App>,
     config: &Config,
     client_display: Option<HostDisplay>,
     virtual_mode: bool,
+    request: &butterpollo_media_policy::display_policy::DisplayRequest,
 ) -> bool {
     if virtual_mode {
         return planned_exclusive_layout(launch, app, config, client_display);
     }
     let physical = config.get("dd_configuration_option", "verify_only");
     launch.role == Role::Stream
-        && !browser_keeps_monitors(launch, physical, false)
-        && Arrangement::parse(physical).ok() == Some(Arrangement::Exclusive)
+        && (request.resolution.is_some()
+            || request.refresh.is_some()
+            || request.prefer_highest
+            || request.hdr.is_some()
+            || (!browser_keeps_monitors(launch, physical, false)
+                && Arrangement::parse(physical).ok() == Some(Arrangement::Exclusive)))
 }
 
 /// Whether a virtual display launch may skip `hotplug::Protection::settle()`'s
@@ -648,10 +653,32 @@ mod tests {
                 "dd_configuration_option={physical}\nvirtual_display_layout={virtual_layout}"
             ))
             .unwrap();
-            let needs = |l, v| can_disable_monitors(l, None, &config, None, v);
+            let mut request = butterpollo_media_policy::display_policy::DisplayRequest {
+                resolution: None,
+                refresh: None,
+                prefer_highest: false,
+                hdr: None,
+            };
+            let needs = |l, v| may_disconnect_audio(l, None, &config, None, v, &request);
             assert_eq!(needs(&launch, false), need_physical, "{physical}");
             assert_eq!(needs(&launch, true), need_virtual, "{virtual_layout}");
             assert!(!needs(&remote, true) && !needs(&remote, false));
+            if physical == "disabled" {
+                continue;
+            }
+            let real = |r| may_disconnect_audio(&launch, None, &config, None, false, r);
+            request.resolution = Some((3840, 2160));
+            assert!(real(&request));
+            request.resolution = None;
+            request.refresh = Some(120_000);
+            assert!(real(&request));
+            request.refresh = None;
+            request.hdr = Some(true);
+            assert!(real(&request));
+            assert_eq!(
+                may_disconnect_audio(&launch, None, &config, None, true, &request),
+                need_virtual
+            );
         }
     }
 
