@@ -1,1 +1,2 @@
 - **Windows controls.** A slow mouse, keyboard or touchpad driver is less likely to delay other players or your controller. Shortcuts such as Ctrl+click keep their order.
+- Joining a stream on Windows no longer makes other players wait for the new player’s virtual input devices to open.

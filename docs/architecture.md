@@ -309,7 +309,8 @@ Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/au
 On Windows, each ENet peer has one [desktop input worker](../rust/windows/io/src/input/worker.rs).
 Key, mouse, touch and pen events share its queue so a click stays between the same
 modifier press and release. A controller update goes straight to the controller worker.
-The desktop worker owns the state used to route a release back to the device that
+The desktop worker opens the virtual devices before processing the first queued input.
+It owns the state used to route a release back to the device that
 accepted its press. On disconnect it drains the queue and releases held controls.
 The queue can hold 256 batches. If the driver stops responding long enough to fill
 it, the producer waits for space to preserve every release. The stream timing field

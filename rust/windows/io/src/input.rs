@@ -223,6 +223,14 @@ impl Injector {
             butterpollo_input_policy::input_policy::Policy::resolve(config)?,
             &warnings,
         );
+        Ok(Self::with_policy(output, profile, policy, warnings))
+    }
+    fn with_policy(
+        output: &str,
+        profile: u16,
+        policy: butterpollo_input_policy::input_policy::Policy,
+        warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
+    ) -> Self {
         // Keyboard, relative mouse and controllers must work before the
         // stream's display exists: a controller's arrival is sent only once.
         let mut injector = Self {
@@ -268,7 +276,7 @@ impl Injector {
             touchpad_warned: None,
         };
         injector.look_up(output);
-        Ok(injector)
+        injector
     }
     pub fn set_client_controller_allowed(&mut self, allowed: bool) {
         if let Some(worker) = &mut self.desktop

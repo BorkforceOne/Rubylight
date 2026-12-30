@@ -18,24 +18,18 @@ pub(super) struct Desktop {
 
 impl Desktop {
     fn start(
-        open: impl FnOnce() -> Result<Injector> + Send + 'static,
+        open: impl FnOnce() -> Injector + Send + 'static,
         delivered: impl Fn(&[Event], Option<Instant>, Instant) + Send + 'static,
     ) -> Result<Self> {
         // Bound memory even for a wedged driver. A full queue applies backpressure
         // instead of dropping a key-up or letting a click overtake a move.
         let (send, receive) = mpsc::sync_channel(256);
-        let (started, ready) = mpsc::channel();
         std::thread::Builder::new()
             .name("desktop-input".into())
             .spawn(move || {
-                let mut device = match open() {
-                    Ok(device) => device,
-                    Err(error) => {
-                        let _ = started.send(Err(error));
-                        return;
-                    }
-                };
-                let _ = started.send(Ok(()));
+                // Commands arriving during device discovery wait in this same
+                // FIFO. No temporary injector can replay or lose a press.
+                let mut device = open();
                 #[cfg(not(test))]
                 let _priority = crate::os_helpers::InputPriority::enter();
                 loop {
@@ -74,7 +68,6 @@ impl Desktop {
                 // Drop drains held keys, buttons and contacts on the same thread
                 // and through the same routes that accepted their presses.
             })?;
-        ready.recv()??;
         Ok(Self {
             send,
             received: None,
@@ -102,10 +95,14 @@ impl Injector {
     ) -> Result<Self> {
         let mut front = Self::prepare(output, profile, config, warnings.clone())?;
         let output = output.to_owned();
-        let profile = profile.to_owned();
-        let config = config.clone();
+        let profile = gamepad_profile(profile);
+        let policy = front.input.policy.clone();
         front.desktop = Some(Desktop::start(
-            move || Self::new_options_reported(&output, &profile, &config, warnings),
+            move || {
+                let mut device = Self::with_policy(&output, profile, policy, warnings);
+                device.start_virtual_devices();
+                device
+            },
             delivered,
         )?);
         Ok(front)
@@ -214,7 +211,7 @@ mod tests {
         let (done, timing) = mpsc::channel();
         let mut peer = Injector::new("", "vhf")?;
         let worker = Desktop::start(
-            move || recording(tx),
+            move || recording(tx).unwrap(),
             move |_, received, injected| {
                 if let Some(at) = received {
                     done.send((at, injected)).unwrap();
@@ -258,6 +255,45 @@ mod tests {
                 (KEYEVENTF_KEYUP.0, -1),
                 (MOUSEEVENTF_LEFTUP.0, 0)
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn connecting_while_devices_open_queues_each_edge_once() -> Result<()> {
+        let (go, wait) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let mut peer = Injector::new("", "vhf")?;
+        peer.desktop = Some(Desktop::start(
+            move || {
+                wait.recv_timeout(Duration::from_secs(3)).unwrap();
+                recording(tx).unwrap()
+            },
+            |_, _, _| {},
+        )?);
+        peer.apply(&CTRL)?;
+        peer.apply(&CLICK)?;
+        assert!(rx.try_recv().is_err());
+        go.send(())?;
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3))?, (0, -1));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3))?,
+            (MOUSEEVENTF_LEFTDOWN.0, 0)
+        );
+        peer.apply(&Event::Keyboard {
+            key: 0xa2,
+            down: false,
+            flags: 0,
+            modifiers: 0,
+        })?;
+        peer.apply(&Event::MouseButton {
+            button: 1,
+            down: false,
+        })?;
+        drop(peer);
+        assert_eq!(
+            rx.into_iter().collect::<Vec<_>>(),
+            vec![(KEYEVENTF_KEYUP.0, -1), (MOUSEEVENTF_LEFTUP.0, 0)]
         );
         Ok(())
     }
