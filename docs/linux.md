@@ -314,7 +314,11 @@ Work opens all the same, and Rubylight's start page says why:
   Radeon 780M the kernel can report `vcn_unified_0 timeout`. A driver that crashed
   during a stream can leave the card paused on the next launch too. A codec
   check that crashes or hangs also pauses that card. You can still select
-  another card or use software encoding.
+  another card or use software encoding. If the pause prevented the startup
+  check, Rubylight checks your new choice once the host is idle.
+- If Linux gives a replacement graphics card the same device number as a
+  paused card, restart Rubylight and choose **Try again** if Home still shows
+  the pause.
 - Close any other copy of Rubylight using the same profile. When the driver responds
   again, choose **Try again** on Home. If the card stays paused, restart the PC.
   Without the console, the same retry is available through the

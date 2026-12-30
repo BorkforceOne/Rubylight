@@ -188,10 +188,14 @@ automatically. Work sessions, described below, open with software and say so.
 
 On AMD, the host checks DMA-BUF import through conversion and the VA surface wait.
 It asks VA-API for the requested encode profile, entry point and size limits without
-opening a codec. Packed ANNOUNCE checks the full coded size before PLAY. A busy
-card defers a check. A crashed or hung child pauses that card and the parent
-keeps its lease until the child exits. A stream waits up to two seconds for a
-check or closing worker on its render node. Active streams can still share it.
+opening a codec. Packed ANNOUNCE checks the full coded size on the selected
+card before PLAY. AMD queries run outside the shared probe lock. Each card
+opens its own Vulkan device independently. A busy encoder gets four checks
+with increasing delays while idle, then waits for a new launch or retry.
+A crashed or hung child pauses that card once it has received its task.
+Cancellation allows two seconds for cleanup. The parent keeps its lease
+until the child exits. A stream waits up to two seconds for a check or closing
+worker on its render node. Active streams can still share it.
 A clean first-picture failure can move that capture to shared memory on the
 same encoder. Only a confirmed buffer incompatibility affects later captures.
 Each affected stream shows a notice.
@@ -204,7 +208,8 @@ heartbeat pauses checks on that card. Another host holding the file also blocks 
 Missing storage disables the note. A live AMD stall requires two seconds of polling
 without a gap over half a second. **Try again** releases the pause once the workers
 have closed. A native driver I/O failure blocks the affected render node until
-Rubylight restarts. Home shows the pause for the selected card.
+Rubylight restarts. Home and the launch check use the selected card. If the
+pause stopped startup checks, a card change resumes them when the host is idle.
 
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform
