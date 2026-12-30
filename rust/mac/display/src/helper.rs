@@ -104,6 +104,15 @@ impl Helper {
         Ok(helper)
     }
 
+    /// Only a particular successful wait result can signal a deliberate dismissal.
+    pub(crate) fn exited_with(&mut self, code: i32) -> bool {
+        self.0
+            .as_mut()
+            .and_then(|child| child.try_wait().ok().flatten())
+            .and_then(|status| status.code())
+            == Some(code)
+    }
+
     /// Whether it ended by itself.
     pub fn ended(&mut self) -> bool {
         self.0

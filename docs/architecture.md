@@ -70,7 +70,9 @@ streams, removes their controllers and stops their input; a locked screen does n
 
 A virtual stream can cover the other screens with black AppKit panels. The helper owns every
 window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
-Captured physical displays are refused. No brightness, power or display preference is written.
+The host counts all physical displays, including captured and mirrored screens, but covers only
+active, independent screens outside the stream. A click dismisses the curtain. A monitor change
+or helper exit resets coverage and triggers a retry. The curtain leaves display preferences alone.
 
 The shared clipboard protocol enforces the paired device permissions and transfer limits.
 Before reading a pasteboard payload the Mac checks every item for private markers and checks

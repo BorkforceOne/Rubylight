@@ -3879,6 +3879,7 @@ dependencies = [
  "anyhow",
  "butterpollo-config",
  "butterpollo-media-policy",
+ "butterpollo-session",
  "dispatch2",
  "libc",
  "objc2",

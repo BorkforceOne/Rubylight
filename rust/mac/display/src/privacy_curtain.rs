@@ -1,4 +1,4 @@
-//! On a virtual stream the local displays can be covered without covering the picture.
+//! Only cover physical screens outside the stream and outside mirror sets.
 //! Only a disposable process owns the windows. Its private stdin closes if the host dies.
 
 use crate::{
@@ -7,6 +7,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::PrivacyCurtainMode;
+use butterpollo_session::privacy_curtain::Coverage;
+
+const CLICKED: i32 = 42;
 use std::{
     io::Read,
     sync::{
@@ -31,7 +34,7 @@ pub struct CurtainSpec {
 }
 
 pub struct CurtainHandle {
-    count: u32,
+    coverage: Coverage,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -45,35 +48,64 @@ impl Drop for CurtainHandle {
     }
 }
 
-fn targets(captured: u32, displays: &[(u32, bool)]) -> Result<Vec<u32>> {
-    ensure!(
-        displays.contains(&(captured, true)),
-        "Choose a separate Rubylight virtual display to hide local screens on a Mac"
-    );
-    let ids: Vec<_> = displays
-        .iter()
-        .filter_map(|&(id, virt)| (!virt).then_some(id))
-        .collect();
-    ensure!(!ids.is_empty(), "No separate local display is awake");
-    Ok(ids)
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    total: u32,
+    panels: Vec<u32>,
 }
 
-fn screens(captured: u32) -> Result<Vec<u32>> {
-    let mut ids = targets(
+fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
+    ensure!(
+        !captured.is_empty()
+            && captured
+                .iter()
+                .all(|id| displays.iter().any(|(screen, ..)| id == screen)),
+        "Stream display disconnected"
+    );
+    let mut total = 0;
+    let mut panels = Vec::new();
+    for &(id, virtual_screen, coverable) in displays {
+        if !virtual_screen {
+            total += 1;
+            if coverable && !captured.contains(&id) {
+                panels.push(id);
+            }
+        }
+    }
+    panels.sort_unstable();
+    Ok(Layout { total, panels })
+}
+
+fn screens(captured: &[u32]) -> Result<Layout> {
+    targets(
         captured,
-        &display::monitors()?
+        &display::Topology::query_all()?
+            .monitors()
             .iter()
-            .filter(|m| m.info.active)
-            .map(|m| (m.core_graphics_id(), m.is_rubylight()))
+            .map(|m| {
+                let id = m.core_graphics_id();
+                (
+                    id,
+                    m.is_rubylight(),
+                    m.info.active && !objc2_core_graphics::CGDisplayIsInMirrorSet(id),
+                )
+            })
             .collect::<Vec<_>>(),
-    )?;
-    ids.sort_unstable();
-    Ok(ids)
+    )
 }
 
 impl CurtainHandle {
-    pub fn monitors_covered(&self) -> u32 {
-        self.count
+    pub fn coverage(&self) -> Coverage {
+        let mut sample = self.coverage;
+        if self.needs_retry() {
+            sample.covered = 0;
+        }
+        sample
+    }
+    pub fn needs_retry(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(thread::JoinHandle::is_finished)
     }
     pub fn dismiss_signal(&self) -> Option<impl Fn() + Send + 'static> {
         let stop = self.stop.clone();
@@ -85,17 +117,39 @@ impl CurtainHandle {
             "Choose Black screen for the Mac privacy curtain"
         );
         let output = spec.captured_output.context("No stream display")?;
-        let captured = display::monitors()?
-            .iter()
-            .find(|m| m.matches(&output))
-            .context("Stream display disconnected")?
-            .core_graphics_id();
-        let count = screens(captured)?.len() as u32;
-        let mut helper = Helper::of_host(
+        let monitors = display::monitors()?;
+        let mut ids = output
+            .lines()
+            .map(|name| {
+                monitors
+                    .iter()
+                    .find(|m| m.matches(name.trim()))
+                    .map(display::Monitor::core_graphics_id)
+                    .context("Stream display disconnected")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let layout = screens(&ids)?;
+        let coverage = Coverage {
+            covered: layout.panels.len() as u32,
+            total: layout.total,
+        };
+        // Check the same panel set in the helper before reporting coverage. Even
+        // a host with no targets listens for a new screen until the stream ends.
+        ids.push(0);
+        ids.push(layout.total);
+        ids.extend(&layout.panels);
+        let helper = Helper::of_host(
             "--cover-mac-screens",
-            &[captured],
+            &ids,
             Instant::now() + Duration::from_secs(3),
         )?;
+        Self::watch(coverage, helper, on_emergency)
+    }
+    fn watch(
+        coverage: Coverage,
+        mut helper: Helper,
+        on_emergency: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let done = stop.clone();
         let worker = thread::Builder::new()
@@ -103,14 +157,16 @@ impl CurtainHandle {
             .spawn(move || {
                 while !done.load(Ordering::Acquire) {
                     if helper.ended() {
-                        on_emergency();
+                        if helper.exited_with(CLICKED) {
+                            on_emergency();
+                        }
                         break;
                     }
                     thread::park_timeout(Duration::from_millis(100));
                 }
             })?;
         Ok(Self {
-            count,
+            coverage,
             stop,
             worker: Some(worker),
         })
@@ -122,7 +178,7 @@ unsafe extern "C" {}
 
 /// Runs on the main thread of the display helper. A click on a black panel
 /// dismisses all of them. Never change display settings or take keyboard focus.
-pub fn cover_screens(captured: u32) -> Result<()> {
+pub fn cover_screens(args: &[u32]) -> Result<()> {
     use objc2::{
         class, msg_send,
         rc::{Retained, autoreleasepool},
@@ -134,7 +190,16 @@ pub fn cover_screens(captured: u32) -> Result<()> {
         let _ = std::io::stdin().read(&mut [0]);
         std::process::exit(0)
     });
+    let split = args
+        .iter()
+        .position(|id| *id == 0)
+        .context("Missing curtain layout")?;
+    let captured = &args[..split];
     let local = screens(captured)?;
+    ensure!(
+        args.get(split + 1) == Some(&local.total) && local.panels == args[split + 2..],
+        "Local display layout changed"
+    );
     // SAFETY: All AppKit messages run on this process's main thread. The array
     // retains its screens and the panels live until this process exits.
     unsafe {
@@ -148,7 +213,7 @@ pub fn cover_screens(captured: u32) -> Result<()> {
             let number: Retained<AnyObject> =
                 msg_send![&*desc,objectForKey:ns_string!("NSScreenNumber")];
             let id: u32 = msg_send![&*number, unsignedIntValue];
-            if !local.contains(&id) {
+            if !local.panels.contains(&id) {
                 continue;
             }
             let bounds: NSRect = msg_send![&*screen, frame];
@@ -165,7 +230,10 @@ pub fn cover_screens(captured: u32) -> Result<()> {
             ensure!(visible, "A local screen could not be covered");
             panels.push((panel, screen));
         }
-        ensure!(panels.len() == local.len(), "Local display layout changed");
+        ensure!(
+            panels.len() == local.panels.len(),
+            "Local display layout changed"
+        );
         helper::answer(Ok(()))?;
         let mut next = Instant::now();
         loop {
@@ -182,7 +250,7 @@ pub fn cover_screens(captured: u32) -> Result<()> {
                 false
             });
             if clicked {
-                return Ok(());
+                std::process::exit(CLICKED);
             }
             if Instant::now() >= next {
                 if screens(captured)? != local {
@@ -202,10 +270,79 @@ pub fn cover_screens(captured: u32) -> Result<()> {
 }
 
 #[test]
-fn curtain_never_covers_a_stream_display_or_another_virtual_desktop() {
-    let screens = [(1, false), (2, true), (3, false), (4, true)];
-    assert_eq!(targets(2, &screens).unwrap(), [1, 3]);
-    assert!(targets(1, &screens).is_err());
-    assert!(targets(5, &screens).is_err());
-    assert!(targets(2, &[(2, true)]).is_err());
+fn captured_physical_screens_count_but_are_never_covered() {
+    let screens = [
+        (1, false, true),
+        (2, true, true),
+        (3, false, true),
+        (4, true, true),
+    ];
+    assert_eq!(
+        targets(&[2, 4], &screens).unwrap(),
+        Layout {
+            total: 2,
+            panels: vec![1, 3]
+        }
+    );
+    assert_eq!(
+        targets(&[1, 2], &screens).unwrap(),
+        Layout {
+            total: 2,
+            panels: vec![3]
+        }
+    );
+    assert_eq!(
+        targets(&[1, 3], &screens).unwrap(),
+        Layout {
+            total: 2,
+            panels: vec![]
+        }
+    );
+    assert_eq!(targets(&[2], &[(2, true, true)]).unwrap().total, 0);
+    assert_eq!(
+        targets(&[2], &[(2, true, true), (1, false, false)]).unwrap(),
+        Layout {
+            total: 1,
+            panels: vec![]
+        }
+    );
+    assert!(targets(&[5], &screens).is_err());
+    assert!(targets(&[], &screens).is_err());
+}
+
+#[test]
+fn only_a_deliberate_click_dismisses_the_curtain() {
+    for (script, click) in [
+        ("echo done; exit 42", true),
+        ("echo done; exit 0", false),
+        ("echo done; exit 1", false),
+        ("echo done; kill -KILL $$", false),
+    ] {
+        let budget = Duration::from_secs(5);
+        let helper = helper::script(script, budget).unwrap();
+        let dismissed = Arc::new(AtomicBool::new(false));
+        let flag = dismissed.clone();
+        let handle = CurtainHandle::watch(
+            Coverage {
+                covered: 1,
+                total: 2,
+            },
+            helper,
+            move || flag.store(true, Ordering::Release),
+        )
+        .unwrap();
+        let deadline = Instant::now() + budget;
+        while !handle.needs_retry() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            handle.coverage(),
+            Coverage {
+                covered: 0,
+                total: 2
+            }
+        );
+        assert_eq!(dismissed.load(Ordering::Acquire), click);
+    }
 }
