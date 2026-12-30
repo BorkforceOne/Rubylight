@@ -2,6 +2,8 @@
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated Balanced timing in Nightjar's `MediaCodecVsyncPacer.java`, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0.
 
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated Android performance hints in Nightjar's video path from [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors and [MoreOrLessSoftware's Vulkan renderer](https://github.com/MoreOrLessSoftware/moonlight-android), both GPL-3.0. [NOTICE](../NOTICE) lists the files.
+
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated Android stream startup and timing file writes in Nightjar's [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) code by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated heat handling in the Nightjar streaming activity and video paths based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors and [joemossjr16's PyroWave renderer](https://github.com/joemossjr16/artemis-android-pyrowave), both GPL-3.0. [NOTICE](../NOTICE) lists the files.

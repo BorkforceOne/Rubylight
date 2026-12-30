@@ -1003,11 +1003,28 @@ fn launch_process(
         .spawn()
         .map_err(|err| format!("failed to launch '{}': {err}", exe.display()))?;
     let pid = child.id();
+    #[cfg(unix)]
+    wait_for_exec(pid);
     let resolved = query_process_identity(pid)
         .map(|id| id.exe_path)
         .or_else(|| std::fs::canonicalize(exe).ok())
         .unwrap_or_else(|| exe.to_path_buf());
     Ok((child, resolved))
+}
+
+/// `spawn` can return while the child is still a copy of this process. Its path would then be
+/// noted as the child's, and the child refused as somebody else's later. Waits at most 1 s.
+#[cfg(unix)]
+fn wait_for_exec(pid: u32) {
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    for _ in 0..500 {
+        if query_process_identity(pid).is_none_or(|id| id.exe_path != own) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 fn has_cli_flag(args: &[String], names: &[&str]) -> bool {
@@ -2492,6 +2509,7 @@ mod tests {
             .spawn()
             .expect("spawn sleep");
         let pid = child.id();
+        wait_for_exec(pid);
         let identity = query_process_identity(pid).expect("sleep process identity");
         let dir = tempfile::tempdir().expect("tempdir");
         let profile = dir.path().join("profile");
@@ -2560,6 +2578,7 @@ mod tests {
             .spawn()
             .expect("spawn sleep");
         let pid = child.id();
+        wait_for_exec(pid);
         let identity = query_process_identity(pid).expect("sleep process identity");
         let sleep_name = identity.exe_path.file_name().expect("sleep basename");
 
