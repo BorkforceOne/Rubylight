@@ -6,11 +6,14 @@ usage: stream.py HOST_EXE CLIENT_EXE [--codec h264] [--mode 1920x1080x60] [--sec
 CLIENT_EXE is nightjar-cli, built from client/protocol with `--features ffmpeg`. It wakes the Mac's screen. The Mac
 has to be unlocked, and the program this runs from (a terminal) needs Screen Recording. A window that changes with
 every refresh (motion.m) keeps the pictures coming; the host's own settings and other running hosts stay untouched.
+
+With --slot PATH the launcher holds its lock for the whole test, stages the build and opens the signed app.
+The app itself must have Screen Recording permission. The launcher prints "pid N" and waits for it to exit.
 """
-import argparse, os, pathlib, re, subprocess, sys, tempfile, time
+import argparse, os, pathlib, re, signal, subprocess, sys, tempfile, time
 import requests, urllib3
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from start import ROOT, start, stop, write_profile  # noqa: E402
+from start import ROOT, start, stop, wait_ready, write_profile  # noqa: E402
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
@@ -20,13 +23,57 @@ def cpu(pid):
     return sum(p * 60 ** i for i, p in enumerate(reversed(parts)))
 
 
+class SlotHost:
+    """The launcher waits for the app, but only the app may be signalled."""
+    def __init__(self, launcher, profile, log):
+        self.launcher = subprocess.Popen(
+            [launcher, 'run', '180', log.name, '--config-dir', str(profile), '--bind', '127.0.0.1', '--no-tray'],
+            stdout=subprocess.PIPE, text=True)
+        line = self.launcher.stdout.readline().strip()
+        match = re.fullmatch(r'pid ([1-9]\d*)', line)
+        if not match:
+            raise RuntimeError(f'launcher did not report a host pid: {line!r}')
+        self.pid = int(match[1])
+        self.profile = profile
+        if not self.owns_profile():
+            raise RuntimeError('launcher reported a process outside this test profile')
+
+    def owns_profile(self):
+        command = subprocess.run(['ps', '-ww', '-p', str(self.pid), '-o', 'command='],
+                                 capture_output=True, text=True, check=False)
+        return command.returncode == 0 and f'--config-dir {self.profile} ' in command.stdout
+
+    def send_signal(self, sig):
+        if self.owns_profile():
+            os.kill(self.pid, sig)
+
+    def kill(self):
+        self.send_signal(signal.SIGKILL)
+
+    def poll(self):
+        return self.launcher.poll()
+
+    @property
+    def returncode(self):
+        return self.launcher.returncode
+
+    def wait(self, timeout=None):
+        return self.launcher.wait(timeout)
+
+
 def main():
     p = argparse.ArgumentParser(); p.add_argument('exe'); p.add_argument('client')
     p.add_argument('--codec', action='append'); p.add_argument('--mode', action='append'); p.add_argument('--config', action='append', default=[])
     p.add_argument('--seconds', type=int, default=10); p.add_argument('--bitrate', type=int, default=30000)
     p.add_argument('--port', type=int, default=42689); p.add_argument('--min-fps-share', type=float, default=.9)
     p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
+    p.add_argument('--slot', type=pathlib.Path, help='signed app launcher with lock, stage and run commands')
     a = p.parse_args(); failed = 0
+    if a.slot:
+        # lockf may fork. Pass the marker through env to the child, never to the invoking shell.
+        if os.environ.pop('RUBYLIGHT_STREAM_LOCK', None) != 'held':
+            os.execv(a.slot, [str(a.slot), 'lock', '/usr/bin/env', 'RUBYLIGHT_STREAM_LOCK=held',
+                              sys.executable, *sys.argv])
     # The lock screen covers the moving window and stutters once a second.
     if b'CGSSessionScreenIsLocked' in subprocess.check_output(['ioreg', '-n', 'Root', '-d1', '-a']): sys.exit('unlock the Mac first')
     work = a.keep or pathlib.Path(tempfile.mkdtemp(prefix='rl-stream-')); work.mkdir(parents=True, exist_ok=True); work = work.resolve()
@@ -36,7 +83,13 @@ def main():
     with (profile / 'sunshine.conf').open('a') as conf: conf.writelines(line.replace('=', ' = ', 1) + '\n' for line in a.config)
     log = work / 'host.log'; print('logs in', work, flush=True)
     with log.open('w') as out:
-        host, took = start(str(pathlib.Path(a.exe).resolve(strict=True)), profile, a.port, out)
+        exe = pathlib.Path(a.exe).resolve(strict=True)
+        if a.slot:
+            subprocess.run([a.slot, 'stage', exe, ROOT / 'rust/web/dist'], check=True)
+            began = time.monotonic()
+            host, took = wait_ready(SlotHost(a.slot, profile, out), a.port, began)
+        else:
+            host, took = start(exe, profile, a.port, out)
         moving = None
         try:
             moving = subprocess.Popen([str(motion)])
