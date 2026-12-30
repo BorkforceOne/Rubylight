@@ -372,6 +372,111 @@ pub(crate) fn move_window(candidate: &Candidate, to: Rect) -> bool {
     }
 }
 
+/// Visible game windows just before their monitor leaves. A later input
+/// anywhere on this desktop gives the person at the PC the final say.
+pub struct Displaced {
+    input: u32,
+    windows: BTreeMap<(isize, u32), (Rect, Rect)>,
+}
+
+impl Displaced {
+    pub fn capture(pids: &BTreeSet<u32>, source: Rect) -> Option<Self> {
+        let input = crate::wake::last_input_tick().ok()?;
+        let windows: BTreeMap<_, _> = windows_of(pids)
+            .into_iter()
+            .filter(|c| c.monitor == source)
+            .map(|c| ((c.window.0 as isize, c.pid), (c.rect, c.monitor)))
+            .collect();
+        (!windows.is_empty()).then_some(Self { input, windows })
+    }
+
+    pub fn restore(self, pids: &BTreeSet<u32>, target: Rect) {
+        for ((handle, pid), (rect, monitor)) in self.windows {
+            if !pids.contains(&pid) || crate::wake::last_input_tick().ok() != Some(self.input) {
+                continue;
+            }
+            let window = HWND(handle as _);
+            // SAFETY: recheck the saved window's process before any change.
+            // These queries and the asynchronous restore do not wait on a game.
+            let minimized = unsafe {
+                let mut owner = 0;
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner != pid || !IsWindowVisible(window).as_bool() {
+                    continue;
+                }
+                IsIconic(window).as_bool()
+            };
+            let mut now = RECT::default();
+            // SAFETY: the output is a live RECT and a stale window fails.
+            if unsafe { GetWindowRect(window, &mut now) }.is_err() {
+                continue;
+            }
+            let current = rect_of(now);
+            if !minimized && placement(current, monitor, target).is_none() {
+                continue;
+            }
+            // An exclusive game may have minimised on output loss. Restore
+            // without activation, then queue placement on the same thread.
+            // Use the pre-loss size, never the iconic window's tiny rectangle.
+            let candidate = Candidate {
+                window,
+                pid,
+                rect,
+                monitor,
+                maximized: minimized,
+            };
+            let to = destination(rect, monitor, target);
+            if move_window(&candidate, to) {
+                tracing::info!("returned a game window to the resumed virtual display");
+            }
+        }
+    }
+}
+
+fn destination(rect: Rect, source: Rect, target: Rect) -> Rect {
+    if rect.width >= source.width - 16 && rect.height >= source.height - 16 {
+        return target;
+    }
+    let width = rect.width.min(target.width);
+    let height = rect.height.min(target.height);
+    Rect {
+        x: target.x + (rect.x - source.x).clamp(0, target.width - width),
+        y: target.y + (rect.y - source.y).clamp(0, target.height - height),
+        width,
+        height,
+    }
+}
+
+#[test]
+fn resume_preserves_window_offsets_and_fullscreen_across_monitor_changes() {
+    let source = Rect {
+        x: 0,
+        y: 0,
+        width: 2400,
+        height: 1080,
+    };
+    let target = Rect {
+        x: -1920,
+        width: 1920,
+        ..source
+    };
+    assert_eq!(destination(source, source, target), target);
+    let window = Rect {
+        x: 300,
+        y: 40,
+        width: 800,
+        height: 600,
+    };
+    assert_eq!(
+        destination(window, source, target),
+        Rect { x: -1620, ..window }
+    );
+    assert_eq!(
+        destination(Rect { x: 1500, ..window }, source, target).x,
+        -800
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

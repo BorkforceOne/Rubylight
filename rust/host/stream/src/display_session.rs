@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 mod apply;
 mod baseline;
+#[cfg(windows)]
+mod game_windows;
 pub mod launch_monitor;
 mod lifecycle;
 mod mode_report;

@@ -115,6 +115,8 @@ pub struct RunningApp {
     /// The PC's monitor its owner streams or streamed last, which is the one its guests see. None
     /// on a virtual display, or before a stream showed it.
     pub monitor: Option<crate::display_session::PlayersMonitor>,
+    #[cfg(windows)]
+    pub(crate) displaced: Option<(String, butterpollo_win_io::window_placement::Displaced)>,
     pub generation: String,
     pub background: bool,
     undo: Vec<PrepCommand>,
@@ -430,6 +432,8 @@ impl RunningApp {
                 .unwrap_or_default(),
             display: None,
             monitor: None,
+            #[cfg(windows)]
+            displaced: None,
             generation: uuid::Uuid::new_v4().to_string(),
             background: false,
             undo: vec![],
