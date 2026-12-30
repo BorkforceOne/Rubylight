@@ -265,7 +265,8 @@ impl Item for PrivacyCurtainItem {
                 .for_setting(self.key()));
             }
         };
-        h.privacy_curtain.set_mode(mode, &h.directory);
+        h.privacy_curtain
+            .set_mode_for(Some(&s.launch.id), mode, &h.directory);
         tracing::info!(
             client = %client.name,
             mode = ?mode,
