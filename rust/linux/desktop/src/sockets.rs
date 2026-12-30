@@ -3,7 +3,7 @@
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
     io,
-    os::unix::net::UnixStream,
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::{Path, PathBuf},
 };
 
@@ -13,7 +13,7 @@ fn open(path: &Path) -> io::Result<UnixStream> {
     socket.set_nonblocking(true)?;
     socket.connect(&SockAddr::unix(path)?)?;
     socket.set_nonblocking(false)?;
-    Ok(socket.into())
+    Ok(OwnedFd::from(socket).into())
 }
 
 /// Never guess between two live sessions, or redirect when the chosen socket
