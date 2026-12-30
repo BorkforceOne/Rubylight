@@ -2,10 +2,82 @@
 use super::handle::Handle;
 use butterpollo_session::quick_suspend::{self, Resumed};
 
-/// Nobody has measured yet how a Mac keeps a paused game beside a second one, so it is not
-/// offered: a missing measurement is never a yes.
+/// Estimate how much a second game can use without swapping. Darwin counts speculative
+/// pages as both free and file-backed. Bound the remaining file cache by inactive pages,
+/// since active files may be in the first game's working set.
+fn usable_pages(
+    free: u32,
+    speculative: u32,
+    files: u32,
+    inactive: u32,
+    pressure: i32,
+) -> Option<u64> {
+    match pressure {
+        1 => Some(u64::from(free) + u64::from(inactive.min(files.saturating_sub(speculative)))),
+        2 | 4 => Some(0), // warning or critical
+        _ => None,
+    }
+}
+
 pub fn available_memory() -> Option<u64> {
-    None
+    unsafe extern "C" {
+        static mach_task_self_: libc::mach_port_t;
+        fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> i32;
+    }
+    let mut pressure = 0i32;
+    let mut size = size_of_val(&pressure);
+    // SAFETY: the two output buffers have the supplied sizes. The host send right
+    // is released once, including on failure. Only fields returned by the OS are read.
+    unsafe {
+        if libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            std::ptr::from_mut(&mut pressure).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        ) != 0
+            || size != size_of_val(&pressure)
+        {
+            return None;
+        }
+        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+        let host = libc::mach_host_self();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        let result = libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            std::ptr::from_mut(&mut stats).cast(),
+            &mut count,
+        );
+        mach_port_deallocate(mach_task_self_, host);
+        if result != 0
+            || (count as usize) * size_of::<libc::integer_t>()
+                < std::mem::offset_of!(libc::vm_statistics64, internal_page_count)
+        {
+            return None;
+        }
+        let bytes = u64::try_from(libc::sysconf(libc::_SC_PAGESIZE))
+            .ok()
+            .filter(|n| *n > 0)?;
+        usable_pages(
+            stats.free_count,
+            stats.speculative_count,
+            stats.external_page_count,
+            stats.inactive_count,
+            pressure,
+        )?
+        .checked_mul(bytes)
+    }
+}
+
+#[test]
+fn memory_headroom_respects_pressure_and_overlapping_counts() {
+    assert_eq!(usable_pages(50, 20, 90, 100, 1), Some(120));
+    assert_eq!(usable_pages(50, 20, 90, 30, 1), Some(80));
+    assert_eq!(usable_pages(50, 20, 90, 100, 2), Some(0));
+    assert_eq!(usable_pages(50, 20, 90, 100, 4), Some(0));
+    assert_eq!(usable_pages(50, 20, 90, 100, 0), None);
+    assert!(available_memory().is_some());
 }
 
 /// Why a process could not be suspended.
