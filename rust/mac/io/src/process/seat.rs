@@ -134,6 +134,9 @@ impl SeatWatch {
     }
 }
 
+/// Ten seconds of the 500 ms looks that [`SeatWatch::start`] takes.
+const LOOKS_AFTER_CHANGE: u32 = 20;
+
 fn watch(
     events: &mpsc::Receiver<Event>,
     subscribed: bool,
@@ -143,21 +146,22 @@ fn watch(
 ) {
     let active = || login().is_some_and(|session| session.on_console);
     let mut was_active = active();
-    // Console ownership and the WindowServer session dictionary can change in
-    // either order. Confirm once after each notification, then sleep indefinitely.
-    let mut confirm = false;
+    // Console ownership and the WindowServer session dictionary can change in either
+    // order, the latter late behind the switch animation or on a busy Mac. Look again
+    // for a while after each notification, then sleep indefinitely.
+    let mut looks = 0;
     loop {
-        let event = if subscribed && !confirm {
+        let event = if subscribed && looks == 0 {
             events
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         } else {
             events.recv_timeout(every)
         };
-        confirm = match event {
+        looks = match event {
             Ok(Event::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-            Ok(Event::Changed) => true,
-            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Ok(Event::Changed) => LOOKS_AFTER_CHANGE,
+            Err(mpsc::RecvTimeoutError::Timeout) => looks.saturating_sub(1),
         };
         let now_active = active();
         if was_active && !now_active {
@@ -252,6 +256,41 @@ mod tests {
         sender.send(Event::Changed).unwrap();
         assert!(next());
         assert!(next());
+        assert!(exits.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_session_that_changes_long_after_its_notification_is_told_once() {
+        // Six looks are three seconds of the real watch.
+        const LATE: u32 = 6;
+        let (sender, events) = mpsc::channel();
+        let (seen, reads) = mpsc::channel();
+        let (left, exits) = mpsc::channel();
+        let count = std::cell::Cell::new(0);
+        let worker = std::thread::spawn(move || {
+            watch(
+                &events,
+                true,
+                Duration::from_millis(5),
+                || {
+                    count.set(count.get() + 1);
+                    seen.send(()).unwrap();
+                    Some(Login {
+                        on_console: count.get() <= 2 + LATE,
+                        locked: false,
+                    })
+                },
+                || left.send(()).unwrap(),
+            )
+        });
+        let _watch = SeatWatch(sender.clone(), Some(worker));
+        sender.send(Event::Changed).unwrap();
+        // At the start, at the notification and for ten seconds after it. Then it sleeps.
+        for _ in 0..2 + LOOKS_AFTER_CHANGE {
+            reads.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        assert!(reads.recv_timeout(Duration::from_millis(120)).is_err());
+        assert!(exits.try_recv().is_ok());
         assert!(exits.try_recv().is_err());
     }
 
