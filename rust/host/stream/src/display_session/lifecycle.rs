@@ -322,6 +322,10 @@ impl Ready {
                         };
                     if let Some(to) = taken {
                         let followed = prepared.follow_shape(to);
+                        if let Ok(Some(shown)) = followed {
+                            let (width, height, ..) = prepared.mode;
+                            screen_changes.slot.turned((width, height), shown);
+                        }
                         prepared.mode_report.followed(&followed);
                     }
                     let has_armed_work = prepared.needs_heartbeat(active);
@@ -724,7 +728,7 @@ impl Ready {
             )
     }
 
-    /// The mode the display was prepared for, at the size a screen change left it.
+    /// The mode the display was prepared for, at the size a screen change or a turn left it.
     fn held_mode(&self) -> (u32, u32, u32, bool, bool) {
         let (width, height) = self.screens.size().unwrap_or((self.mode.0, self.mode.1));
         (width, height, self.mode.2, self.mode.3, self.mode.4)

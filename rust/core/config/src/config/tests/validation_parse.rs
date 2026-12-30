@@ -305,8 +305,6 @@ fn amd_gpu_priority_setting_is_kept_and_overridable() {
     }
 }
 
-/// On by default on every GPU make, as before the setting existed (#315). One value for the
-/// host: streams share a capture and its device.
 #[test]
 fn linux_choices_are_automatic_until_saved_and_refuse_other_words() {
     for (key, choices) in [
@@ -324,6 +322,8 @@ fn linux_choices_are_automatic_until_saved_and_refuse_other_words() {
     }
 }
 
+/// On by default on every GPU make, as before the setting existed (#315). One value for the
+/// host: streams share a capture and its device.
 #[test]
 fn capture_gpu_priority_setting_is_kept_and_on_by_default() {
     let source = include_str!("../../../../../windows/graphics/src/gpu_priority.rs");
