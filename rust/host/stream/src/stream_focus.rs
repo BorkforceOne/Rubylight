@@ -28,7 +28,7 @@ pub(crate) struct Focus {
     start: Option<Start>,
     noted: bool,
     /// The graphics card and driver of the current encoder.
-    gpu: Gpu,
+    pub(crate) gpu: Gpu,
     /// The current encoder was made for focus.
     made_for_it: bool,
 }

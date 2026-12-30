@@ -1100,6 +1100,7 @@ impl SessionThread<'_> {
                 );
             }
         }
+        crate::state::measurement::ended(h, s, &focus.gpu, backend, &runtime_config);
         Ok(())
     }
 }
