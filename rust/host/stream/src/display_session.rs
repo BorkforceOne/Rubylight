@@ -83,6 +83,8 @@ pub struct Prepared {
     /// this display was prepared, so resume checks detect SDR<->HDR shifts (e.g. RTX HDR).
     display_hdr: Option<bool>,
     client_display: Option<HostDisplay>,
+    /// What else its launch asked of the display ([`lifecycle::display_options`]).
+    launch_options: crate::nvhttp::Args,
     virtual_layout: Option<String>,
     /// The device whose stream this is, when it keeps a layout the user chose
     /// during the stream: a stream on its own virtual display whose client did
@@ -162,6 +164,7 @@ impl Prepared {
             mode,
             display_hdr,
             client_display: None,
+            launch_options: Default::default(),
             virtual_layout: None,
             layout_owner: None,
             inherited_layout: None,

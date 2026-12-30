@@ -165,6 +165,7 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
             false,
         ),
         client_display: None,
+        launch_options: Default::default(),
         virtual_layout: Some("extended".into()),
         layout_owner: None,
         inherited_layout: Some("extended".into()),

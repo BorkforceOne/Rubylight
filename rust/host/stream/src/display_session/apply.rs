@@ -752,6 +752,7 @@ impl Prepared {
                 in_force,
             ),
             client_display,
+            launch_options: super::lifecycle::display_options(launch),
             virtual_layout: virtual_layout.then(|| layout.selection.to_owned()),
             inherited_layout: virtual_layout
                 .then(|| inherited_layout(config, app.as_ref()).to_owned()),
