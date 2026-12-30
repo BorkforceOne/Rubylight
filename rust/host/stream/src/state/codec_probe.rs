@@ -191,7 +191,9 @@ fn native_444_refusal(backend: &str, codec: u8) -> Option<&'static str> {
         }
         "nvenc" => butterpollo_media_policy::nvenc::sdk_444_refusal(codec),
         "qsv" => Some("Intel Quick Sync encodes 4:2:0 only; PyroWave can stream 4:4:4"),
-        "videotoolbox" => Some("This Mac streams 4:2:0 only"),
+        #[cfg(target_os = "macos")]
+        "videotoolbox" if codec == 1 => None,
+        "videotoolbox" => Some("Choose HEVC for 4:4:4 on a Mac"),
         _ => Some(butterpollo_media_policy::codec_support::AMF_NATIVE_444),
     }
 }
@@ -691,10 +693,6 @@ impl Host {
                 crate::win_bridge::GPU_STOPPED
             );
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
-            // The Mac host streams SDR only. Its encoder's refusal would read as a missing codec.
-            if cfg!(target_os = "macos") && hdr {
-                continue;
-            }
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
             if matches!(codec, 1 | 2) && mode == 1 {
                 outcomes.push((probed, Outcome::Disabled));
@@ -1182,6 +1180,11 @@ mod tests {
         assert!(!qsv.contains("NVIDIA"), "{qsv}");
         #[cfg(target_os = "linux")]
         assert_eq!(native_444_refusal("software", 0), None);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(native_444_refusal("videotoolbox", 1), None);
+            assert!(native_444_refusal("videotoolbox", 0).is_some());
+        }
         assert_eq!(native_444_refusal("nvenc", 0), None);
         assert!(native_444_refusal("nvenc", 2).unwrap().contains("NVENC"));
         assert!(native_444_refusal("amf", 0).unwrap().contains("AMD"));

@@ -222,9 +222,10 @@ fn formats_the_mac_has_no_encoder_for_are_refused_in_words() {
     for change in [
         (|c| c.codec = 2) as fn(&mut Negotiated),
         |c| c.codec = 3,
-        |c| c.hdr = true,
-        |c| c.sdr_10bit = true,
-        |c| c.yuv444 = true,
+        |c| (c.codec, c.hdr) = (0, true),
+        |c| (c.codec, c.sdr_10bit) = (0, true),
+        |c| (c.codec, c.yuv444) = (0, true),
+        |c| c.chroma_packing = 1,
         |c| c.csc_mode = 4,
     ] {
         let error = plan(change).unwrap_err();
@@ -318,5 +319,58 @@ fn throughput_only_applies_to_the_measured_chip_and_codec() {
         let encoder = Encoder::new_gpu(&stream(codec, 640, 480), &image).unwrap();
         assert_eq!(encoder.capability(name), measured);
         assert_eq!(encoder.capability("Av1CapMaxThroughput"), None);
+    }
+}
+
+#[test]
+fn hevc_profiles_round_trip_colour_and_signal_the_requested_depth() {
+    let _alone = alone();
+    let image = upload(&bars(640, 368));
+    for (ten_bit, yuv444, hdr) in [
+        (true, false, false),
+        (true, false, true),
+        (false, true, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        for full in [false, true] {
+            let config = Negotiated {
+                sdr_10bit: ten_bit && !hdr,
+                yuv444,
+                hdr,
+                csc_mode: 2 + u8::from(full),
+                ..stream(1, 640, 368)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+            let out = encode(&mut encoder, &image, true);
+            let bytes = &out[0].bytes;
+            let sps = nal::units(bytes).find_map(nal::hevc_sps).unwrap();
+            assert_eq!(sps.chroma_format_idc, if yuv444 { 3 } else { 1 });
+            assert_eq!(
+                (sps.bit_depth_luma, sps.bit_depth_chroma),
+                (config.bit_depth(), config.bit_depth())
+            );
+            assert_eq!(sps.colour.full_range, full);
+            assert_eq!(
+                sps.colour.description,
+                Some(if hdr { (9, 16, 9) } else { (1, 1, 1) })
+            );
+            use butterpollo_media_policy::hdr_static_sei::{
+                HEVC_SEI_MASTERING_DISPLAY, hevc_has_prefix_sei,
+            };
+            assert_eq!(hevc_has_prefix_sei(bytes, HEVC_SEI_MASTERING_DISPLAY), hdr);
+            let picture = Decoder::default().decode(1, full, bytes);
+            for (bar, colour) in BARS.into_iter().enumerate() {
+                let got = picture.at(bar * 80 + 40, 180);
+                for (got, want) in got.into_iter().zip(expected(colour, config.csc_mode)) {
+                    if !hdr {
+                        assert!(
+                            (f64::from(got) - want).abs() <= 3.,
+                            "{ten_bit} {yuv444} {full} {colour:?}: {got} vs {want}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

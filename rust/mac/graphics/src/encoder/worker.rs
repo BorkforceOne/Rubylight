@@ -35,6 +35,7 @@ const STREAMING_KEYFRAME: f64 = 14.;
 
 pub(super) struct Job {
     pub image: GpuImage,
+    pub metadata: Option<butterpollo_media_policy::hdr::Metadata>,
     pub idr: bool,
     pub kbps: u32,
     /// The most bytes the host wants a picture to take.
@@ -290,13 +291,23 @@ impl Shared {
 /// What of a job its output needs, once the captured picture is given back.
 #[derive(Clone, Copy)]
 struct Asked {
+    metadata: Option<butterpollo_media_policy::hdr::Metadata>,
     submitted: Instant,
     presentation: Instant,
     cap: Option<u64>,
 }
 
 impl Asked {
-    fn output(self, picture: Picture, reencoded: bool, shared: &Shared) -> Encoded {
+    fn output(self, mut picture: Picture, reencoded: bool, shared: &Shared) -> Encoded {
+        if picture.keyframe
+            && let Some(metadata) = self.metadata
+        {
+            butterpollo_media_policy::hdr_static_sei::ensure_static_hdr_metadata(
+                butterpollo_media_policy::hdr_dynamic::Codec::Hevc,
+                &mut picture.bytes,
+                &metadata,
+            );
+        }
         if picture.keyframe && self.cap.is_some_and(|cap| picture.bytes.len() as u64 > cap) {
             shared.keyframes_over_cap.fetch_add(1, Ordering::Relaxed);
         }
@@ -363,6 +374,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                 }
             };
             let asked = Asked {
+                metadata: job.metadata,
                 submitted: job.submitted,
                 presentation: job.image.captured,
                 cap: job.cap,

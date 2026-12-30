@@ -27,7 +27,8 @@ use objc2_video_toolbox::{
     kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_ReferenceBufferCount,
     kVTCompressionPropertyKey_TransferFunction, kVTCompressionPropertyKey_YCbCrMatrix,
     kVTEncodeFrameOptionKey_ForceKeyFrame, kVTProfileLevel_H264_High_AutoLevel,
-    kVTProfileLevel_HEVC_Main_AutoLevel, kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
+    kVTProfileLevel_HEVC_Main_AutoLevel, kVTProfileLevel_HEVC_Main10_AutoLevel,
+    kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
     kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
 };
 use std::{
@@ -138,10 +139,21 @@ impl Session {
                 kVTCompressionPropertyKey_AllowFrameReordering,
                 CFBoolean::new(false),
             )?;
+            // The real-time encoder publishes these profile names at runtime.
+            let profile;
             self.set(
                 kVTCompressionPropertyKey_ProfileLevel,
                 match plan.codec {
                     Codec::H264 => kVTProfileLevel_H264_High_AutoLevel,
+                    Codec::Hevc if plan.yuv444 => {
+                        profile = CFString::from_str(if plan.ten_bit {
+                            "HEVC_Main44410_AutoLevel"
+                        } else {
+                            "HEVC_Main444_AutoLevel"
+                        });
+                        &profile
+                    }
+                    Codec::Hevc if plan.ten_bit => kVTProfileLevel_HEVC_Main10_AutoLevel,
                     Codec::Hevc => kVTProfileLevel_HEVC_Main_AutoLevel,
                 },
             )?;

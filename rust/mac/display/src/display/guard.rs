@@ -46,8 +46,8 @@ impl Guard {
         physical_refresh: Option<Rate>,
         options: &VirtualOptions,
     ) -> Result<Self> {
-        if hdr == Some(true) {
-            bail!("HDR switching isn't available on macOS yet");
+        if virtual_mode && hdr == Some(true) {
+            bail!("Choose a physical HDR display or turn off HDR on the device.");
         }
         if virtual_mode {
             let (display, view, attached_existing) =
@@ -85,11 +85,11 @@ impl Guard {
     }
 
     pub fn switch_hdr(&mut self, requested: Option<bool>) -> Result<bool> {
-        if self.hdr == requested || requested != Some(true) {
+        if self.virtual_display.is_none() || requested != Some(true) {
             self.hdr = requested;
             return Ok(true);
         }
-        bail!("HDR switching isn't available on macOS yet")
+        bail!("Choose a physical HDR display or turn off HDR on the device.")
     }
 
     pub fn rotate(&mut self, degrees: u16) -> Result<()> {

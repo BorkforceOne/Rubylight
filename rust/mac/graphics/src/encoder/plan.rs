@@ -57,6 +57,7 @@ const LEVEL_4_2: f64 = 522_240.;
 pub(super) enum Matrix {
     Bt601,
     Bt709,
+    Pq,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub(super) struct Plan {
     pub rate_millihz: u32,
     pub kbps: u32,
     pub matrix: Matrix,
+    pub ten_bit: bool,
+    pub yuv444: bool,
     pub full_range: bool,
     /// The most pictures the client keeps to refer to; 0 when it set no limit.
     pub references: u32,
@@ -100,23 +103,22 @@ impl Plan {
                 "The encoder setting asks for {named}, but a Mac encodes with VideoToolbox. Set the encoder to Automatic."
             );
         }
-        if stream.hdr {
-            return refuse("HDR video isn't available on macOS. Turn HDR off on the device.");
+        if stream.chroma_packing != 0 {
+            return refuse("Choose native 4:4:4 instead of packed colour on the device.");
         }
-        if stream.sdr_10bit {
-            return refuse(
-                "10-bit video isn't available on macOS. Choose 8-bit colour on the device.",
-            );
+        if codec == Codec::H264 && (stream.ten_bit() || stream.yuv444) {
+            return refuse("Choose HEVC for 10-bit or 4:4:4 video on a Mac.");
         }
-        if stream.yuv444 || stream.chroma_packing != 0 {
-            return refuse("4:4:4 video isn't available on macOS. Turn it off on the device.");
+        if stream.hlg() {
+            return refuse("Choose HDR10 on the device for a Mac host.");
         }
         let matrix = match stream.color_matrix() {
             0 => Matrix::Bt601,
             1 => Matrix::Bt709,
+            2 if stream.hdr => Matrix::Pq,
             _ => {
                 return refuse(
-                    "Wide colour (BT.2020) isn't available on macOS. Choose standard colour on the device.",
+                    "BT.2020 requires HDR10 on a Mac. Choose standard colour on the device.",
                 );
             }
         };
@@ -140,12 +142,16 @@ impl Plan {
             rate_millihz,
             kbps: stream.bitrate_kbps.max(1),
             matrix,
+            ten_bit: stream.ten_bit(),
+            yuv444: stream.yuv444,
             full_range: stream.full_range(),
             references: stream.references,
             // With one picture in flight the M5 misses 1080p120 deadlines.
             // At low rates the same control discards up to three pictures
             // after each keyframe, even when submitted on time.
-            control: if pixels <= BOUNDED_PIXELS_PER_SECOND
+            control: if !stream.ten_bit()
+                && !stream.yuv444
+                && pixels <= BOUNDED_PIXELS_PER_SECOND
                 && !(rate_millihz > 60_000
                     && (stream.bitrate_kbps < 20_000 || pixels >= 240_000_000))
             {

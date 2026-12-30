@@ -6,7 +6,15 @@
 use super::plan::Matrix;
 use crate::overlay::Overlay;
 
-/// The panel as the encoder's two planes: luma, and interleaved chroma of half the size.
+#[derive(Clone, Copy)]
+pub(super) struct Format {
+    pub matrix: Matrix,
+    pub full_range: bool,
+    pub ten_bit: bool,
+    pub yuv444: bool,
+}
+
+/// Luma and interleaved chroma in the session's immutable format.
 #[derive(Default)]
 pub(super) struct Panel {
     made_for: Option<Overlay>,
@@ -33,6 +41,7 @@ impl Weights {
     fn new(matrix: Matrix, full_range: bool) -> Self {
         let (red, blue) = match matrix {
             Matrix::Bt601 => (0.299, 0.114),
+            Matrix::Pq => (0.2627, 0.0593),
             Matrix::Bt709 => (0.2126, 0.0722),
         };
         let (base, luma_scale, chroma_scale) = if full_range {
@@ -58,45 +67,67 @@ impl Weights {
 }
 
 impl Panel {
-    fn prepare(&mut self, overlay: &Overlay, matrix: Matrix, full_range: bool) {
+    fn prepare(&mut self, overlay: &Overlay, format: Format) {
         if self.made_for.as_ref() == Some(overlay) {
             return;
         }
+        let Format {
+            matrix,
+            full_range,
+            ten_bit,
+            yuv444,
+        } = format;
         let weights = Weights::new(matrix, full_range);
         let [width, height] = overlay.size.map(|side| side as usize);
         let scale = overlay.scale as usize;
         let across = width / scale;
         let pixel = |x: usize, y: usize| -> [f32; 3] {
             let at = (y / scale * across + x / scale) * 4;
-            [0, 1, 2].map(|channel| f32::from(overlay.rgba[at + channel]))
+            let [r, g, b] = [0, 1, 2].map(|c| overlay.rgba[at + c]);
+            if matrix == Matrix::Pq {
+                butterpollo_media_policy::hdr::color::blend_pq10([0; 3], [r, g, b, 255], 203.)
+                    .map(|code| code as f32 * 255. / 1023.)
+            } else {
+                [r, g, b].map(f32::from)
+            }
         };
-        let byte = |value: f32| value.round().clamp(0., 255.) as u8;
+        let write = |bytes: &mut Vec<u8>, value: f32| {
+            if ten_bit {
+                let scale = if full_range { 1023. / 255. } else { 4. };
+                let code = (value * scale).round().clamp(0., 1023.) as u16;
+                bytes.extend_from_slice(&(code << 6).to_le_bytes());
+            } else {
+                bytes.push(value.round().clamp(0., 255.) as u8);
+            }
+        };
         self.luma.clear();
         self.chroma.clear();
         for y in 0..height {
             for x in 0..width {
                 let luma = weights.luma(pixel(x, y));
-                self.luma
-                    .push(byte(weights.base + luma * weights.luma_scale));
+                write(&mut self.luma, weights.base + luma * weights.luma_scale);
             }
         }
-        for y in (0..height).step_by(2) {
-            for x in (0..width).step_by(2) {
-                let four = [
-                    pixel(x, y),
-                    pixel(x + 1, y),
-                    pixel(x, y + 1),
-                    pixel(x + 1, y + 1),
-                ];
-                let mean =
-                    [0, 1, 2].map(|channel| four.iter().map(|p| p[channel]).sum::<f32>() / 4.);
+        let step = if yuv444 { 1 } else { 2 };
+        for y in (0..height).step_by(step) {
+            for x in (0..width).step_by(step) {
+                let mean = if yuv444 {
+                    pixel(x, y)
+                } else {
+                    let four = [
+                        pixel(x, y),
+                        pixel(x + 1, y),
+                        pixel(x, y + 1),
+                        pixel(x + 1, y + 1),
+                    ];
+                    [0, 1, 2].map(|channel| four.iter().map(|p| p[channel]).sum::<f32>() / 4.)
+                };
                 let luma = weights.luma(mean);
                 for difference in [
                     (mean[2] - luma) * weights.blue,
                     (mean[0] - luma) * weights.red,
                 ] {
-                    self.chroma
-                        .push(byte(128. + difference * weights.chroma_scale));
+                    write(&mut self.chroma, 128. + difference * weights.chroma_scale);
                 }
             }
         }
@@ -104,18 +135,18 @@ impl Panel {
     }
 
     /// Draws an overlay that was validated against the picture's size.
-    pub fn draw(
-        &mut self,
-        overlay: &Overlay,
-        matrix: Matrix,
-        full_range: bool,
-        luma: Plane<'_>,
-        chroma: Plane<'_>,
-    ) {
-        self.prepare(overlay, matrix, full_range);
+    pub fn draw(&mut self, overlay: &Overlay, format: Format, luma: Plane<'_>, chroma: Plane<'_>) {
+        self.prepare(overlay, format);
         let [left, top] = overlay.origin.map(|at| at as usize);
         let width = overlay.size[0] as usize;
-        for (plane, rows, top) in [(luma, &self.luma, top), (chroma, &self.chroma, top / 2)] {
+        let word = if format.ten_bit { 2 } else { 1 };
+        let step = if format.yuv444 { 1 } else { 2 };
+        for (plane, rows, top, bytes) in [
+            (luma, &self.luma, top, word),
+            (chroma, &self.chroma, top / step, word * 2 / step),
+        ] {
+            let width = width * bytes;
+            let left = left * bytes;
             for (y, row) in rows.chunks_exact(width).enumerate() {
                 let at = (top + y) * plane.stride + left;
                 plane.bytes[at..at + width].copy_from_slice(row);
@@ -137,8 +168,12 @@ mod tests {
         let (mut luma, mut chroma) = (vec![1u8; 80 * 48], vec![1u8; 80 * 24]);
         Panel::default().draw(
             &overlay,
-            matrix,
-            full_range,
+            Format {
+                matrix,
+                full_range,
+                ten_bit: false,
+                yuv444: false,
+            },
             Plane {
                 bytes: &mut luma,
                 stride: 80,
