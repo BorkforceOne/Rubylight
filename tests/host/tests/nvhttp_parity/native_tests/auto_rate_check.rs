@@ -52,7 +52,7 @@ async fn auto_rate_check_matches_documented_fixture() {
 #[tokio::test]
 async fn auto_rate_check_enforces_caller_permissions_and_budget() {
     let path = format!("{PREFIX}/session/auto-rate-check");
-    let s = Setup::with(VIEW);
+    let s = Setup::with(VIEW_BIT);
     send(
         &s.f,
         true,
