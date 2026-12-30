@@ -35,6 +35,25 @@ def verify_clip(web, session, profile, codec, mode):
     print(f'PASS replay decoded {codec} + opus', flush=True)
 
 
+def verify_curtain(web, session, video):
+    """Check frames delivered after the panel helper has reported full coverage."""
+    def covered():
+        state = session.get(web + '/api/privacy-curtain', timeout=2).json()
+        return state['active'] and state['coverage_complete'] and state['monitors_covered'] > 0
+
+    until(covered, 'physical screens covered', timeout=1.5, interval=.05)
+    time.sleep(.2)
+    start = video.stat().st_size
+    time.sleep(.3)
+    sample = video.read_bytes()
+    assert len(sample) > start and covered(), 'no new pictures under the curtain'
+    pixels = subprocess.check_output(
+        ['ffmpeg', '-v', 'error', '-f', 'h264', '-i', '-', '-vf', 'scale=64:36', '-pix_fmt', 'gray',
+         '-f', 'rawvideo', '-'], input=sample, timeout=5)
+    assert len(pixels) >= 64 * 36 and max(pixels[-64 * 36:]) > 48, 'client picture is black'
+    print('PASS local screens covered, receiving a non-black picture')
+
+
 def exercise(args, work, launch_host, motion):
     """Restart even on a failed kill test, so the recovery journal gets its reader."""
     profile = work / 'config'
@@ -55,12 +74,17 @@ def exercise(args, work, launch_host, motion):
             env = dict(os.environ, BUTTERPOLLO_TEST_HOST='127.0.0.1', BUTTERPOLLO_TEST_PORT=str(args.port),
                        BUTTERPOLLO_TEST_FIRST_FRAME=str(first), BUTTERPOLLO_TEST_MIN_FPS=str(round(fps * args.min_fps_share)))
             # The receiver measures steady delivery after two seconds of warmup.
-            duration = 8 if clip else 3 if args.relaunch else 5
+            duration = 8 if clip else 3 if args.relaunch or args.curtain else 5
+            if args.curtain:
+                video = work / 'curtain.h264'
+                env['BUTTERPOLLO_TEST_BITSTREAM'] = str(video)
             command = [args.client, url, codec, str(w), str(h), str(fps), str(duration), str(args.bitrate), '4']
             log = work / (name + '.log')
             with log.open('w') as out, subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT) as receiver:
                 try:
                     until(lambda: first.exists() and first.stat().st_size > 0, name + ' first picture', interval=.005)
+                    if args.curtain:
+                        verify_curtain(web, session, video)
                     if began is not None:
                         # First compressed frame arrival, verified below by the receiver's decoder.
                         print(f'{name} first_picture_ms={(time.monotonic() - began) * 1000:.1f}', flush=True)
@@ -79,6 +103,8 @@ def exercise(args, work, launch_host, motion):
                     if receiver.poll() is None:
                         receiver.kill()
                     first.unlink(missing_ok=True)
+                    if args.curtain:
+                        video.unlink(missing_ok=True)
             text = log.read_text()
             result = re.search(r'decoded_frames=(\d+) audio_packets=(\d+) failures=(\d+)', text)
             assert result and int(result[1]) > fps and int(result[2]) > 0 and result[3] == '0', log
@@ -89,6 +115,12 @@ def exercise(args, work, launch_host, motion):
             return not (profile / 'audio-recovery.json').exists() and subprocess.check_output([motion, '--state']) == before
 
         small, large = (1280, 720, 60), (1920, 1080, 60)
+        if args.curtain:
+            run('curtain', device.launch(app, *small), small, 'h264')
+            device.cancel()
+            until(lambda: not session.get(web + '/api/privacy-curtain', timeout=2).json()['active'], 'curtain removal')
+            until(restored, 'sound and display restoration')
+            return
         if args.relaunch:
             mode = small
             run('warmup', device.launch(app, *mode), mode, 'h264')

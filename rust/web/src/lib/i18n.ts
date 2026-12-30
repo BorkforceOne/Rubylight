@@ -157,6 +157,7 @@ function hostWording(key: string, text: string): string {
     return text.replace(/\bPC([가를와는로나]?)/g, (_, suffix) => 'Mac' + (particle[suffix] ?? suffix));
   }
   if (current === 'pl') {
+    if (key === 'Quick PC commands') return text.replace(/\bPC\b/g, 'Maca');
     const noun: Record<string, string> = { komputer: 'Mac', komputerze: 'Macu', komputera: 'Maca', komputerem: 'Makiem', komputerowi: 'Macowi' };
     return text.replace(/\bkomputer(?:ze|a|em|owi)?\b/gi, word => noun[word.toLowerCase()]!);
   }
