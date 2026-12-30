@@ -27,16 +27,41 @@ use package as platform;
 pub use package::install_as_root;
 #[cfg(windows)]
 use setup as platform;
+#[cfg(target_os = "macos")]
+mod platform {
+    //! macOS builds are run directly, with no update packages.
+    use super::*;
 
-#[cfg(test)]
+    pub(super) const UNSUPPORTED: &str = MACOS_UNAVAILABLE;
+
+    pub(super) fn supported(_: &Shared) -> bool {
+        false
+    }
+
+    pub(super) fn installed_by(_: &Shared) -> Option<(&'static str, &'static str)> {
+        None
+    }
+
+    pub(super) fn download_folder(_: &Shared) -> Result<PathBuf> {
+        bail!(UNSUPPORTED)
+    }
+
+    pub(super) fn start(_: &Shared, _: &Path, _: &str, _: bool) -> Result<()> {
+        bail!(UNSUPPORTED)
+    }
+}
+
+pub const MACOS_UNAVAILABLE: &str = "Updates aren't available on macOS yet.";
+
+#[cfg(all(test, not(target_os = "macos")))]
 use release::MAX_INSTALLER;
 pub(crate) use release::REPOSITORIES;
 use release::client_with;
 pub use release::{Installer, client, installer, release_list};
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, not(target_os = "macos"))))]
 use warnings::setup_failure;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 use warnings::{AUTOMATIC_ATTEMPT, FAILED_VERSION, LAST_CHECK, restart_warning};
 pub use warnings::{
     DISPLAY_DRIVER, GAMEPAD_DRIVER, RESTART_WINDOWS, UPDATE_FAILED, remember_check,
@@ -48,7 +73,7 @@ use warnings::{
 
 #[cfg(all(test, windows))]
 use download::remove_downloads;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 use download::{
     DRIVERS_MAY_BE_NEWER, DownloadPaused, InstallerRejected, arrived, hash_prefix,
     prepare_download, remove_legacy_downloads, resumable, resumes, stale_transactions, transfer,
@@ -73,6 +98,15 @@ pub fn install_supported(h: &Shared) -> bool {
 }
 
 pub fn status(h: &Shared) -> Value {
+    if cfg!(target_os = "macos") {
+        return json!({
+            "current_version": env!("CARGO_PKG_VERSION"),
+            "phase": "idle", "checking": false, "update_available": false, "releases": [],
+            "install_supported": false, "installed_by": null, "updates": "off",
+            "auto_update": false, "update_check_interval": 0, "next_check_at": null,
+            "error": MACOS_UNAVAILABLE,
+        });
+    }
     let mut state = h.updates.lock().unwrap().clone();
     state["install_supported"] = json!(platform::supported(h));
     // The console names the command.
@@ -161,6 +195,9 @@ pub fn next_check_at(interval: i64, checked_at: u64, failures: u64, now: u64) ->
 }
 
 fn next_check(h: &Shared) -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     let schedule = {
         let config = h.config.read().unwrap();
         schedule::Schedule {
@@ -229,12 +266,18 @@ pub fn next_deadline(h: &Shared) -> Option<Instant> {
 /// the install report, each on its own cadence. The maintenance loop starts
 /// a task for it only then, so a resting host spawns none.
 pub fn housekeeping_due() -> bool {
+    if cfg!(target_os = "macos") {
+        return false;
+    }
     let now = now();
     NEXT_TIDY.load(Ordering::Relaxed) <= now || NEXT_REPORT.load(Ordering::Relaxed) <= now
 }
 
 /// When [`housekeeping_due`] next turns true, for the idle loop's sleep.
 pub fn housekeeping_at() -> Instant {
+    if cfg!(target_os = "macos") {
+        return Instant::now() + Duration::from_secs(86_400);
+    }
     let now = now();
     let due = NEXT_TIDY
         .load(Ordering::Relaxed)
@@ -381,7 +424,9 @@ pub fn cancel(h: &Shared) -> Result<()> {
 /// Called by maintenance. All admission checks and the final handoff share the
 /// Moonlight launch lock, so a connection cannot slip between the check and setup.
 pub fn poll(h: &Shared) {
-    poll_reporting(h, &NEXT_REPORT);
+    if !cfg!(target_os = "macos") {
+        poll_reporting(h, &NEXT_REPORT);
+    }
 }
 /// [`poll`] with the time of the next report, which a test keeps for itself.
 fn poll_reporting(h: &Shared, next_report: &AtomicU64) {
@@ -615,7 +660,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
 /// so the service leaves a starting setup alone and ends the update as failed
 /// only when setup stopped without taking over (`update_recovery`). The drivers that the record
 /// `before` it names as not set up still are not.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, not(target_os = "macos"))))]
 fn installing_record(
     version: &str,
     install: &Path,
@@ -638,5 +683,5 @@ fn installing_record(
     record
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests;

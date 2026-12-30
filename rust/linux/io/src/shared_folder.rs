@@ -1,11 +1,13 @@
 //! Folders the user shares with a device. Every path is resolved by the kernel below the folder's
-//! own descriptor, without following a link (`openat2`).
+//! own descriptor, without following a link (`open_below`). Linux and macOS share this file.
 use crate::user_folder::{
-    PartFile, UserContext, UserFolder, UserFolderError, final_path, modified, open_below,
+    PartFile, UserContext, UserFolder, UserFolderError, final_path, listing, open_below,
 };
 use butterpollo_session::file_transfer;
+#[cfg(test)]
+use std::fs;
 use std::{
-    fs::{self, File},
+    fs::File,
     io,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -89,27 +91,7 @@ impl SharedFolder {
     }
     /// The folders and plain files in the folder `names` below the root, folders first.
     pub fn entries(&self, names: &[&str]) -> Result<Vec<FolderEntry>, UserFolderError> {
-        use std::os::fd::AsRawFd;
-        let dir = self.dir(names)?;
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
-            let entry = entry?;
-            let metadata = entry.metadata()?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if !(metadata.is_dir() || metadata.is_file())
-                || file_transfer::check_folder_name(&name).is_err()
-            {
-                continue;
-            }
-            entries.push(FolderEntry {
-                name,
-                dir: metadata.is_dir(),
-                size: if metadata.is_dir() { 0 } else { metadata.len() },
-                modified_unix_ms: modified(&metadata)?,
-            });
-        }
+        let mut entries = listing(&self.dir(names)?)?;
         entries.sort_by(|a, b| {
             b.dir
                 .cmp(&a.dir)
@@ -169,8 +151,7 @@ mod tests {
 
     #[test]
     fn a_root_replaced_by_a_pipe_never_waits_for_a_writer() {
-        use rustix::fs::{CWD, Mode, mkfifoat};
-        use std::{sync::mpsc, thread, time::Duration};
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc, thread, time::Duration};
 
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("share");
@@ -179,7 +160,9 @@ mod tests {
         std::os::unix::fs::symlink(&root, &link).unwrap();
         SharedFolder::open(&link).unwrap();
         fs::remove_dir(&root).unwrap();
-        mkfifoat(CWD, &root, Mode::RUSR | Mode::WUSR).unwrap();
+        let pipe = CString::new(root.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `pipe` is a NUL-terminated path. rustix has no call for this on macOS.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         for path in [&root, &link] {
             let path = path.clone();
             let (send, receive) = mpsc::channel();

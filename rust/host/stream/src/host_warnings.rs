@@ -274,6 +274,19 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
         .map(|saved| saved.dismissed)
         .unwrap_or_default();
     let mut entries = warnings.snapshot();
+    if cfg!(target_os = "macos") {
+        entries.retain(|warning| {
+            !matches!(
+                warning.code.as_str(),
+                FIREWALL
+                    | AUTOMATIC_GPU
+                    | GAMES_UNCAPPED
+                    | crate::updater::DISPLAY_DRIVER
+                    | crate::updater::GAMEPAD_DRIVER
+                    | crate::updater::UPDATE_FAILED
+            )
+        });
+    }
     if let Some(message) = crate::dsu::runtime_warning()
         && !entries.iter().any(|w| w.code == crate::dsu::WARNING)
     {
@@ -466,7 +479,7 @@ pub fn firewall(problems: &[String]) -> Option<String> {
     let mut chars = found.chars();
     let first = chars.next()?;
     let (first, rest) = (first.to_uppercase(), chars.as_str());
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
         return Some(format!(
             "{first}{rest}. Devices on the network may not find or reach this PC."
         ));
@@ -580,6 +593,7 @@ mod tests {
         assert!(warnings.snapshot().is_empty());
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn the_gpu_automatic_picks_over_the_first_listed_shows_until_dismissed() -> Result<()> {
         let directory = tempdir()?;
@@ -637,6 +651,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn the_tray_names_what_needs_a_look_and_the_page_that_helps() -> Result<()> {
         let directory = tempdir()?;
@@ -813,7 +828,7 @@ mod tests {
         ));
         assert_eq!(
             warning.contains("Inbound Rules"),
-            !cfg!(target_os = "linux")
+            !cfg!(any(target_os = "linux", target_os = "macos"))
         );
         let none = firewall(&[
             "no Windows Firewall rule allows incoming connections to the host on this network"

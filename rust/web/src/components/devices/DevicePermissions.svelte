@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macHost, MAC_UNAVAILABLE } from '../../lib/platform';
   import { PERMISSION_GROUPS, type Draft } from './device';
 
   let {
@@ -40,6 +41,10 @@
           <input type="checkbox" bind:checked={draft.pairing_approve} />
           Approve new devices: pair another device from this device
         </label>
+        {#if macHost}
+          <p class="note">{MAC_UNAVAILABLE.power}</p>
+          <p class="note">{MAC_UNAVAILABLE.usb}</p>
+        {:else}
         {#if sleepUnavailable && hibernateUnavailable}
           <p class="note">Sleep PC is unavailable: {sleepUnavailable}. Hibernate PC is unavailable: {hibernateUnavailable}.</p>
         {:else}
@@ -65,6 +70,7 @@
           <input type="checkbox" bind:checked={draft.allow_usb} />
           USB devices: attach USB devices plugged into this device to this PC during a stream, while USB forwarding is on in Settings
         </label>
+        {/if}
       {/if}
     </fieldset>
   {/each}

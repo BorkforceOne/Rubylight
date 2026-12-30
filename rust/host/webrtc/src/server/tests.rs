@@ -1059,7 +1059,7 @@ async fn continue_from_is_reserved_for_a_signed_in_console_socket() {
     out.clear();
     state.signed_in_console = true;
     state.startup(&mut out);
-    assert!(out.iter().any(|message| matches!(message,ServerMessage::Capabilities(body) if body.extensions.continue_here == Some(true))));
+    assert!(out.iter().any(|message| matches!(message,ServerMessage::Capabilities(body) if body.extensions.continue_here == (!cfg!(target_os = "macos")).then_some(true))));
 }
 
 #[test]

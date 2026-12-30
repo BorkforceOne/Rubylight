@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 #[cfg(windows)]
 use butterpollo_session::usbip_doctor::diagnose;
 use butterpollo_session::usbip_doctor::{Diagnosis, RepairOutcome};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use butterpollo_win_io::usbip_doctor::diagnose;
 use serde_json::{Value, json};
 use std::path::PathBuf;

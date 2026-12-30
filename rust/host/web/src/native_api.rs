@@ -616,6 +616,23 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(guests.then_some(feature::SESSION_GUESTS))
         .chain(pairing.then_some(feature::GUEST_INVITES))
         .chain(extension_features)
+        // A Mac's sound is stereo to begin with; the rest isn't there yet.
+        .filter(|name| {
+            !cfg!(target_os = "macos")
+                || !matches!(
+                    *name,
+                    feature::AUDIO_HEADPHONE_SURROUND
+                        | feature::MIC_ONLY
+                        | feature::POWER_RESTART
+                        | feature::POWER_SHUTDOWN
+                        | feature::COUCH_MENU
+                        | feature::PRIVACY_CURTAIN
+                        | feature::DVR_DOWNLOAD
+                        | feature::WORKSTATION_AGENT
+                        | feature::SESSION_GUESTS
+                        | feature::GUEST_INVITES
+                )
+        })
         .map(String::from)
         .collect(),
         permissions: Permissions {

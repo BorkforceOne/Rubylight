@@ -502,6 +502,21 @@ async fn switch_session_is_refused_when_another_device_owns_remote_session() {
         .await
         .expect("timed out waiting for switch-session reply")
         .expect("actor exited without replying");
+    // A Mac refuses capture before considering a switch. Either refusal
+    // must leave the running app and the other device's monitor alone.
+    #[cfg(target_os = "macos")]
+    assert!(
+        matches!(
+            reply,
+            ServerMessage::Error {
+                ref request_type,
+                code: ErrorCode::UnsupportedSettings,
+                ref message,
+            } if request_type == "switch-session" && message == butterpollo_stream::MACOS_BROWSER_STREAM_UNAVAILABLE
+        ),
+        "expected the capture refusal, got {reply:?}"
+    );
+    #[cfg(any(windows, target_os = "linux"))]
     assert!(
         matches!(
             reply,
@@ -519,6 +534,7 @@ async fn switch_session_is_refused_when_another_device_owns_remote_session() {
     f.host.stop.store(true, Ordering::Release);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_webrtc_exclusivity() {
     use butterpollo_session::{
@@ -745,6 +761,7 @@ async fn quit_queued_behind_a_failed_pause_and_play_keeps_the_first_game() {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn late_stop_streams_refusal_emits_failed_host_session_status() {
     use butterpollo_session::{
@@ -923,6 +940,8 @@ fn ice_restart_needed_emits_offer_event_for_session_actor() {
 
 /// The console's own device can have HEVC or AV1 turned off like any other. The Stream page and a
 /// room for guests both stream as that device, so both say so instead of streaming it anyway.
+/// A Mac refuses both whatever the codec.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn a_codec_turned_off_for_the_console_is_refused_in_the_stream_and_in_a_guest_room() {
     use butterpollo_session::webrtc::{

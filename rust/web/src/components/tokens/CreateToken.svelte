@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macHost } from '../../lib/platform';
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import Button from '../Button.svelte';
@@ -11,6 +12,9 @@
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { displayPath, methodWord, scopeGroup, scopeLabel, scopeRisk, SESSION_ONLY_SCOPES } from './scopes';
   import { copyText } from '../../lib/clipboard';
+
+  /** Routes with nothing behind them on a Mac. */
+  const NOT_ON_MAC = /^\/api\/(playnite|rtss|lossless_scaling|radeon|usb|updates)\b/;
 
   let { oncreated }: { oncreated: () => Promise<void> } = $props();
 
@@ -82,7 +86,7 @@
   async function loadRoutes() {
     try {
       const reply = await api.tokens.routes();
-      routes = reply.routes;
+      routes = macHost ? reply.routes.filter((route) => !NOT_ON_MAC.test(route.path)) : reply.routes;
       sessionOnly = reply.session_only ?? SESSION_ONLY_SCOPES;
       loadError = '';
     } catch (error) {

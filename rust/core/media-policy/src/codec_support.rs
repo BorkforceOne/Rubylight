@@ -312,6 +312,9 @@ fn encoder_driver_label(backend: &str, adapter: &str, driver: &str) -> &'static 
     if backend_lower == "amf" {
         return "AMF driver";
     }
+    if backend_lower == "videotoolbox" {
+        return "Mac's video encoder";
+    }
     let adapter_upper = adapter.to_ascii_uppercase();
     let driver_upper = driver.to_ascii_uppercase();
     if adapter_upper.contains("INTEL")

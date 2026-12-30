@@ -10,7 +10,7 @@ pub use files::browser::{BrowserAccess, BrowserChannel};
 mod startup;
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
 pub(super) use startup::for_game;
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
@@ -751,6 +751,8 @@ impl DesktopServices {
 const OWNER: &str = "rubylight.windows.child.v1";
 #[cfg(target_os = "linux")]
 const OWNER: &str = "rubylight.linux.private.v1";
+#[cfg(target_os = "macos")]
+const OWNER: &str = "rubylight.macos.unavailable";
 pub(super) fn desktop(generation: u64) -> Mutation {
     Mutation {
         step: Step::Desktop,
@@ -781,6 +783,8 @@ impl Recovery for DesktopServices {
         {
             self.private_desktop_closed()
         }
+        #[cfg(target_os = "macos")]
+        anyhow::bail!("Work desktop recovery isn't available on macOS yet.")
     }
 }
 
@@ -1138,7 +1142,7 @@ impl Services for DesktopServices {
             };
             self.rpc(s, desktop, &allowed)
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let sequence = first_picture(self.rpc(s, first, &allowed)?, desktop)?;
         #[cfg(windows)]
         let sequence = match opens.filter(|&id| {

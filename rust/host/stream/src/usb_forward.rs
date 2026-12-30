@@ -52,7 +52,9 @@ pub trait Vhci: Send + Sync {
 struct Usbip;
 impl Vhci for Usbip {
     fn ready(&self) -> bool {
-        butterpollo_win_io::input::UsbipDriver::find().is_some()
+        // A Mac attaches Rubylight's own controllers through the helper app. A client's devices
+        // are not forwarded there yet: nothing has tried one.
+        cfg!(not(target_os = "macos")) && butterpollo_win_io::input::UsbipDriver::find().is_some()
     }
     fn is_driver(&self, peer: SocketAddr, relay: SocketAddr) -> Result<bool> {
         butterpollo_win_io::input::UsbipDriver::connected(peer, relay)
@@ -65,7 +67,7 @@ impl Vhci for Usbip {
         // socket must still work without reopening a privileged control node.
         #[cfg(target_os = "linux")]
         return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, Some(port));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         usbip()?.detach(port, tcp_port, busid)
     }
     fn stop(&self, tcp_port: u16, busid: &str) -> Result<()> {
@@ -73,7 +75,7 @@ impl Vhci for Usbip {
         // socket must still work without reopening a privileged control node.
         #[cfg(target_os = "linux")]
         return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, None);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         usbip()?.stop(tcp_port, busid)
     }
 }

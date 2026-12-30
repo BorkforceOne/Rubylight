@@ -16,6 +16,7 @@ For a first stream, [install the host](getting-started.md#install-or-run-portabl
 | --- | --- |
 | Stream from a Linux PC | [Install](linux-install.md) · [First stream, display capture and Gamescope](linux.md) |
 | Manage the Linux host from a Steam Deck's or handheld's Quick Access menu | [Decky Loader plugin](linux-install.md#decky-loader-plugin) |
+| Stream from a Mac | [Build, permissions, sound and controllers](macos.md) |
 | Install Rubylight on Windows, or run it without installing | [Install or run portable](getting-started.md#install-or-run-portable) |
 | Install the host or an app with one command, and see how its updates come | [Install commands and updates](getting-started.md#install-commands-and-updates) |
 | Move from another Moonlight host, or keep it and try Rubylight beside it | [Coming from another host](getting-started.md#coming-from-another-host) · [Install alongside](getting-started.md#keep-another-host-and-install-alongside) · [Import a profile](getting-started.md#bring-an-existing-profile) |

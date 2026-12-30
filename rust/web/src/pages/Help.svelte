@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { macHost } from '../lib/platform';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
@@ -17,7 +18,7 @@
   </PageHeader>
   <ConnectionHelp metadata={session.metadata} />
   <LogAnalysisPanel />
-  <GraphicsCheckPanel />
+  {#if !macHost}<GraphicsCheckPanel />{/if}
   <SupportBundlePanel />
   <footer class="about-footer">
     <span>Rubylight{#if session.metadata?.version}{' '}<span class="num">{session.metadata.version}</span>{/if} · GPL-3.0</span>

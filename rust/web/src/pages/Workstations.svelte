@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { linuxHost } from '../lib/platform';
+  import Unavailable from '../components/Unavailable.svelte';
+  import { linuxHost, macHost, MAC_UNAVAILABLE } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
@@ -445,6 +446,7 @@
   }
 
   onMount(() => {
+    if (macHost) return;
     const initialLoad = () => {
       if (document.hidden) return;
       document.removeEventListener('visibilitychange', initialLoad);
@@ -963,6 +965,12 @@
   }
 </script>
 
+{#if macHost}
+<div class="page">
+  <PageHeader title="Work" />
+  <Unavailable text={MAC_UNAVAILABLE.work} />
+</div>
+{:else}
 <div class="page">
   {#snippet openWork()}
     {#if workUrl}<Button icon="external" href={workUrl}>Open Work</Button>{/if}
@@ -1391,6 +1399,7 @@
     </Button>
   {/snippet}
 </Dialog>
+{/if}
 
 <style>
   .page {

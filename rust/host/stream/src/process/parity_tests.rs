@@ -55,7 +55,7 @@ fn sdl_gamepad_hint_reaches_the_game_and_its_child_but_not_hooks() {
                 folder.join(name).display()
             )
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         format!(
             "env | grep '^SDL_JOYSTICK_' | sort >\"{}\"",
             folder.join(name).display()
@@ -759,7 +759,7 @@ fn application_executable_paths_preserve_shell_environment_expansion() {
     let system_root = std::env::var("SystemRoot").unwrap();
     #[cfg(windows)]
     let command = format!("\"{system_root}\\%RUBYLIGHT_TEST_SYSTEM32%\\cmd.exe\" /d /c exit 0");
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let command = r#""/$RUBYLIGHT_TEST_SYSTEM32/sh" -c 'exit 0'"#;
     let app: App = serde_json::from_value(json!({
         "name":"Shell expansion",
@@ -943,7 +943,7 @@ fn natural_exit_leaves_foreign_game_running_while_explicit_stop_closes_it() {
                 .creation_flags(0x0800_0000);
             command
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let mut command = {
             let mut command = Command::new("sleep");
             command.arg("30");

@@ -7,7 +7,7 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, macHost, windowsHost } from '../../lib/platform';
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
@@ -77,7 +77,7 @@
   const uid = $props.id();
   /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
-  const draft = new AppDraft(untrack(() => app ?? (!linuxHost && query('pair') === 'games' ? blankGamePair() : undefined)));
+  const draft = new AppDraft(untrack(() => app ?? (windowsHost && query('pair') === 'games' ? blankGamePair() : undefined)));
   const pair = $derived(draft.app['split-games']);
   const sides = ['first', 'second'] as const;
   const sharedDisplay = 'One entry starts both games. The stream shows the full desktop and mixes audio from both games.';
@@ -452,7 +452,7 @@
         }}>Edit game</Button>
       {/snippet}
     </GameStudioHeader>
-    {#if savedName}<RecentClips game={savedName} apps={[draft.saved]} />{/if}
+    {#if savedName && !macHost}<RecentClips game={savedName} apps={[draft.saved]} />{/if}
   {/if}
 
   <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
@@ -533,7 +533,7 @@
       </Panel>
     </div>
 
-    {#if !linuxHost && !pair && draft.saved.uuid && editOpen && onsplit}
+    {#if windowsHost && !pair && draft.saved.uuid && editOpen && onsplit}
       <PlayTogether uuid={draft.saved.uuid} {draft} {onsplit} />
     {/if}
 
@@ -566,16 +566,19 @@
     <div class="fields-group" id="{uid}-settings" hidden={!isNew && !streamOpen}>
     {#if !isNew}
       <p class="profile">{studioFacts(draft.saved).map(fact => fact.text).join(' · ')}</p>
-    {#if !linuxHost}
+    {#if windowsHost}
       <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
     {/if}
     {/if}
+    {#if !macHost}
     <Panel collapsible id="game-overrides" title="Custom for this game" description={overrides.label} bind:open={overridesOpen}>
       {#if overridesOpen || overridesVisited}
         <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
       {/if}
     </Panel>
+    {/if}
     <div class="more">
+    {#if !macHost}
     <section class="more-group" aria-labelledby="{uid}-stream-group">
       <h2 class="group-heading" id="{uid}-stream-group">Stream &amp; display</h2>
       <div class="group-list">
@@ -615,6 +618,7 @@
         </Panel>
       </div>
     </section>
+    {/if}
 
     <section class="more-group" aria-labelledby="{uid}-advanced-group">
       <h2 class="group-heading" id="{uid}-advanced-group">Commands &amp; advanced</h2>
@@ -623,20 +627,23 @@
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
             {#if !pair}
-            {#if !linuxHost || draft.flag('elevated')}
+            {#if windowsHost || draft.flag('elevated')}
               {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
             {/if}
+            {#if !macHost}
             {@render flag(
               'auto-detach',
               'Keep streaming after launcher exits',
               'Keeps the stream open when a game launcher exits within 5 seconds after starting the game.',
             )}
+            {/if}
             {@render flag(
               'wait-all',
               'Wait for all app processes',
               'Treats the app as running until every process it launched exits.',
             )}
             {/if}
+            {#if !macHost}
             {@render flag(
               'allow-client-commands',
               'Run device connect and disconnect commands',
@@ -660,8 +667,10 @@
               </div>
             </div>
             {/if}
+            {/if}
           </div>
           <div class="form-grid behaviour-numbers">
+            {#if !macHost}
             <TristateField
               label="Quit game when everyone leaves" id="{uid}-terminate"
               bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
@@ -672,6 +681,7 @@
                 <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </TristateField>
+            {/if}
             <NumberField
               {draft}
               key="exit-timeout"
@@ -701,6 +711,7 @@
           </div>
         </Panel>
 
+        {#if !macHost}
         <Panel
           collapsible
           bind:open={menuOpen}
@@ -722,14 +733,16 @@
             />
           </div>
         </Panel>
+        {/if}
 
-        {#if !linuxHost}
+        {#if windowsHost}
         <Panel collapsible bind:open={radeonOpen} title="Graphics driver" description="Driver settings for this game, applied when it starts and put back when the session ends.">
           {#snippet facts()}{@render foldMeta(customized.radeon, draft.radeonError ? 1 : 0)}{/snippet}
           <RadeonSettings {draft} />
         </Panel>
         {/if}
 
+        {#if !macHost}
         <Panel collapsible bind:open={filesOpen} title="Managed game files" description="Keys in the game’s own settings files, set for a stream and put back when the session ends.">
           {#snippet facts()}{@render foldMeta(customized.files, draft.filesError ? 1 : 0)}{/snippet}
           <GameFiles id="{uid}-files" bind:rows={draft.files} />
@@ -739,15 +752,16 @@
           {#snippet facts()}{@render foldMeta(customized.settingsFiles, settingsFilesProblems)}{/snippet}
           <GameSettingsFiles {draft} id="{uid}-settings-files" />
         </Panel>
+        {/if}
 
-        {#if !linuxHost && !pair}
+        {#if windowsHost && !pair}
         <Panel collapsible bind:open={losslessOpen} title="Lossless Scaling" description="Upscaling and frame generation by Lossless Scaling while the app runs.">
           {#snippet facts()}{@render foldMeta(customized.lossless, losslessProblems)}{/snippet}
           <LosslessSettings {draft} />
         </Panel>
         {/if}
 
-        {#if !linuxHost && (session.metadata?.nvidia_enhancements?.component.nvidia_gpu || session.metadata?.nvidia_enhancements?.component.installed)}
+        {#if windowsHost && (session.metadata?.nvidia_enhancements?.component.nvidia_gpu || session.metadata?.nvidia_enhancements?.component.installed)}
           <Panel collapsible bind:open={rtxOpen} title="NVIDIA image enhancement" description="RTX HDR and RTX Video enhancement for this app’s streams.">
             {#snippet facts()}{@render foldMeta(customized.rtx, rtxProblems)}{/snippet}
             <RtxSettings {draft} offered={session.metadata.nvidia_enhancements} />

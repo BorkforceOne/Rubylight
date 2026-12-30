@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { posixHost } from '../../lib/platform';
   import { onMount, tick } from 'svelte';
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
@@ -98,7 +98,7 @@
             class="input mono"
             autocomplete="off"
             spellcheck="false"
-            placeholder={linuxHost ? '/home/user/Games' : 'D:\\Games'}
+            placeholder={posixHost ? '/home/user/Games' : 'D:\\Games'}
             aria-invalid={problem.path ? 'true' : undefined}
             aria-describedby={problem.path ? `${id}-${index}-path-error` : undefined}
             value={folder.path}

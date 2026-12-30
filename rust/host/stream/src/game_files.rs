@@ -403,7 +403,7 @@ pub fn check(app: &App) -> anyhow::Result<()> {
 }
 
 /// A Unix path is case-sensitive. Hard links and symlinked folders still name one file.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let remote = |path: &Path| path.as_os_str().as_encoded_bytes().starts_with(br"\\");
@@ -565,6 +565,14 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             let other = file.with_file_name("optiscaler.ini");
+            assert!(!same_file(file, &other));
+            std::fs::hard_link(file, &other).unwrap();
+            other
+        }
+        // APFS usually ignores case, so the other name differs in more than that.
+        #[cfg(target_os = "macos")]
+        {
+            let other = file.with_file_name("other-name.ini");
             assert!(!same_file(file, &other));
             std::fs::hard_link(file, &other).unwrap();
             other

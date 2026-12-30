@@ -785,6 +785,14 @@ Vadym Hrynchyshyn. BSD 2-Clause; the full notice is included in
 licenses/usbip-win2.txt and drivers/usbip/LICENSE.txt.
 https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1
 
+MacUSBIP
+
+On macOS, controllers are attached by MacUSBIP (USBIP Client.app), which the user
+installs separately. Rubylight does not bundle, download, modify or link it, and
+copies no code from it: the host runs the installed app's command line
+(rust/mac/io/src/input/usb_helper.rs). Copyright (c) 2026 Tarek Wasfy. BSD 2-Clause.
+https://github.com/tarekwasfy01/MacUSBIP
+
 Rubylight virtual display driver
 
 The Rubylight virtual display driver (rust/drivers/rubylight-vdisplay), its protocol
@@ -1260,12 +1268,26 @@ are under their own SPDX licences (GPL-2.0-only). The Gamescope session, applica
 cleanup and bounded UDP backpressure handling in rust/linux/io/, rust/host/stream/ and
 rust/transport/ adapt ouryuk's work in #366 and #365.
 
+macOS host backend, 2026-12-26, by Karan Misra (kidoman),
+https://github.com/RamazanKara/Rubylight/pull/397, GPL-3.0-only. rust/mac/ and the macOS parts of the host,
+console and rust/transport/ are adapted from Rubylight by RamazanKara (formerly Butterpollo),
+https://github.com/RamazanKara/Rubylight, GPL-3.0-only, and stay under that licence. rust/mac/io/
+adapts or shares files of rust/linux/io/, and so builds on Joar Fogler's work in #337 and
+ouryuk's in #366 and #365; rust/mac/graphics/ and rust/mac/display/ adapt rust/linux/graphics/
+and rust/linux/display/.
+
 Design references (no source copied): PipeWire cursor metadata, sync timelines, pixel format negotiation
 and paced packet batches in Punktfunk (Enrico Bühler, MIT, c52f2e06, pf-capture/src/linux/
 and punktfunk-host/src/gamestream/stream.rs), and Linux UDP segmentation and socket sizing
 in Moonshine (Hans Gaiser, BSD-2-Clause, 4a62a26b, src/session/stream/video/gso_socket.rs).
 https://github.com/punktfunk/punktfunk
 https://github.com/hgaiser/moonshine
+For macOS' private virtual display classes (rust/mac/display/, 2026-12-26): Chromium's
+ui/display/mac/test/virtual_display_util_mac.mm (The Chromium Authors, BSD-3-Clause), libvirtualdisplay's
+macOS driver (LizardByte and contributors, MIT) and the notes in BetterDisplay's public discussions.
+https://chromium.googlesource.com/chromium/src
+https://github.com/LizardByte/libvirtualdisplay
+https://github.com/waydabber/BetterDisplay
 
 The binding to NVIDIA's optical flow library in
 client/protocol/desktop-media/src/motion_search/nvof.rs (2026-12-25) declares the types and

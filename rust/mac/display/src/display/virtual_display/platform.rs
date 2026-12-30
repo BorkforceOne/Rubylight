@@ -1,0 +1,212 @@
+//! The four private CoreGraphics classes are resolved lazily on the display owner thread.
+//!
+//! Design references, no source copied (see NOTICE): Chromium's `virtual_display_util_mac.mm`
+//! (BSD-3-Clause), LizardByte's libvirtualdisplay (MIT) and BetterDisplay's public discussions.
+
+use super::{
+    Timing, UNAVAILABLE,
+    owner::{Platform, VENDOR},
+    pick,
+};
+use crate::{awake, cg};
+use anyhow::{Context, Result, ensure};
+use dispatch2::DispatchQueue;
+use objc2::{
+    msg_send,
+    rc::{Allocated, Retained, autoreleasepool},
+    runtime::{AnyClass, AnyObject, Bool},
+    sel,
+};
+use objc2_core_foundation::{CGPoint, CGSize};
+use objc2_foundation::{NSArray, NSString};
+use std::time::Instant;
+
+pub(super) const MAX_PIXELS: u32 = 8192;
+
+/// Pixels per point. macOS starts a display this wide at half its size, so it gets the same pixels
+/// at double density, as on a 4K screen. Choosing the full size afterwards is no way out: such a
+/// display stays connected when it is released, and the next one never comes on.
+pub(super) fn density(width: u32, height: u32) -> u32 {
+    let halves = width.is_multiple_of(2) && height.is_multiple_of(2);
+    if width >= 3840 && halves { 2 } else { 1 }
+}
+
+struct Classes {
+    descriptor: &'static AnyClass,
+    display: &'static AnyClass,
+    settings: &'static AnyClass,
+    mode: &'static AnyClass,
+}
+
+impl Classes {
+    fn get() -> Option<Self> {
+        let descriptor = AnyClass::get(c"CGVirtualDisplayDescriptor")?;
+        let display = AnyClass::get(c"CGVirtualDisplay")?;
+        let settings = AnyClass::get(c"CGVirtualDisplaySettings")?;
+        let mode = AnyClass::get(c"CGVirtualDisplayMode")?;
+        for (class, selectors) in [
+            (
+                descriptor,
+                &[
+                    sel!(setVendorID:),
+                    sel!(setProductID:),
+                    sel!(setSerialNum:),
+                    sel!(setName:),
+                    sel!(setMaxPixelsWide:),
+                    sel!(setMaxPixelsHigh:),
+                    sel!(setSizeInMillimeters:),
+                    sel!(setRedPrimary:),
+                    sel!(setGreenPrimary:),
+                    sel!(setBluePrimary:),
+                    sel!(setWhitePoint:),
+                    sel!(setQueue:),
+                ][..],
+            ),
+            (
+                display,
+                &[
+                    sel!(initWithDescriptor:),
+                    sel!(displayID),
+                    sel!(applySettings:),
+                ][..],
+            ),
+            (settings, &[sel!(setModes:), sel!(setHiDPI:)][..]),
+            (mode, &[sel!(initWithWidth:height:refreshRate:)][..]),
+        ] {
+            for &selector in selectors {
+                class.instance_method(selector)?;
+            }
+        }
+        Some(Self {
+            descriptor,
+            display,
+            settings,
+            mode,
+        })
+    }
+}
+
+pub(super) fn available() -> bool {
+    Classes::get().is_some()
+}
+
+pub(in crate::display) struct Mac;
+
+impl Platform for Mac {
+    type Display = Retained<AnyObject>;
+    type Hold = awake::Hold;
+
+    fn hold(&self) -> Result<Self::Hold> {
+        awake::Hold::prevent_idle_sleep()
+    }
+
+    fn awake(&self) -> Result<bool> {
+        cg::output_awake()
+    }
+
+    fn online(&self) -> Result<Vec<cg::OnlineDisplay>> {
+        cg::online_displays()
+    }
+
+    fn create(&self, serial: u32) -> Result<(u32, Self::Display)> {
+        let classes = Classes::get().context(UNAVAILABLE)?;
+        autoreleasepool(|_| {
+            let name = NSString::from_str("Rubylight");
+            let queue = DispatchQueue::new("Rubylight virtual display", None);
+            // SAFETY: Classes::get checked the private selectors. The scalar, CGPoint and
+            // CGSize arguments use their Objective-C ABI. On macOS a dispatch queue is an
+            // Objective-C object. The descriptor retains the name and queue.
+            unsafe {
+                let descriptor: Option<Retained<AnyObject>> = msg_send![classes.descriptor, new];
+                let descriptor =
+                    descriptor.context("macOS could not allocate a display descriptor")?;
+                let queue_object = (&*queue as *const DispatchQueue).cast::<AnyObject>();
+                let _: () = msg_send![&*descriptor, setVendorID: VENDOR];
+                let _: () = msg_send![&*descriptor, setProductID: 2u32];
+                let _: () = msg_send![&*descriptor, setSerialNum: serial];
+                let _: () = msg_send![&*descriptor, setName: &*name];
+                let _: () = msg_send![&*descriptor, setQueue: queue_object];
+                let _: () = msg_send![&*descriptor, setMaxPixelsWide: MAX_PIXELS];
+                let _: () = msg_send![&*descriptor, setMaxPixelsHigh: MAX_PIXELS];
+                // A 27-inch monitor. At 1600x900 macOS took the display for a TV, kept it off as an
+                // "independent output" and remembered that for its serial number.
+                let _: () =
+                    msg_send![&*descriptor, setSizeInMillimeters: CGSize::new(600.0, 340.0)];
+                let _: () = msg_send![&*descriptor, setRedPrimary: CGPoint::new(0.64, 0.33)];
+                let _: () = msg_send![&*descriptor, setGreenPrimary: CGPoint::new(0.30, 0.60)];
+                let _: () = msg_send![&*descriptor, setBluePrimary: CGPoint::new(0.15, 0.06)];
+                let _: () = msg_send![&*descriptor, setWhitePoint: CGPoint::new(0.3127, 0.3290)];
+                let display: Allocated<AnyObject> = msg_send![classes.display, alloc];
+                let display: Option<Retained<AnyObject>> =
+                    msg_send![display, initWithDescriptor: &*descriptor];
+                let display = display.context("macOS refused to create the virtual display")?;
+                let id: u32 = msg_send![&*display, displayID];
+                Ok((id, display))
+            }
+        })
+    }
+
+    fn apply(&self, display: &Self::Display, (width, height, mhz): Timing) -> Result<()> {
+        let density = density(width, height);
+        let classes = Classes::get().context(UNAVAILABLE)?;
+        autoreleasepool(|_| {
+            // SAFETY: Classes::get checked these selectors and display is the retained object
+            // from create(). The mode and array remain alive through applySettings:.
+            unsafe {
+                let mode: Allocated<AnyObject> = msg_send![classes.mode, alloc];
+                let mode: Option<Retained<AnyObject>> = msg_send![
+                    mode, initWithWidth: width / density, height: height / density, refreshRate: f64::from(mhz) / 1000.0
+                ];
+                let modes = NSArray::from_retained_slice(&[
+                    mode.context("macOS refused the virtual display mode")?
+                ]);
+                let settings: Option<Retained<AnyObject>> = msg_send![classes.settings, new];
+                let settings =
+                    settings.context("macOS could not allocate virtual display settings")?;
+                let _: () = msg_send![&*settings, setModes: &*modes];
+                let _: () = msg_send![&*settings, setHiDPI: density - 1];
+                let applied: Bool = msg_send![&**display, applySettings: &*settings];
+                ensure!(
+                    applied.as_bool(),
+                    "macOS refused to apply the virtual display settings"
+                );
+                Ok(())
+            }
+        })
+    }
+
+    fn pick(&self, id: u32, mode: Timing, until: Instant) -> Result<()> {
+        pick::pick(id, mode, until)
+    }
+
+    fn visible(&self, id: u32) -> bool {
+        cg::display_active(id)
+    }
+
+    fn shown(&self, id: u32) -> Option<Timing> {
+        cg::current_virtual_timing(id)
+    }
+
+    fn release(&self, display: Self::Display) {
+        autoreleasepool(|_| drop(display));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::density;
+
+    #[test]
+    fn displays_macos_would_halve_are_dense_instead() {
+        for (size, dots) in [
+            ((1920, 1080), 1),
+            ((3440, 1440), 1),
+            ((3840, 1600), 2),
+            ((3840, 2160), 2),
+            ((7680, 4320), 2),
+            ((3841, 2160), 1),
+        ] {
+            assert_eq!(density(size.0, size.1), dots, "{size:?}");
+        }
+    }
+}

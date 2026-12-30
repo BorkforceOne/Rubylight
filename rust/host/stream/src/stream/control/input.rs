@@ -454,7 +454,9 @@ pub(super) fn apply_input(
     }
     menus.send(h, s, batch.nav);
     for e in batch.errors {
-        let advice = if cfg!(target_os = "linux") {
+        let advice = if cfg!(target_os = "macos") {
+            "Check that Rubylight is allowed in System Settings, Privacy & Security, Accessibility."
+        } else if cfg!(target_os = "linux") {
             "Check the Gamescope input socket for a headless game, or access to /dev/uinput for a desktop stream."
         } else {
             "Unlock the desktop and check Windows input permissions or disable native touch and pen if unsupported."

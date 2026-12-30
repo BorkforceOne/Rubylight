@@ -27,6 +27,7 @@ mod encoder_tests;
 pub mod first_picture;
 pub(crate) mod frame_warp;
 mod frame_warp_prior;
+#[cfg_attr(target_os = "macos", path = "stream/game_audio/macos.rs")]
 mod game_audio;
 mod hdr;
 pub(crate) mod hdr_picture;
@@ -915,7 +916,10 @@ impl Media {
         let workers_stop = Arc::new(AtomicBool::new(false));
         // A microphone port taken by another program only costs the microphone.
         let mut mic_wake = None;
-        let mic = crate::network::udp((bind, ports.mic).into())
+        let mic = if cfg!(target_os = "macos") {
+            None
+        } else {
+            crate::network::udp((bind, ports.mic).into())
             .and_then(|socket| {
                 let (wake_tx, wake_rx) = wake_pair()?;
                 let counters = crate::mic::spawn_with_wake(
@@ -930,7 +934,8 @@ impl Media {
             .inspect_err(|error| {
                 tracing::warn!(port = ports.mic, error = %format!("{error:#}"), "client microphones unavailable")
             })
-            .ok();
+            .ok()
+        };
         let control_wake = Arc::new(control_wake);
         h.controller_sessions
             .set_wake(Arc::downgrade(&control_wake));

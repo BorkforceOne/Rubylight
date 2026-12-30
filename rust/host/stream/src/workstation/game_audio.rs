@@ -15,8 +15,10 @@ use butterpollo_session::{
     },
 };
 use butterpollo_win_graphics::capture::{ComGuard, Priority};
+#[cfg(not(target_os = "macos"))]
+use butterpollo_win_io::audio::ProcessActivation;
 use butterpollo_win_io::{
-    audio::{Loopback, Opus, ProcessActivation},
+    audio::{Loopback, Opus},
     process::AudioProcess,
     workstation::{controllers::WorkerDevices, refusal::classify},
 };
@@ -156,6 +158,12 @@ struct Stream {
 }
 
 impl Stream {
+    #[cfg(target_os = "macos")]
+    fn open(_: &AudioProcess, _: Format, _: &Ended) -> Result<Self> {
+        anyhow::bail!("Work audio capture isn't available on macOS yet.")
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn open(process: &AudioProcess, format: Format, ended: &Ended) -> Result<Self> {
         let com = ComGuard::new()?;
         let directory = crate::stream::audio_encoder::ffmpeg_directory()?;

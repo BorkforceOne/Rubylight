@@ -66,6 +66,10 @@ class Plan(unittest.TestCase):
                     planned, unchecked = dev.plan([path], ROOT, platform=platform, local=True)
                     self.assertEqual(unchecked, [])
                     self.assertIn(crate, next(c.items for c in planned if c.name == 'host'))
+            with self.subTest(path=path, platform='darwin'):
+                planned, _ = dev.plan([path], ROOT, platform='darwin', local=True)
+                crates = [item for c in planned if c.name == 'host' for item in c.items]
+                self.assertEqual('rubylight-mac-io' in crates, 'opus' in path)
 
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
@@ -2153,7 +2157,8 @@ class LinuxTier0(unittest.TestCase):
             planned['host'].items,
             ['butterpollo', 'butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy',
              'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
-             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io', 'rubylight-mcp',
+             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
+             'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',
              'rubylight-transport'],
         )
         self.assertEqual(planned['host'].skip, '')
@@ -2172,7 +2177,8 @@ class LinuxTier0(unittest.TestCase):
             planned['host'].check_only,
             ['butterpollo', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session',
              'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
-             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io', 'rubylight-mcp',
+             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
+             'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',
              'rubylight-transport'],
         )
         self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))

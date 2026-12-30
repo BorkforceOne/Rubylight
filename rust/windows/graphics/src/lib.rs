@@ -18,7 +18,20 @@ pub mod capture {
     pub use crate::radeon::panel_driver;
     pub use rubylight_linux_graphics::capture::*;
 }
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
+use rubylight_mac_graphics::process_info;
+#[cfg(target_os = "macos")]
+pub use rubylight_mac_graphics::{
+    compute, device_loss, encoder, ffmpeg, foreground, frame_pool, gpu_priority, gpu_probe,
+    host_diag, image, nvidia_enhance, overlay, present_timing, rtx_video, telemetry, timing,
+    truehdr, vulkan,
+};
+#[cfg(target_os = "macos")]
+pub mod capture {
+    pub use crate::radeon::panel_driver;
+    pub use rubylight_mac_graphics::capture::*;
+}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod nvenc {
     /// The profile API requires the Windows driver, independently of NVENC availability.
     pub(crate) fn system_library(name: &str) -> anyhow::Result<libloading::Library> {
@@ -32,7 +45,7 @@ pub(crate) mod adlx_system;
 pub mod amf;
 #[cfg(windows)]
 pub mod capture;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod codec_probe;
 // The CPU reference tests also run against host-memory images on Linux.
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -61,7 +74,7 @@ pub mod gpu_priority;
 pub mod gpu_probe;
 #[cfg(windows)]
 mod gpu_time;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod graphics_check;
 #[cfg(windows)]
 pub mod host_diag;
@@ -71,9 +84,9 @@ pub mod image;
 pub mod nvenc;
 #[cfg(windows)]
 pub mod nvidia_enhance;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod nvidia_profile;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod nvidia_settings;
 #[cfg(windows)]
 pub mod overlay;
@@ -85,9 +98,9 @@ pub(crate) mod process_info;
 pub mod pyrowave;
 #[cfg(windows)]
 pub mod qsv;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod radeon;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod rtx_profiles;
 #[cfg(windows)]
 pub mod rtx_video;
@@ -99,7 +112,7 @@ pub(crate) mod text;
 pub mod timing;
 #[cfg(windows)]
 pub mod truehdr;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod user_helper;
 #[cfg(windows)]
 pub mod vulkan;

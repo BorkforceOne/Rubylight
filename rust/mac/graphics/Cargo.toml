@@ -1,0 +1,37 @@
+[package]
+name = "rubylight-mac-graphics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "macOS capture, encoding and GPU information behind the API of butterpollo-win-graphics"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+butterpollo-config = { path = "../../core/config" }
+butterpollo-media-policy = { path = "../../core/media-policy" }
+libloading = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp", "gif", "ico", "tiff"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-foundation = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-video-toolbox = "0.3"
+libc = "0.2"
+rubylight-mac-display = { path = "../display" }
+
+[dev-dependencies]
+tempfile = "3.23"
+
+[lints]
+workspace = true

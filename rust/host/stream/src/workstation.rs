@@ -507,7 +507,7 @@ impl WindowFactory for WindowOffers {
             })
             .map_err(failed(RefusalStep::FeedCapture))?;
         self.local.pictures.borrow_mut().insert(&target);
-        #[cfg_attr(windows, expect(unused_mut))]
+        #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
         let mut video = WindowVideo {
             bits: self
                 .game
@@ -1064,11 +1064,14 @@ impl WindowVideo {
                 return Ok(self.encoded(&image, true, bitrate_kbps)?);
             }
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         let _ = bitrate_kbps;
         Ok(done?)
     }
 }
+
+/// Refusal shared by Work startup and the console.
+pub const MACOS_UNAVAILABLE: &str = "Work isn't available on macOS yet.";
 
 #[cfg(test)]
 mod tests {

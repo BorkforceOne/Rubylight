@@ -45,6 +45,9 @@ impl Drop for LockingGuard {
 
 impl Watch {
     pub(crate) fn poll(&mut self, h: &Shared) {
+        if cfg!(target_os = "macos") {
+            return;
+        }
         let enabled = h.config.read().unwrap().boolean(KEY, false);
         let devices = enabled && devices_connected(h);
         if !self.state.tick(enabled, devices, Instant::now())

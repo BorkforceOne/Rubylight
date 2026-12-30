@@ -663,8 +663,8 @@ impl<D: Driver> GamepadThread<D> {
             && !self.refused_for_good()
             && self.shared.failed.load(Ordering::Acquire) & mask == 0
     }
-    /// Whether the driver can't be opened for as long as this host runs, because it was started
-    /// without administrator rights.
+    /// Whether the driver can't be opened without the user's help: on Windows the host was started
+    /// without administrator rights, on a Mac the app that makes controllers is missing.
     pub fn refused_for_good(&self) -> bool {
         self.shared.refused.load(Ordering::Acquire)
     }

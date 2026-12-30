@@ -8,5 +8,10 @@ fn main() {
         std::process::exit(1);
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() -> anyhow::Result<()> {
+    anyhow::bail!(butterpollo_stream::updater::MACOS_UNAVAILABLE);
+}

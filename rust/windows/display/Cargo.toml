@@ -8,6 +8,9 @@ license.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rubylight-linux-display = { path = "../../linux/display" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rubylight-mac-display = { path = "../../mac/display" }
+
 [target.'cfg(windows)'.dependencies]
 anyhow.workspace = true
 serde.workspace = true

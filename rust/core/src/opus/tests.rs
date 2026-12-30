@@ -1,7 +1,7 @@
 //! Round-trip channel layouts and microphone packet recovery.
 use super::*;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 #[test]
 fn a_tone_survives_the_encoder() {
     let mut encoder = Opus::new(Path::new("/"), 2, false).unwrap();
@@ -44,7 +44,7 @@ fn native_opus_round_trip_preserves_every_surround_channel_and_quality_layout() 
             }
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     let root = std::path::PathBuf::from("/");
     #[cfg(windows)]
     let root = std::path::PathBuf::from(

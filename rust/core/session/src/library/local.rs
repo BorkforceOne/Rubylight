@@ -125,7 +125,7 @@ pub fn local(folder: &Path, programs: &[Program]) -> Option<Game> {
     let title = name_key(&name);
     // The Linux scanner already checked the executable bit. Native ELF binaries, scripts
     // and AppImages need not have an extension. Windows records retain the .exe check.
-    let native = cfg!(target_os = "linux") && folder.is_absolute();
+    let native = cfg!(any(target_os = "linux", target_os = "macos")) && folder.is_absolute();
     let program = programs
         .iter()
         .filter(|program| {

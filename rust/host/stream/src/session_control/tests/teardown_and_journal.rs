@@ -255,12 +255,12 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     assert!(held(&setup));
     assert!(setup.game_running());
 
-    // Default (on) and explicit on: stays while the game runs, also after the
-    // grace period released the display, preventing audio endpoint churn across
-    // reconnects (nightjar#7).
-    for cfg in [
-        "dd_config_revert_delay=0",
-        &format!("{ON}\ndd_config_revert_delay=0"),
+    // Default (on, but off on a Mac, whose programs keep their output) and explicit on: stays
+    // while the game runs, also after the grace period released the display, preventing audio
+    // endpoint churn across reconnects (nightjar#7).
+    for (cfg, holds) in [
+        ("dd_config_revert_delay=0", !cfg!(target_os = "macos")),
+        (&format!("{ON}\ndd_config_revert_delay=0"), true),
     ] {
         let setup = Setup::new(cfg);
         let _session = setup.suspended();
@@ -268,7 +268,7 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
         route(&setup);
         setup.host().reap_paused_display();
         setup.host().reap_paused_display();
-        assert!(held(&setup), "{cfg}");
+        assert_eq!(held(&setup), holds, "{cfg}");
         assert_eq!(setup.state(), State::Idle);
         assert_eq!(setup.displays(), 0);
         // Turning the setting off releases it at the next reap.
@@ -520,7 +520,7 @@ fn prevent_delete(path: &std::path::Path, _share: u32) -> impl FnOnce() {
             .unwrap();
         move || drop(held)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::fs::PermissionsExt;
         let folder = path.parent().unwrap();

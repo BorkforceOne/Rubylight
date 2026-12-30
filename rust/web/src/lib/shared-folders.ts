@@ -3,7 +3,7 @@
 // The host reads shared_folders as a JSON list of {id, name, path}
 // (config.rs, parse_shared_folders) and shares nothing while any entry is
 // refused, so the console checks every rule the host does before saving.
-import { linuxHost } from './platform';
+import { linuxHost, posixHost } from './platform';
 import { localLinuxPath } from './paths';
 
 export interface SharedFolder {
@@ -97,7 +97,7 @@ export function folderErrors(folders: readonly SharedFolder[]): FolderProblems[]
     const path = folder.path.trim();
     return {
       name: !name ? 'Enter a name.' : (names.get(name.toLowerCase()) ?? 0) > 1 ? 'Another folder has this name.' : '',
-      path: linuxHost
+      path: posixHost
         ? validFolderRoot(path) ? '' : 'Enter an absolute folder path without . or .., for example /home/user/Games.'
         : !path
         ? 'Enter the folder’s full path, such as D:\\Games.'

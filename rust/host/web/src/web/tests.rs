@@ -976,6 +976,7 @@ async fn guard_rejects_malformed_and_duplicate_origin_headers() {
     assert_eq!(duplicate.status(), StatusCode::FORBIDDEN);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 mod background_start;
 mod graphics_check;
 mod regressions;

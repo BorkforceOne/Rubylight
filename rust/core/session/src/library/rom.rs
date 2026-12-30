@@ -82,7 +82,9 @@ pub fn valid_profile_path(path: &str) -> bool {
     if trimmed.is_empty() || trimmed.contains(['\0', '\r', '\n', '"']) {
         return false;
     }
-    if cfg!(target_os = "linux") && crate::network_path::posix_absolute(trimmed) {
+    if cfg!(any(target_os = "linux", target_os = "macos"))
+        && crate::network_path::posix_absolute(trimmed)
+    {
         return !trimmed.contains('\\')
             && !trimmed.split('/').any(|part| matches!(part, "." | ".."));
     }
@@ -198,7 +200,8 @@ pub fn parse_rom_profiles(text: &str) -> Result<Vec<RomProfile>, String> {
                 profile.id, emulator_str
             ));
         }
-        if !(cfg!(target_os = "linux") && crate::network_path::posix_absolute(&emulator_str))
+        if !(cfg!(any(target_os = "linux", target_os = "macos"))
+            && crate::network_path::posix_absolute(&emulator_str))
             && !emulator_str.to_ascii_lowercase().ends_with(".exe")
         {
             return Err(format!(
@@ -368,7 +371,7 @@ pub fn format_args(template: &str, rom_path: &Path) -> Result<String, String> {
             || expanded
                 .chars()
                 .any(|c| c.is_ascii_whitespace() || c == '"');
-        if cfg!(target_os = "linux") && rom_path.is_absolute() {
+        if cfg!(any(target_os = "linux", target_os = "macos")) && rom_path.is_absolute() {
             // Linux's launcher reads shell words but runs the emulator directly. Quote all
             // the literals, including file names containing backslashes or single quotes.
             formatted.push(format!("'{}'", expanded.replace('\'', "'\\''")));

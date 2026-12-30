@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, macHost } from '../../lib/platform';
   import { onDestroy } from 'svelte';
   import Button from '../Button.svelte';
   import { api } from '../../lib/api';
@@ -47,7 +47,9 @@
     if (action || phase === 'stopped') return;
     const ok = await confirm({
       title: 'Quit Rubylight?',
-      message: linuxHost
+      message: macHost
+        ? 'This console goes offline. Start Rubylight again to reconnect.'
+        : linuxHost
         ? 'Streaming stops and this console goes offline. Start Rubylight again to reconnect.'
         : 'Streaming stops and this console goes offline.\n\nWhen Rubylight runs as a service, Windows restarts it after a crash but not after Quit. It stays stopped until you start the service again or restart the PC.',
       confirm: 'Quit',
@@ -71,7 +73,7 @@
   title="Rubylight"
   level={2}
   state={states[phase]}
-  text="Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again."
+  text={macHost ? 'Restart applies settings that need it. Quit stops Rubylight until it is started again.' : 'Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.'}
 >
   {#snippet actions()}
     {#if phase !== 'late'}

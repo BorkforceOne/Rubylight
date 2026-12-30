@@ -31,6 +31,15 @@ use std::{
     time::Instant,
 };
 
+#[cfg(target_os = "macos")]
+const PARENT: &str = "Work needs a supported desktop.";
+#[cfg(target_os = "macos")]
+const CHECKING: &str = "Checking Work settings.";
+#[cfg(target_os = "macos")]
+const APPS_READY: &str = "Work applications are ready.";
+#[cfg(target_os = "macos")]
+const RECOVER: &str = "Work desktop recovery isn't available on macOS yet.";
+
 const DISABLED: &str = "Work is off. Choose approved applications and turn on Work in Setup.";
 const CONFIG: &str = "Review approved applications, local folder paths and the Work port in Setup.";
 const PORT_OVERLAP: &str = "The Work port overlaps a host service. Choose another port.";
@@ -40,7 +49,7 @@ const PORT_TAKEN: &str =
 const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work again.";
 #[cfg(windows)]
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
@@ -64,7 +73,7 @@ const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
 const CLIPBOARD_PRIVACY: &str = RefusalReason::ClipboardPrivacy.text();
 #[cfg(any(windows, test, feature = "test-support"))]
 const OWNER_SIGN_IN: &str = RefusalReason::OwnerSignIn.text();
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 const CREDENTIAL_GUARD: &str = "Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.";
 const OWNER_IDENTITY: &str = RefusalReason::OwnerIdentity.text();
 const OWNER_REDIRECTION: &str = RefusalReason::OwnerRedirection.text();
@@ -124,7 +133,7 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
 
 /// Credential Guard is asked for only once Windows has refused the sign-in, so it is never blamed
 /// for a listener that did not answer, nor on a PC where Work starts.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 fn sign_in_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
     guarded: impl FnOnce() -> Option<bool>,
@@ -162,6 +171,9 @@ fn report(path: &Path, message: &'static str) {
         .insert(path.into(), message);
 }
 pub fn readiness(path: &Path) -> &'static str {
+    if cfg!(target_os = "macos") {
+        return crate::workstation::MACOS_UNAVAILABLE;
+    }
     STATUS
         .lock()
         .ok()
@@ -346,7 +358,7 @@ pub fn pretend_sign_out(h: &Shared) {
     report(&h.directory, SIGN_OUT);
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) fn set_cleanup_pending_for_test(path: &Path, pending: bool) {
     report(path, if pending { RECOVER } else { DISABLED });
 }
@@ -367,7 +379,7 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
     if state == "ready" && !names.is_empty() {
         return (
             state,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             format!(
                 "Work is ready, but can't open {names}. Check the paths and permissions of the approved programs in Setup."
             ),
@@ -441,6 +453,9 @@ fn validate(h: &Shared, policy: &WorkstationProvisioning) -> std::result::Result
 }
 
 pub fn start(h: &Shared, bind: IpAddr, browser: Arc<dyn BrowserPeers>) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
     if h.work_setup.transport.set((bind, browser)).is_ok() {
         let _ = configure(h, None, None, None);
     }
@@ -489,6 +504,9 @@ pub fn configure(
     expected_revision: Option<u64>,
 ) -> std::result::Result<(), &'static str> {
     use SetupRepairKind::*;
+    if cfg!(target_os = "macos") {
+        return Err(crate::workstation::MACOS_UNAVAILABLE);
+    }
     let setup = &h.work_setup;
     let (bind, browser) = setup
         .transport
@@ -925,7 +943,7 @@ fn provider(
             .upgrade()
             .map(|h| WorkerLink::in_profile(&h.directory))
             .unwrap_or_default(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         worker: WorkerLink::default(),
         host,
         playback,
@@ -1045,7 +1063,7 @@ fn install(
         .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
     #[cfg(windows)]
     workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
     #[cfg(target_os = "linux")]
     let config = {
@@ -1076,7 +1094,7 @@ fn install(
     let until = patience_ends();
     for app in &policy.applications {
         // One that is gone must not take the others with it.
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let program = app.path.as_path();
         #[cfg(windows)]
         let program = match installed_program(&app.path) {
@@ -1203,6 +1221,8 @@ fn install(
         { "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup." }
         #[cfg(target_os="linux")]
         {            CHILD_DESKTOP }
+        #[cfg(target_os = "macos")]
+        { crate::workstation::MACOS_UNAVAILABLE }
     })?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED.into());
@@ -1269,7 +1289,7 @@ fn refused_check(stage: &'static str, error: &anyhow::Error, reason: &'static st
 
 fn pin_application(
     #[cfg(windows)] program: &Found,
-    #[cfg(target_os = "linux")] program: &Path,
+    #[cfg(not(windows))] program: &Path,
     until: Instant,
 ) -> std::result::Result<ApprovedExecutable, &'static str> {
     patiently(program, until).map_err(|error| refused_check("application_err", &error, CONFIG))
@@ -1433,7 +1453,7 @@ fn measure(
     .map_err(|_| step("session_mismatch2"))?;
     Ok(next)
 }
-#[cfg(test)]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
     use butterpollo_session::workstation::store_app::Unsupported;

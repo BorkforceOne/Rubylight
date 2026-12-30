@@ -172,6 +172,7 @@ fn an_apps_window_frame_choice_reaches_the_stream() {
 }
 /// Every capture method that captures whole displays, AMD Direct Capture among them, gives way
 /// to WGC for a stream of the app's window, with a warning, instead of failing to open.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn an_app_window_stream_captures_with_wgc_whatever_whole_display_method_is_set() {
     use crate::state::test_support::Fixture;

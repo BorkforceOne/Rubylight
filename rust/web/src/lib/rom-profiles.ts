@@ -3,7 +3,7 @@
 // Mirrors rust/core/session/src/library/rom.rs so every validation rule is
 // checked inline before PATCH /api/config is sent to the host.
 
-import { linuxHost } from './platform';
+import { linuxHost, posixHost, windowsHost } from './platform';
 import { localLinuxPath } from './paths';
 import { validFolderId } from './shared-folders';
 
@@ -191,10 +191,10 @@ export function romProfileErrors(profiles: readonly RomProfile[]): RomProfilePro
           ? 'Profile name must be at most 120 characters.'
           : '',
       emulator: !emulator
-        ? linuxHost ? 'Enter the path to the emulator.' : 'Enter the emulator executable path (ending in .exe).'
+        ? posixHost ? 'Enter the path to the emulator.' : 'Enter the emulator executable path (ending in .exe).'
         : !validProfilePath(emulator)
           ? 'Enter a full path on this PC or network share (no relative paths or ..).'
-          : !linuxHost && !emulator.toLowerCase().endsWith('.exe')
+          : windowsHost && !emulator.toLowerCase().endsWith('.exe')
             ? 'Emulator path must point to an .exe executable.'
             : '',
       args: !args || !args.includes(ROM_PLACEHOLDER)

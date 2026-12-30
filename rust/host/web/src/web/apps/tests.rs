@@ -594,7 +594,7 @@ async fn rom_profiles_config_and_library_api_round_trip_and_sync() {
     std::fs::create_dir_all(&rom_dir).unwrap();
     let emu = emu_dir.join(if cfg!(windows) { "emu.exe" } else { "emu" });
     std::fs::write(&emu, b"mz").unwrap();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&emu, std::fs::Permissions::from_mode(0o700)).unwrap();

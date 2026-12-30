@@ -100,7 +100,7 @@ impl RunningApp {
         self.lossless = Some(Session::start(options, program, game, told));
         true
     }
-    #[cfg(test)]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(crate) fn set_lossless(&mut self, session: Session) {
         self.lossless = Some(session);
     }

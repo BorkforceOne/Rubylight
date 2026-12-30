@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, macHost, windowsHost } from '../../lib/platform';
   import { onMount, tick, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -96,7 +96,7 @@
       draft.perm = withAccess(draft.perm, next);
       // A preset decides co-op too (Play games and Everything join, Watch only does not),
       // except that a device turned off stays off.
-      if (!linuxHost) draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
+      if (windowsHost) draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
     }
   }
 
@@ -170,6 +170,8 @@
   }
 
   onMount(() => {
+    loadHostConfig();
+    if (macHost) return;
     api.displays
       .devices()
       .then((list) => (displays = list))
@@ -184,7 +186,6 @@
         profiles = [];
         profilesError = `Could not list color profiles: ${reason(error)}`;
       });
-    loadHostConfig();
   });
 
   const profileOptions = $derived.by(() => {
@@ -353,7 +354,7 @@
   <section>
     <h3>Permissions</h3>
     <AccessChoice legend="This device can" custom value={access} onchange={chooseAccess} />
-    {#if !linuxHost}
+    {#if windowsHost}
       <Toggle
         label="Can join co-op games"
         hint={launches
@@ -379,6 +380,7 @@
   </section>
   </details>
 
+  {#if !macHost}
   <details class="override" bind:open={displayOpen}><summary>Display for this device {#if modeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} onarrange={applyDisplayArrangement} />
@@ -409,6 +411,7 @@
   </section>
   </details>
 
+  {/if}
   <details class="override" bind:open={soundOpen}><summary>Sound</summary>
   <section>
     <div class="form-grid">
@@ -421,9 +424,12 @@
       <TristateField
         label="Keep PC audio playing"
         id="{uid}-play-audio-on-pc"
-        hint="Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."
+        hint={macHost
+          ? "Keep audio playing on this Mac's speakers while streaming to this device instead of muting them."
+          : "Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."}
         bind:value={draft.audio.play_audio_on_pc}
       />
+      {#if !macHost}
       <Field
         label="Audio output device"
         id="{uid}-audio-sink"
@@ -440,22 +446,26 @@
           {/each}
         </select>
       </Field>
+      {/if}
       <TristateField
         label="Night mode"
         id="{uid}-night"
         hint="Reduces loud spikes and boosts quiet dialogue for this device."
         bind:value={draft.audio.audio_night_mode}
       />
+      {#if !macHost}
       <TristateField
         label="Headphone surround"
         id="{uid}-surround"
         hint="Converts PC surround sound into directional stereo audio for headphones on this device. Turn off for speakers."
         bind:value={draft.audio.audio_headphone_surround}
       />
+      {/if}
     </div>
   </section>
   </details>
 
+  {#if !macHost}
   <details class="override" bind:open={couchOpen}><summary>Couch menu {#if couchInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <DeviceCouchOverrides {uid} bind:draft {openWithUnknown} {chordUnknown} {holdInvalid} {cornerInvalid} />
@@ -600,6 +610,8 @@
     </p>
   </section>
   </details>
+
+  {/if}
 
   <!-- Nothing to save, no bar, as on a game's page. -->
   {#if hasEdits || saving}

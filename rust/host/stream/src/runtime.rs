@@ -611,6 +611,9 @@ fn wake_on_stop(stop_signal: &Arc<StopSignal>, wake: Arc<Notify>) {
 /// resume notification does not depend on it. The registration ends when the returned guard
 /// drops.
 fn wake_on_resume(wake: Arc<Notify>) -> Option<butterpollo_win_io::power::ResumeWatch> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     match butterpollo_win_io::power::on_resume(move || wake.notify_one()) {
         Ok(watch) => Some(watch),
         Err(error) => {
@@ -667,7 +670,7 @@ pub async fn maintain(
     actions: Option<Receiver<Action>>,
     web_port: u16,
 ) {
-    {
+    if !cfg!(target_os = "macos") {
         // Installing Steam Streaming Speakers and waiting for their endpoint took seconds in the
         // first launch's audio route. This runs off the launch path: it holds no route lock, a
         // launch that starts meanwhile never waits for it, and a route's snapshot keeps the user's
@@ -678,7 +681,7 @@ pub async fn maintain(
             butterpollo_win_io::audio_route::warm_steam_speakers(&config, &directory);
         });
     }
-    {
+    if !cfg!(target_os = "macos") {
         let h = h.clone();
         tokio::spawn(async move {
             crate::lossless::recover_on_startup_task(h).await;

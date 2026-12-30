@@ -600,6 +600,28 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn serverinfo_names_the_mac_without_offering_uncapturable_audio_or_input() {
+        let f = crate::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        for client in [None, Some(&plain)] {
+            let body = serverinfo_xml(&f.host, client).await;
+            assert!(
+                body.contains("<HostPlatform>macos</HostPlatform>"),
+                "{body}"
+            );
+            for field in [
+                rubylight_protocol::audio_ext::CODECS_SERVERINFO_FIELD,
+                rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,
+                rubylight_protocol::keyboard_layout::SERVERINFO_FIELD,
+            ] {
+                assert!(!body.contains(&format!("<{field}>")), "{body}");
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn serverinfo_always_advertises_audio_passthrough_codecs() {
         let tag = format!(
@@ -732,7 +754,9 @@ pub(crate) mod tests {
                 f.host.paired.write().unwrap().clients[0] = client.clone();
             }
             let info = serverinfo_xml(&f.host, Some(&client)).await;
-            assert_eq!(info.contains("<HdrFormats>"), enabled, "{info}");
+            // A Mac streams no HDR yet.
+            let formats = enabled && !cfg!(target_os = "macos");
+            assert_eq!(info.contains("<HdrFormats>"), formats, "{info}");
             let response = applist(State(f.host.clone()), Extension(f.connection(true))).await;
             let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
             let list = String::from_utf8(bytes.to_vec()).unwrap();
@@ -744,7 +768,10 @@ pub(crate) mod tests {
                 "{list}"
             );
         }
-        assert!(serverinfo_xml(&f.host, None).await.contains("<HdrFormats>"));
+        assert_eq!(
+            serverinfo_xml(&f.host, None).await.contains("<HdrFormats>"),
+            !cfg!(target_os = "macos")
+        );
     }
 
     #[tokio::test]

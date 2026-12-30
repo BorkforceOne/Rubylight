@@ -6,6 +6,9 @@ use super::*;
 pub struct OnPc;
 impl Pc for OnPc {
     fn unavailable(&self) -> Option<String> {
+        if cfg!(target_os = "macos") {
+            return Some("The co-op helper isn't available on macOS.".into());
+        }
         if !butterpollo_win_io::process::is_system() {
             return Some("Co-op sessions need the host to run as the Rubylight Windows service, which starts the co-op helper as the signed-in user".into());
         }

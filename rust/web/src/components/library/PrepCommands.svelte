@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { windowsHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -66,7 +66,7 @@
             />
           </div>
           <div class="controls">
-            {#if !linuxHost || row.elevated}
+            {#if windowsHost || row.elevated}
               <label class="command-check">
                 <input type="checkbox" bind:checked={row.elevated} />
                 As administrator

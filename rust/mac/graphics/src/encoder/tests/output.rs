@@ -1,0 +1,321 @@
+//! What the client sees: colours, shapes, order, and the couch menu.
+use super::{decode::Decoder, pictures::*, *};
+use butterpollo_media_policy::display_policy;
+
+/// What a standard's definition makes of a colour, written out on its own here.
+fn expected([red, green, blue]: [u8; 3], csc_mode: u8) -> [f64; 3] {
+    let (kr, kb) = if csc_mode >> 1 == 0 {
+        (0.299, 0.114)
+    } else {
+        (0.2126, 0.0722)
+    };
+    let [r, g, b] = [red, green, blue].map(|value| f64::from(value) / 255.);
+    let y = kr * r + (1. - kr - kb) * g + kb * b;
+    let (cb, cr) = ((b - y) / (2. - 2. * kb), (r - y) / (2. - 2. * kr));
+    if csc_mode & 1 == 1 {
+        [y * 255., 128. + cb * 255., 128. + cr * 255.]
+    } else {
+        [16. + y * 219., 128. + cb * 224., 128. + cr * 224.]
+    }
+}
+
+#[test]
+fn colour_bars_keep_their_matrix_and_range_through_the_decoder() {
+    let _alone = alone();
+    let image = upload(&bars(640, 368));
+    for codec in [0, 1] {
+        for csc_mode in 0..4 {
+            let config = Negotiated {
+                csc_mode,
+                ..stream(codec, 640, 368)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+            let out = encode(&mut encoder, &image, true);
+            let full_range = csc_mode & 1 == 1;
+            let picture = Decoder::default().decode(codec, full_range, &out[0].bytes);
+            assert_eq!((picture.width, picture.height), (640, 368));
+            for (bar, colour) in BARS.into_iter().enumerate() {
+                let got = picture.at(bar * 80 + 40, 180);
+                for (got, want) in got.into_iter().zip(expected(colour, csc_mode)) {
+                    assert!(
+                        (f64::from(got) - want).abs() <= 2.5,
+                        "codec {codec} csc {csc_mode} {colour:?}: {got} is not {want:.1}"
+                    );
+                }
+            }
+            // The client reads the same from the stream's own header.
+            let sps = nal::units(&out[0].bytes);
+            let colour = if codec == 0 {
+                sps.filter_map(nal::h264_sps).next().unwrap().colour
+            } else {
+                sps.filter_map(nal::hevc_sps).next().unwrap().colour
+            };
+            assert_eq!(
+                colour.full_range, full_range,
+                "codec {codec} csc {csc_mode}"
+            );
+            let matrix = if csc_mode >> 1 == 0 { 6 } else { 1 };
+            assert_eq!(colour.description, Some((matrix, 1, matrix)));
+        }
+    }
+}
+
+#[test]
+fn detailed_pictures_come_back_as_they_went_in() {
+    let _alone = alone();
+    for codec in [0, 1] {
+        let config = Negotiated {
+            bitrate_kbps: 80_000,
+            ..stream(codec, 1280, 720)
+        };
+        let mut decoder = Decoder::default();
+        let mut encoder = Encoder::new_gpu(&config, &upload(&bars(1280, 720))).unwrap();
+        for turn in 0..6 {
+            let source = busy(1280, 720, turn, 0);
+            let out = encode(&mut encoder, &upload(&source), false);
+            assert_eq!(out.len(), 1);
+            let picture = decoder.decode(codec, false, &out[0].bytes);
+            let wrong: f64 = source
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(&picture.luma)
+                .map(|(from, &to)| {
+                    (expected([from[2], from[1], from[0]], 2)[0] - f64::from(to)).powi(2)
+                })
+                .sum();
+            let psnr = 10. * (255. * 255. / (wrong / f64::from(1280 * 720))).log10();
+            assert!(psnr > 32., "codec {codec} picture {turn}: {psnr:.1} dB");
+        }
+    }
+}
+
+#[test]
+fn one_picture_in_gives_that_picture_out_in_order() {
+    let _alone = alone();
+    // Both ways to control the rate: 720p60 and 1440p120.
+    for (width, height, fps) in [(1280, 720, 60), (2560, 1440, 120)] {
+        for codec in [0, 1] {
+            let config = Negotiated {
+                fps,
+                ..stream(codec, width, height)
+            };
+            let mut decoder = Decoder::default();
+            let first = upload(&numbered(width, height, 0));
+            let mut encoder = Encoder::new_gpu(&config, &first).unwrap();
+            for number in 1..12u8 {
+                let image = upload(&numbered(width, height, number));
+                let submitted = Instant::now();
+                let out = encode(&mut encoder, &image, false);
+                assert_eq!(out.len(), 1, "codec {codec} {width}x{height}");
+                assert_eq!(decoder.decode(codec, false, &out[0].bytes).number(), number);
+                assert_eq!(out[0].idr, number == 1);
+                assert!(matches!(out[0].unit, Unit::Whole));
+                assert_eq!(out[0].presentation, Some(image.captured));
+                assert!(out[0].latency.unwrap() <= submitted.elapsed());
+                assert_eq!(encoder.backlog(), 0);
+                assert!(!encoder.pending());
+            }
+        }
+    }
+}
+
+#[test]
+fn other_shapes_are_scaled_where_the_host_expects_the_picture() {
+    let _alone = alone();
+    let target = (1280, 720);
+    for source in [
+        (1920, 1080),
+        (1920, 1200),
+        (640, 480),
+        (2560, 1080),
+        (720, 1280),
+    ] {
+        let image = upload(&image(source.0, source.1, |_, _| [255, 255, 255]));
+        let mut encoder = Encoder::new_gpu(&stream(1, target.0, target.1), &image).unwrap();
+        let out = encode(&mut encoder, &image, true);
+        let picture = Decoder::default().decode(1, false, &out[0].bytes);
+        let (left, top, width, height) = display_policy::letterbox(source, target);
+        // A few pixels in and out of each edge: filters and the codec soften it.
+        let edges = [
+            (left, true),
+            (left + width, true),
+            (top, false),
+            (top + height, false),
+        ];
+        for (edge, across) in edges {
+            let limit = if across { target.0 } else { target.1 };
+            for (at, inside) in [
+                (edge.wrapping_sub(6), edge > limit / 2),
+                (edge + 5, edge < limit / 2),
+            ] {
+                if at >= limit {
+                    continue;
+                }
+                let (x, y) = if across {
+                    (at, target.1 / 2)
+                } else {
+                    (target.0 / 2, at)
+                };
+                let luma = picture.at(x as usize, y as usize)[0];
+                assert!(
+                    if inside { luma > 220 } else { luma < 32 },
+                    "{source:?}: {luma} at {x},{y}, expected inside: {inside}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_couch_menu_is_drawn_over_the_picture_and_goes_again() {
+    let _alone = alone();
+    let image = upload(&image(1280, 720, |_, _| [128, 128, 128]));
+    let mut encoder = Encoder::new_gpu(&stream(1, 1280, 720), &image).unwrap();
+    let mut decoder = Decoder::default();
+    let grey = expected([128; 3], 2)[0];
+    let near = |got: u8, want: f64| (f64::from(got) - want).abs() < 6.;
+    let rgba: Vec<u8> = (0..160 * 80).flat_map(|_| [200, 30, 60, 255]).collect();
+    let panel = Overlay::new(1, [320, 160], [320, 160], 2, rgba.into());
+    encoder.set_overlay(Some(panel));
+    assert!(encoder.has_overlay());
+    let out = encode(&mut encoder, &image, true);
+    let picture = decoder.decode(1, false, &out[0].bytes);
+    for (got, want) in picture
+        .at(480, 240)
+        .into_iter()
+        .zip(expected([200, 30, 60], 2))
+    {
+        assert!(near(got, want), "{got} is not {want}");
+    }
+    for (x, y) in [(300, 240), (660, 240), (480, 140), (480, 340)] {
+        assert!(near(picture.at(x, y)[0], grey), "{x},{y}");
+    }
+    encoder.set_overlay(None);
+    for _ in 0..4 {
+        let out = encode(&mut encoder, &image, false);
+        decoder.decode(1, false, &out[0].bytes);
+    }
+    let out = encode(&mut encoder, &image, true);
+    assert!(near(
+        decoder.decode(1, false, &out[0].bytes).at(480, 240)[0],
+        grey
+    ));
+    // One that does not fit the stream is an error, not a picture without it.
+    let wrong = Overlay::new(2, [1264, 0], [32, 16], 1, vec![0; 32 * 16 * 4].into());
+    encoder.set_overlay(Some(wrong));
+    let failed = encoder
+        .encode_gpu(&image, false, 0)
+        .and_then(|_| encoder.finish());
+    assert!(failed.err().unwrap().to_string().contains("couch menu"));
+}
+
+#[test]
+fn formats_the_mac_has_no_encoder_for_are_refused_in_words() {
+    let plan = |change: fn(&mut Negotiated)| {
+        let mut config = stream(1, 1920, 1080);
+        change(&mut config);
+        Plan::new(&config, &Config::default())
+    };
+    assert!(plan(|_| {}).is_ok());
+    for change in [
+        (|c| c.codec = 2) as fn(&mut Negotiated),
+        |c| c.codec = 3,
+        |c| c.hdr = true,
+        |c| c.sdr_10bit = true,
+        |c| c.yuv444 = true,
+        |c| c.csc_mode = 4,
+    ] {
+        let error = plan(change).unwrap_err();
+        assert!(error.downcast_ref::<NotOnThisGpu>().is_some(), "{error}");
+    }
+    let large = plan(|c| (c.codec, c.width) = (0, 5120)).unwrap_err();
+    assert_eq!(large.downcast_ref::<SizeTooLarge>().unwrap().width, 5120);
+    let config = Config::parse("encoder = nvenc\n").unwrap();
+    let error = Plan::new(&stream(0, 1280, 720), &config).unwrap_err();
+    assert!(error.to_string().contains("VideoToolbox"));
+}
+
+#[test]
+fn keeping_the_encoder_fast_costs_no_picture_and_no_level_beyond_5_2() {
+    let _alone = alone();
+    // At the 20 Mbps of `stream`. With less, pictures after a keyframe can be left out.
+    for (width, height, fps, level) in [
+        (2560, 1440, 120, 52),
+        (3440, 1440, 60, 52),
+        (1920, 1200, 120, 52),
+        (1920, 1080, 60, 42),
+        (1728, 1080, 144, 52),
+        (1728, 1080, 60, 42),
+        (1280, 720, 120, 42),
+    ] {
+        let image = pictures::upload(&pictures::bars(width, height));
+        for codec in [0, 1] {
+            let config = Negotiated {
+                fps,
+                ..stream(codec, width, height)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+            let mut levels = Vec::new();
+            for turn in 0..8 {
+                let out = encode(&mut encoder, &image, turn % 4 == 0);
+                assert_eq!(out.len(), 1, "{width}x{height}@{fps} {codec} {turn}");
+                let sets = nal::units(&out[0].bytes).filter(|u| nal::h264_type(u) == Some(7));
+                levels.extend(sets.map(|set| set[3]));
+            }
+            if codec == 0 {
+                assert_eq!(levels, [level; 2], "{width}x{height}@{fps}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_streams_that_macos_would_slow_down_are_hurried() {
+    let hurried = |codec, width, height, fps| {
+        let config = Negotiated {
+            fps,
+            ..stream(codec, width, height)
+        };
+        let plan = Plan::new(&config, &Config::default()).unwrap();
+        plan.hurried_fps()
+    };
+    assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
+    assert_eq!(hurried(1, 1920, 1080, 120), None);
+    assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
+    assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
+    assert_eq!(hurried(0, 1728, 1080, 60), None);
+    assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
+    assert_eq!(hurried(0, 1280, 720, 120), None);
+    assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
+    let capped = hurried(0, 1728, 1080, 144).unwrap();
+    assert!((240. ..250.).contains(&capped), "{capped}");
+}
+
+#[test]
+fn low_latency_control_is_kept_to_what_it_can_carry() {
+    let control = |width, height, fps| {
+        let config = Negotiated {
+            fps,
+            ..stream(1, width, height)
+        };
+        Plan::new(&config, &Config::default()).unwrap().control
+    };
+    assert_eq!(control(1920, 1080, 120), Control::Bounded);
+    assert_eq!(control(2560, 1440, 60), Control::Bounded);
+    assert_eq!(control(2560, 1440, 120), Control::Streaming);
+    assert_eq!(control(3840, 2160, 60), Control::Streaming);
+}
+
+#[test]
+fn throughput_only_applies_to_the_measured_chip_and_codec() {
+    let _alone = alone();
+    let image = upload(&bars(640, 480));
+    let measured = (crate::host_diag::chip().as_deref() == Some("Apple M5")).then_some(1_440_000);
+    for (codec, name) in [(0, "MaxThroughput"), (1, "HevcMaxThroughput")] {
+        let encoder = Encoder::new_gpu(&stream(codec, 640, 480), &image).unwrap();
+        assert_eq!(encoder.capability(name), measured);
+        assert_eq!(encoder.capability("Av1CapMaxThroughput"), None);
+    }
+}

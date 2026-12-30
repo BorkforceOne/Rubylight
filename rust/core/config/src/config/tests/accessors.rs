@@ -49,7 +49,7 @@ fn a_shared_folder_is_a_folder_on_a_drive() {
     }
     assert_eq!(
         super::valid_folder_root("/home/me/My games"),
-        cfg!(target_os = "linux")
+        cfg!(any(target_os = "linux", target_os = "macos"))
     );
     for root in [
         "/",

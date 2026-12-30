@@ -1,4 +1,4 @@
-import { linuxHost } from './platform';
+import { linuxHost, macHost } from './platform';
 import type { IconName } from '../components/Icon.svelte';
 
 /** A page of the console: in the sidebar, and found by the quick switcher (Ctrl+K). */
@@ -31,7 +31,7 @@ export const advanced: NavItem[] = [
     path: '/troubleshoot',
     label: 'Troubleshoot',
     icon: 'maintenance',
-    keywords: linuxHost ? 'Restart, displays, crash reports and settings backup.' : 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
+    keywords: macHost ? 'Restart and settings backup.' : linuxHost ? 'Restart, displays, crash reports and settings backup.' : 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
   },
   {
     path: '/sessions',

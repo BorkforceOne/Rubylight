@@ -394,7 +394,7 @@ pub fn folder_key(path: &str) -> String {
         .trim_end_matches(['\\', '/']);
     // Keep case for Linux paths and their already normalized keys. Otherwise two
     // different ROMs or game folders can acquire the same stable library id.
-    if cfg!(target_os = "linux")
+    if cfg!(any(target_os = "linux", target_os = "macos"))
         && path.starts_with(['/', '\\'])
         && !path[1..].starts_with(['/', '\\'])
     {

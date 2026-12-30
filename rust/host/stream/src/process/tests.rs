@@ -297,7 +297,7 @@ fn app_with_a_child() -> RunningApp {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         app.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     {
         app.cmd = "exec sleep 30".into();
     }

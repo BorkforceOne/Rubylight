@@ -1,5 +1,7 @@
 <script lang="ts">
   import FailureText from '../components/FailureText.svelte';
+  import Unavailable from '../components/Unavailable.svelte';
+  import { MAC_UNAVAILABLE, macHost } from '../lib/platform';
   import { onDestroy, onMount } from 'svelte';
   import ArtStage from '../components/ArtStage.svelte';
   import RecentClips from '../components/dvr/RecentClips.svelte';
@@ -471,6 +473,7 @@
   }
 
   onMount(() => {
+    if (macHost) return;
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     move = takeMove();
@@ -496,6 +499,12 @@
   }}
 />
 
+{#if macHost}
+<div class="page">
+  <PageHeader title="Stream" />
+  <Unavailable text={MAC_UNAVAILABLE.browser} />
+</div>
+{:else}
 <div class="page" bind:this={page}>
   <PageHeader title="Stream" subtitle="Play a game from this PC in this browser tab, with stereo sound, keyboard and mouse.">
   </PageHeader>
@@ -677,6 +686,7 @@
     <GuestPanel localStreaming={live} />
   {/if}
 </div>
+{/if}
 
 <style>
   .page {

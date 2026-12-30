@@ -259,7 +259,7 @@ pub(crate) const GPU_STOPPED: &str = "The video driver stopped responding. Hardw
 pub(crate) fn hardware_stopped() -> bool {
     #[cfg(target_os = "linux")]
     return butterpollo_win_graphics::device_loss::DeviceLost::fatal_latched();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     false
 }
 

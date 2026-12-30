@@ -80,7 +80,7 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
     let left = until.saturating_duration_since(Instant::now());
     #[cfg(target_os = "linux")]
     let encoder = Encoder::new_in_time(n, &frame, config, left);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let encoder = Encoder::new_gpu_options(n, &frame, config);
     let mut encoder = during(HelperStep::FirstEncoder, encoder)?;
     let units = encoder.encode_gpu(&frame, true, n.bitrate_kbps);

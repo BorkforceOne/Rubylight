@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn image_file_validation_checks_existence_and_size() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
         let valid = dir.path().join("poster.png");
         std::fs::write(&valid, b"\x89PNG\r\n\x1a\n").unwrap();
         let expected = std::fs::canonicalize(&valid).unwrap();
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn journal_round_trips_and_clears_cleanly() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(crate::test_temp_dir()).unwrap();
         assert_eq!(Journal::read(dir.path()), None);
         let j = Journal {
             mode: PrivacyCurtainMode::Poster,

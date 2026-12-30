@@ -12,7 +12,7 @@ pub(super) use windows::Win32::Networking::WinSock::{
     WSAEACCES as DENIED, WSAEFAULT as BAD_ADDRESS, WSAENOTSOCK as NOT_SOCKET,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod posix {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct Code(pub i32);
@@ -35,9 +35,10 @@ mod posix {
     pub(crate) const UNSUPPORTED: Code = Code(libc::EOPNOTSUPP);
     pub(crate) const NO_OPTION: Code = Code(libc::ENOPROTOOPT);
     /// A segmented send over a device without checksum offload (Linux before 6.11) or IPsec.
+    #[cfg(target_os = "linux")]
     pub(crate) const NO_OFFLOAD: Code = Code(libc::EIO);
     // An earlier ICMP port-unreachable arrives as a refused connection on Linux.
     pub(crate) const PORT_UNREACHABLE: Code = Code(libc::ECONNREFUSED);
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use posix::*;
