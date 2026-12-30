@@ -540,6 +540,8 @@ impl SessionThread<'_> {
                     &mut inline_sender,
                     peer,
                     latest,
+                    #[cfg(windows)]
+                    last_image.as_ref(),
                     &mut admission_trace,
                 )?;
             }
