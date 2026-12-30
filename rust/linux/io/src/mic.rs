@@ -11,19 +11,73 @@ use std::{
 /// 10 ms, a Moonlight microphone packet's half.
 const PERIOD: usize = RATE / 100;
 
+// A graph can override node.latency. Bound even an unexpected buffer request.
+const MAX_PERIOD: usize = 8192;
+
+struct Pending {
+    samples: VecDeque<f32>,
+    period: usize,
+    wanted: bool,
+}
+impl Default for Pending {
+    fn default() -> Self {
+        Self {
+            samples: VecDeque::with_capacity(2 * MAX_PERIOD),
+            period: PERIOD,
+            wanted: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Queue {
-    samples: Mutex<VecDeque<f32>>,
+    pending: Mutex<Pending>,
     wanted: Condvar,
 }
 impl Samples for Queue {
     fn process(&self, samples: &mut [f32], channels: usize, _: u64) {
-        let mut queue = self.samples.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut queue = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        queue.period = (samples.len() / channels).clamp(PERIOD, MAX_PERIOD);
         for frame in samples.chunks_exact_mut(channels) {
-            frame.fill(queue.pop_front().unwrap_or(0.));
+            frame.fill(queue.samples.pop_front().unwrap_or(0.));
         }
+        queue.wanted = true;
         drop(queue);
         self.wanted.notify_one();
+    }
+}
+
+impl Queue {
+    fn wait(&self, timeout: Duration) -> bool {
+        let queue = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let (queue, _) = self
+            .wanted
+            .wait_timeout_while(queue, timeout, |q| !q.wanted)
+            .unwrap_or_else(PoisonError::into_inner);
+        queue.wanted
+    }
+
+    fn write(
+        &self,
+        scratch: &mut Vec<f32>,
+        pull: impl FnOnce(usize, usize, usize, &mut Vec<f32>) -> usize,
+    ) -> usize {
+        let (padding, period) = {
+            let mut queue = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            // A cycle during pull must still be visible to the next wait.
+            queue.wanted = false;
+            (queue.samples.len(), queue.period)
+        };
+        let silence = pull(2 * period, padding, period, scratch);
+        let written = scratch.len();
+        scratch.resize(written + silence, 0.);
+        // All playout, concealment and allocation stays outside the callback's lock.
+        // Publish at most the original two 10 ms periods per critical section.
+        for block in scratch.chunks(2 * PERIOD) {
+            let mut queue = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.samples.extend(block);
+        }
+        written
     }
 }
 
@@ -55,19 +109,16 @@ impl Render {
     }
     /// Frames played per wake-up.
     pub fn period(&self) -> usize {
-        PERIOD
+        self.queue
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .period
     }
     /// Waits for the device to want more, up to `timeout`.
     pub fn wait(&self, timeout: Duration) {
-        let queue = self
-            .queue
-            .samples
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let _ = self.queue.wanted.wait_timeout(
-            queue,
-            timeout.clamp(Duration::from_millis(1), Duration::from_secs(1)),
-        );
+        self.queue
+            .wait(timeout.clamp(Duration::from_millis(1), Duration::from_secs(1)));
     }
     /// Moves what the device has room for from `playout`. Returns the samples written.
     pub fn fill(&mut self, playout: &mut Playout) -> Result<usize> {
@@ -90,20 +141,48 @@ impl Render {
         pull: impl FnOnce(usize, usize, usize, &mut Vec<f32>) -> usize,
     ) -> Result<usize> {
         self.stream.check()?;
-        let padding = self
-            .queue
-            .samples
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        let silence = pull(2 * PERIOD, padding, PERIOD, &mut self.scratch);
-        let mut queue = self
-            .queue
-            .samples
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        queue.extend(&self.scratch);
-        queue.extend(std::iter::repeat_n(0., silence));
-        Ok(self.scratch.len())
+        Ok(self.queue.write(&mut self.scratch, pull))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_cycles_keep_the_same_delay_and_large_cycles_are_complete() {
+        for frames in [128, 240, 480, 1024, 2048, 4096, MAX_PERIOD] {
+            let queue = Queue::default();
+            let mut out = vec![0.; frames * 2];
+            let mut scratch = Vec::new();
+            let mut playout = Playout::default();
+            queue.process(&mut out, 2, 0);
+            for _ in 0..50 {
+                playout.push(&vec![0.5; frames.max(PERIOD)]);
+                queue.write(&mut scratch, |buffer, padding, period, samples| {
+                    assert_eq!(period, frames.max(PERIOD));
+                    assert_eq!(buffer, 2 * period);
+                    playout.pull(buffer, padding, period, samples)
+                });
+                queue.process(&mut out, 2, 0);
+                assert!(out.iter().all(|&sample| sample == 0.5), "{frames}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cycle_during_pull_wakes_the_next_fill() {
+        let queue = Queue::default();
+        let mut scratch = Vec::new();
+        queue.write(&mut scratch, |_, _, _, _| {
+            queue.process(&mut [0.; 2048], 2, 0);
+            0
+        });
+        assert!(queue.wait(Duration::ZERO));
+        queue.write(&mut scratch, |_, padding, period, _| {
+            assert_eq!((padding, period), (0, 1024));
+            0
+        });
+        assert!(!queue.wait(Duration::ZERO));
     }
 }
