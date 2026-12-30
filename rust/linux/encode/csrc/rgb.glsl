@@ -1,6 +1,8 @@
 // Sampling, transfer functions and overlays shared by image and buffer outputs.
 // BT.2100 HLG follows the host's color.hlsl reference, adapted from Foundation
 // Sunshine (AlkaidLab/foundation-sunshine 880f1ef, Foundation Sunshine authors, GPL-3.0).
+// Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight), 2026-12-30:
+// limit HLG and wide SDR before computing luma and chroma.
 layout(binding = 2, std430) readonly buffer Layers { uint rgba[]; };
 // A shader of its own, so that a picture shown pixel for pixel pays nothing for this
 layout(constant_id = 3) const bool SHRINK = false;
@@ -116,12 +118,12 @@ vec3 encodeLight(vec3 light)
 		// BT.2100 reference display at 1000 nits, system gamma 1.2.
 		vec3 display = light / 1000.;
 		vec3 scene = display * pow(max(dot(display, vec3(.2627, .6780, .0593)), 1e-6), -1. / 6.);
-		return mix(.17883277 * log(max(12. * scene - .28466892, 1e-6)) + .55991073,
-		           sqrt(3. * scene), lessThanEqual(scene, vec3(1. / 12.)));
+		return clamp(mix(.17883277 * log(max(12. * scene - .28466892, 1e-6)) + .55991073,
+		           sqrt(3. * scene), lessThanEqual(scene, vec3(1. / 12.))), 0., 1.);
 	}
 	vec3 v = light / p.white;
 	if ((p.flags & WIDE_SDR) != 0u)
-		return mix(1.099 * pow(v, vec3(.45)) - .099, 4.5 * v, lessThan(v, vec3(.018)));
+		return clamp(mix(1.099 * pow(v, vec3(.45)) - .099, 4.5 * v, lessThan(v, vec3(.018))), 0., 1.);
 	v = max(to709(v), 0.);
 	return min(mix(1.055 * pow(v, vec3(1. / 2.4)) - .055, 12.92 * v, lessThanEqual(v, vec3(.0031308))), 1.);
 }
