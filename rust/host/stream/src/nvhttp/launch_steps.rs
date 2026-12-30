@@ -961,7 +961,7 @@ pub(super) fn prepare_launch_app(
                         activate,
                         || h.launch_stopped(),
                     )? {
-                        let message = "The desktop did not confirm the layout after preparation commands. Rubylight will use the displays visible to capture when the stream starts.";
+                        let message = "The desktop did not confirm the display layout after the preparation commands. Rubylight uses the displays it finds when the stream starts.";
                         tracing::warn!(output, message);
                         launch.warnings.set("display_layout", message);
                         return Ok(());

@@ -29,6 +29,9 @@ const SETTLE: Duration = Duration::from_secs(10);
 const LONGEST_WATCH: Duration = Duration::from_secs(5);
 /// For the helper's answer and the new main display together.
 const HELPER_BUDGET: Duration = Duration::from_secs(3);
+/// macOS sometimes accepts the change and never makes it, seen when a stream starts right after
+/// another one. A new helper then gets it at once, so it is asked again after this long.
+const ATTEMPT: Duration = Duration::from_secs(1);
 /// How often a helper that ended by itself is replaced in one stream.
 const REPLACEMENTS: u8 = 3;
 
@@ -180,19 +183,45 @@ impl Active {
             self.ended <= REPLACEMENTS,
             "its helper keeps ending by itself"
         );
-        // What an earlier one did is undone already.
-        self.helper = None;
         let until = Instant::now() + HELPER_BUDGET;
-        self.helper = Some(Helper::of_host("--hold-main-display", &[id], until)?);
-        while CGMainDisplayID() != id {
+        ask(
+            until,
+            ATTEMPT,
+            || {
+                // Ends the earlier one first: macOS undoes what it did.
+                self.helper = None;
+                self.helper = Some(Helper::of_host("--hold-main-display", &[id], until)?);
+                Ok(())
+            },
+            || CGMainDisplayID() == id,
+        )?;
+        Ok(true)
+    }
+}
+
+/// Starts a change and waits for it, and starts it again every `attempt` until `until`.
+fn ask(
+    until: Instant,
+    attempt: Duration,
+    mut start: impl FnMut() -> Result<()>,
+    made: impl Fn() -> bool,
+) -> Result<()> {
+    loop {
+        start()?;
+        let again = (Instant::now() + attempt).min(until);
+        while !made() {
+            let now = Instant::now();
             // Another program holds the main display, or macOS is slow.
-            ensure!(
-                Instant::now() < until,
-                "macOS has not made it the main display yet"
-            );
+            ensure!(now < until, "macOS has not made it the main display yet");
+            if now >= again {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
-        Ok(true)
+        if made() {
+            return Ok(());
+        }
+        tracing::info!("macOS did not change the main display; asking again");
     }
 }
 
@@ -388,6 +417,27 @@ mod tests {
             assert!(!active.note_ended(), "each end counts once");
         }
         assert!(active.ended > REPLACEMENTS);
+    }
+
+    #[test]
+    fn a_change_macos_dropped_is_asked_for_again_in_the_same_budget() {
+        let asked = std::cell::Cell::new(0);
+        let start = || {
+            asked.set(asked.get() + 1);
+            Ok(())
+        };
+        let soon = Duration::from_millis(20);
+        ask(Instant::now() + SETTLE, soon, start, || asked.get() == 2).unwrap();
+        assert_eq!(asked.get(), 2);
+
+        // One that works is asked for once.
+        asked.set(0);
+        ask(Instant::now() + SETTLE, soon, start, || true).unwrap();
+        assert_eq!(asked.get(), 1);
+
+        let began = Instant::now();
+        assert!(ask(began + soon * 3, soon, start, || false).is_err());
+        assert!(began.elapsed() < SETTLE);
     }
 
     #[test]

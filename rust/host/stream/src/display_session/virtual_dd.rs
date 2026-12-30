@@ -1,6 +1,7 @@
 //! Virtual display resolution, shared/joined identity selection, and display
 //! arrangement acquisition and verification during stream preparation.
 use super::launch_monitor::Picked;
+use super::mode_report::SYSTEM;
 use super::policy::{
     REMEMBERED_RESOLUTION, asked_game_display, browser_keeps_monitors, display_is_fixed,
     is_second_screen, second_monitor, virtual_display_identity, virtual_display_layout,
@@ -542,11 +543,11 @@ pub(super) fn acquire_and_verify_layout<'a>(
                             output = %output,
                             planned = expected,
                             actual,
-                            "Windows did not apply the virtual display layout"
+                            "the virtual display layout was not applied"
                         );
                         launch.warnings.set(
                             "display_layout",
-                            format!("Windows did not apply the {expected} display layout; the stream's display is {actual}. Check that no other display tool rearranges displays, then reconnect."),
+                            format!("{SYSTEM} did not apply the {expected} display layout; the stream's display is {actual}. Check that no other display tool rearranges displays, then reconnect."),
                         );
                         false
                     }

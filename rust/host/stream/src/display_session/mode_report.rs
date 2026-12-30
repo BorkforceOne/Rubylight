@@ -5,6 +5,15 @@ use butterpollo_media_policy::display_swap_chain::Decision;
 use butterpollo_session::session::Warnings;
 use std::sync::{Arc, Mutex};
 
+/// The system the warnings name.
+pub(super) const SYSTEM: &str = if cfg!(target_os = "macos") {
+    "macOS"
+} else if cfg!(target_os = "linux") {
+    "Linux"
+} else {
+    "Windows"
+};
+
 /// What the display shows compared with the stream's request, on the card of
 /// the launch that uses the display now. A retained game display moves to
 /// the next launch, which sees the last finding at once.
@@ -100,17 +109,17 @@ impl ModeReportState {
             None => self.warnings.clear("display_repair"),
         }
         match &self.primary_refused {
-            Some(error) => self.warnings.set("display_primary", format!("Windows kept another display as the main screen and the virtual display could not be made the main one again ({error}), so games open on your monitor instead of the stream. Set the virtual display layout to Exclusive for this device, or make the virtual display the main screen in Windows display settings and reconnect.")),
+            Some(error) => self.warnings.set("display_primary", format!("{SYSTEM} kept another display as the main screen and the virtual display could not be made the main one again ({error}), so games open on your monitor instead of the stream. Set the virtual display layout to Exclusive for this device, or make the virtual display the main screen in {SYSTEM} display settings and reconnect.")),
             None => self.warnings.clear("display_primary"),
         }
         if let Some(stop) = self.primary_stopped {
             let what = match stop {
                 PrimaryStop::Refused => {
-                    "Windows refused to make the virtual display the main screen again"
+                    format!("{SYSTEM} refused to make the virtual display the main screen again")
                 }
-                PrimaryStop::KeptTaking => "Windows kept taking the main screen back",
+                PrimaryStop::KeptTaking => format!("{SYSTEM} kept taking the main screen back"),
             };
-            self.warnings.set("display_primary_kept", format!("{what}, so Rubylight leaves it where Windows puts it for the rest of the stream. Games open on your monitor instead of the stream; choose Exclusive for this device, or keep the virtual display as the main screen in Windows display settings."));
+            self.warnings.set("display_primary_kept", format!("{what}, so Rubylight leaves it where {SYSTEM} puts it for the rest of the stream. Games open on your monitor instead of the stream; choose Exclusive for this device, or keep the virtual display as the main screen in {SYSTEM} display settings."));
         } else {
             self.warnings.clear("display_primary_kept");
         }
