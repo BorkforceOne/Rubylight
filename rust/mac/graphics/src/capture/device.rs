@@ -13,6 +13,7 @@ pub struct Device {
     refresh_mhz: u32,
     display_id: u32,
     pub(super) hdr: bool,
+    pub(crate) yuv: Option<super::Yuv420>,
     pub(super) virtual_display: bool,
 }
 
@@ -37,6 +38,7 @@ impl Device {
             display_id: monitor.core_graphics_id(),
             virtual_display: monitor.is_rubylight(),
             hdr: false,
+            yuv: None,
         })
     }
 
@@ -62,6 +64,7 @@ impl Device {
             display_id: 0,
             virtual_display: false,
             hdr: false,
+            yuv: None,
         }
     }
 

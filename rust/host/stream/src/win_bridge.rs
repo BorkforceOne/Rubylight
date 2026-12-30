@@ -106,6 +106,8 @@ pub(crate) fn capture_env() -> CaptureEnv {
         #[cfg(windows)]
         vdd: Some(vdd::bridge()),
         user_launcher: Some(user_launcher()),
+        #[cfg(target_os = "macos")]
+        yuv: None,
     }
 }
 
@@ -309,8 +311,12 @@ pub fn open_capture(
     hdr: bool,
     config: &Config,
     warnings: Arc<Warnings>,
+    #[cfg(target_os = "macos")] yuv: Option<capture::Yuv420>,
 ) -> Result<Capture> {
-    Capture::open_for_stream_with_env(target, kind, hdr, config, warnings, &capture_env())
+    let env = capture_env();
+    #[cfg(target_os = "macos")]
+    let env = CaptureEnv { yuv, ..env };
+    Capture::open_for_stream_with_env(target, kind, hdr, config, warnings, &env)
 }
 
 pub(crate) fn switch_capture(

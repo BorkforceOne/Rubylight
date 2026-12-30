@@ -1,13 +1,13 @@
 //! Captured pictures on macOS.
 
-use super::Device;
+use super::{Device, Yuv420, stream::FormatError};
 use anyhow::{Context, Result, ensure};
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
     CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
-    kCVPixelFormatType_32BGRA,
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -72,11 +72,40 @@ impl GpuImage {
             format
                 == if hdr {
                     objc2_core_video::kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+                } else if gpu.yuv.is_some() {
+                    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                 } else {
                     kCVPixelFormatType_32BGRA
                 },
-            "ScreenCaptureKit returned a picture in an unexpected format"
+            FormatError("ScreenCaptureKit returned a picture in an unexpected format")
         );
+        if gpu.yuv.is_some() {
+            use objc2_core_video::*;
+            // SAFETY: These CoreVideo keys and values are constants. Read only
+            // the immutable attachments, with no propagation mode requested.
+            unsafe {
+                for (key, value) in [
+                    (
+                        kCVImageBufferColorPrimariesKey,
+                        kCVImageBufferColorPrimaries_ITU_R_709_2,
+                    ),
+                    (
+                        kCVImageBufferTransferFunctionKey,
+                        kCVImageBufferTransferFunction_ITU_R_709_2,
+                    ),
+                    (
+                        kCVImageBufferYCbCrMatrixKey,
+                        kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                    ),
+                ] {
+                    let actual = buffer.attachment(key, std::ptr::null_mut());
+                    ensure!(
+                        actual.as_deref() == Some(value),
+                        FormatError("ScreenCaptureKit did not supply BT.709 colour")
+                    );
+                }
+            }
+        }
         let width = CVPixelBufferGetWidth(&buffer).try_into()?;
         let height = CVPixelBufferGetHeight(&buffer).try_into()?;
         ensure!(
@@ -86,8 +115,8 @@ impl GpuImage {
         Ok(Self {
             width,
             height,
-            // The common tag describes PQ sample depth. The actual CVPixelBuffer
-            // layout stays private to VideoToolbox and cannot be read as packed RGB.
+            // The SDR tag describes readback. A native 420v surface must be
+            // converted before exposing packed pixels to a CPU consumer.
             pixel: if hdr { Pixel::Rgba10Pq } else { Pixel::Bgra8 },
             captured,
             detected,
@@ -107,6 +136,18 @@ impl GpuImage {
     pub(crate) fn pixel_buffer(&self) -> Option<&CVPixelBuffer> {
         match self.frame.as_ref() {
             FrameOwner::Surface(buffer) => Some(buffer),
+            FrameOwner::Host { .. } => None,
+        }
+    }
+
+    /// Borrow the captured picture only for this submission. VideoToolbox
+    /// keeps its own reference until it finishes reading the immutable surface.
+    pub(crate) fn native_surface(&self, wanted: Yuv420) -> Option<CFRetained<CVPixelBuffer>> {
+        if self.gpu.yuv != Some(wanted) || (self.width, self.height) != wanted.size {
+            return None;
+        }
+        match self.frame.as_ref() {
+            FrameOwner::Surface(buffer) => Some(buffer.clone()),
             FrameOwner::Host { .. } => None,
         }
     }
@@ -165,7 +206,11 @@ impl GpuImage {
         if let Some(buffer) = self.pixel_buffer() {
             ensure!(
                 self.pixel == Pixel::Bgra8
-                    && CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA
+                    && [
+                        kCVPixelFormatType_32BGRA,
+                        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                    ]
+                    .contains(&CVPixelBufferGetPixelFormatType(buffer))
                     && CVPixelBufferGetWidth(buffer) == self.width as usize
                     && CVPixelBufferGetHeight(buffer) == self.height as usize,
                 "The picture does not match its captured surface"
@@ -181,6 +226,15 @@ impl GpuImage {
                 }
             }
             FrameOwner::Surface(buffer) => {
+                let converted;
+                let buffer = if CVPixelBufferGetPixelFormatType(buffer)
+                    == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                {
+                    converted = crate::encoder::readable_bgra(buffer, self.width, self.height)?;
+                    &*converted
+                } else {
+                    &**buffer
+                };
                 // SAFETY: The retained surface is read-only and the lock is paired by ReadLock.
                 let status = unsafe {
                     CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly)

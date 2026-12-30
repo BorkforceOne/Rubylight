@@ -11,6 +11,7 @@
 mod annexb;
 mod check;
 mod convert;
+pub(crate) use convert::readable_bgra;
 mod failure;
 mod limit;
 mod panel;
@@ -67,6 +68,12 @@ pub struct Encoder {
     last_submitted: Option<Instant>,
     overlay: Option<Overlay>,
     metadata: Option<hdr::Metadata>,
+}
+
+/// Ask for native 420v before capture starts. Never subsample a source that
+/// needs scaling, HDR, higher precision or a different chroma layout.
+pub fn native_capture(stream: &Negotiated, config: &Config) -> Option<crate::capture::Yuv420> {
+    Plan::new(stream, config).ok()?.native_capture()
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {

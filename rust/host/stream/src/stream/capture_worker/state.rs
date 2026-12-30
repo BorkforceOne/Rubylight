@@ -16,6 +16,9 @@ pub(in crate::stream) struct CaptureKey {
     /// capture, or the fallback would move it behind the user's back.
     automatic: bool,
     hdr: bool,
+    // A viewer needing full chroma must never inherit another viewer's subsampling.
+    #[cfg(target_os = "macos")]
+    pub(super) yuv: Option<butterpollo_win_graphics::capture::Yuv420>,
     adapter: String,
     adapter_id: String,
     /// A session following an app window (`capture_window = window`) or targeting a specific
@@ -60,6 +63,8 @@ impl CaptureKey {
                 config::capture_setting(config),
             ),
             hdr,
+            #[cfg(target_os = "macos")]
+            yuv: None,
             adapter: config::adapter_name(config).into(),
             adapter_id: config::adapter_pnp_id(config).into(),
             capture_window,

@@ -404,7 +404,9 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                 presentation: job.image.captured,
                 cap: job.cap,
             };
-            // The capture has only a few pictures to fill. This one is copied by now.
+            // Release the job before submission. Only a native input still
+            // refers to the captured surface. The backlog limit allows up to
+            // three outstanding pictures per encoder (capture depth is eight).
             let Job {
                 image,
                 idr,

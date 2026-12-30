@@ -69,9 +69,16 @@ pub fn enable_dpi_awareness() {}
 /// No portal token directory is used on macOS.
 pub fn set_portal_directory(_profile: &Path) {}
 
+/// A matching 8-bit, video-range BT.709 stream may share this capture.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Yuv420 {
+    pub(crate) size: (u32, u32),
+}
+
 /// What the host lends to a capture.
 #[derive(Clone, Default)]
 pub struct CaptureEnv {
+    pub yuv: Option<Yuv420>,
     pub user_launcher: Option<Arc<dyn butterpollo_media_policy::user_helper::UserLauncher>>,
 }
 
@@ -165,7 +172,7 @@ impl Capture {
 
     pub fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
         if self.cursor != enabled {
-            match self.stream.with_cursor(&self.gpu, enabled) {
+            match self.stream.with_cursor(&mut self.gpu, enabled) {
                 Ok(stream) => self.stream = stream,
                 Err(error) => {
                     // The host logs a failed policy update and continues. Force a reopen
@@ -217,7 +224,7 @@ impl Capture {
         hdr: bool,
         config: &Config,
         warnings: Arc<dyn WarningSink>,
-        _env: &CaptureEnv,
+        env: &CaptureEnv,
     ) -> Result<Self> {
         for code in ["capture_compute", "capture_adapter", "capture_idd_push"] {
             warnings.clear(code);
@@ -230,7 +237,13 @@ impl Capture {
         } else {
             warnings.clear("capture_backend");
         }
-        Self::open(name, hdr, config, dispatch2::DispatchQoS::UserInteractive)
+        Self::open(
+            name,
+            hdr,
+            config,
+            dispatch2::DispatchQoS::UserInteractive,
+            env.yuv,
+        )
     }
 
     /// The host uses this shortcut for window overlays on the same display. A display
@@ -259,10 +272,16 @@ impl Capture {
             !windows_only(kind),
             "The capture method {kind} is unavailable on macOS"
         );
-        Self::open(name, hdr, config, dispatch2::DispatchQoS::Default)
+        Self::open(name, hdr, config, dispatch2::DispatchQoS::Default, None)
     }
 
-    fn open(name: &str, hdr: bool, config: &Config, qos: dispatch2::DispatchQoS) -> Result<Self> {
+    fn open(
+        name: &str,
+        hdr: bool,
+        config: &Config,
+        qos: dispatch2::DispatchQoS,
+        yuv: Option<Yuv420>,
+    ) -> Result<Self> {
         ensure!(
             name != WAITING_WINDOW
                 && !name.starts_with(butterpollo_media_policy::app_window::WINDOW_TARGET_PREFIX),
@@ -288,8 +307,23 @@ impl Capture {
         gpu.hdr = hdr;
         let mode = device::Mode::current(&gpu)?;
         let cursor = config.boolean("wgc_cursor_capture", true);
-        let stream = stream::Stream::open(mode.display, &gpu, cursor, qos)?;
+        gpu.yuv = yuv.filter(|y| !hdr && y.size == (gpu.display.width, gpu.display.height));
+        let stream = stream::Stream::open(mode.display, &mut gpu, cursor, qos)?;
         mode.check()?;
+        let path = match (hdr, gpu.yuv, yuv) {
+            (true, _, _) => "HDR10, full chroma PQ",
+            (_, Some(_), _) => "native 420v, matching BT.709 video",
+            (_, None, Some(request)) if request.size != (gpu.display.width, gpu.display.height) => {
+                "BGRA for scaling"
+            }
+            (_, None, Some(_)) => "BGRA after 420v was unavailable",
+            _ => "BGRA for other formats or non-video readers",
+        };
+        tracing::info!(
+            display = mode.display,
+            path,
+            "ScreenCaptureKit capture started"
+        );
         Ok(Self {
             stream,
             gpu,

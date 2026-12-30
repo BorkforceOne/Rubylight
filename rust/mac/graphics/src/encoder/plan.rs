@@ -83,6 +83,15 @@ fn refuse<T>(reason: &str) -> Result<T> {
 }
 
 impl Plan {
+    pub(super) fn native_capture(self) -> Option<crate::capture::Yuv420> {
+        // ScreenCaptureKit still attaches BT.709 primaries when asked for a
+        // BT.601 matrix. The encoder would have to convert the colours again.
+        (!self.ten_bit && !self.yuv444 && !self.full_range && self.matrix == Matrix::Bt709)
+            .then_some(crate::capture::Yuv420 {
+                size: (self.width, self.height),
+            })
+    }
+
     pub fn new(stream: &Negotiated, tuning: &Config) -> Result<Self> {
         let codec = match stream.codec {
             0 => Codec::H264,

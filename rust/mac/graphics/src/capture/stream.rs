@@ -19,6 +19,15 @@ use objc2_screen_capture_kit::{
 };
 use std::{sync::mpsc, time::Instant};
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FormatError(pub(super) &'static str);
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 struct Filter(Retained<SCContentFilter>);
 
 // SAFETY: The filter is initialized on ScreenCaptureKit's completion queue and then
@@ -62,6 +71,7 @@ fn configuration(
     height: u32,
     cursor: bool,
     hdr: bool,
+    yuv: Option<super::Yuv420>,
 ) -> Retained<SCStreamConfiguration> {
     // SAFETY: The new configuration is private until passed to SCStream. Both framework
     // constants are available on every supported macOS version.
@@ -80,8 +90,15 @@ fn configuration(
             config.setColorSpaceName(objc2_core_graphics::kCGColorSpaceITUR_2100_PQ);
             config.setColorMatrix(objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_2020);
         } else {
-            config.setPixelFormat(kCVPixelFormatType_32BGRA);
             config.setColorSpaceName(kCGColorSpaceSRGB);
+            if yuv.is_some() {
+                config.setPixelFormat(
+                    objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                );
+                config.setColorMatrix(objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+            } else {
+                config.setPixelFormat(kCVPixelFormatType_32BGRA);
+            }
         }
         config.setShowsCursor(cursor);
         // Zero follows the display, avoiding the default 60 Hz cap and fractional
@@ -105,7 +122,7 @@ pub(super) struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    pub(super) fn open(id: u32, gpu: &Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
+    pub(super) fn open(id: u32, gpu: &mut Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
         autoreleasepool(|_| {
             let deadline = Instant::now() + WGC_START_TIMEOUT;
             let filter = filter(id, deadline)?;
@@ -117,7 +134,7 @@ impl Stream {
 
     /// Use a fresh output so even a frame already queued with the old cursor policy
     /// cannot leak into the new stream. Keep the original display selection.
-    pub(super) fn with_cursor(&self, gpu: &Device, cursor: bool) -> Result<Self> {
+    pub(super) fn with_cursor(&self, gpu: &mut Device, cursor: bool) -> Result<Self> {
         autoreleasepool(|_| {
             Self::start(
                 Filter(self.filter.0.clone()),
@@ -131,13 +148,46 @@ impl Stream {
 
     fn start(
         filter: Filter,
+        gpu: &mut Device,
+        cursor: bool,
+        deadline: Instant,
+        queue: DispatchRetained<DispatchQueue>,
+    ) -> Result<Self> {
+        // Reuse the filter and deadline. Permissions, display loss and timeouts
+        // must reach the capture worker without another attempt.
+        match Self::attempt(
+            Filter(filter.0.clone()),
+            gpu,
+            cursor,
+            deadline,
+            queue.clone(),
+        ) {
+            Err(error)
+                if gpu.yuv.is_some() && error.is::<FormatError>() && Instant::now() < deadline =>
+            {
+                tracing::warn!(%error, "ScreenCaptureKit refused video-range 420v, using BGRA");
+                gpu.yuv = None;
+                Self::attempt(filter, gpu, cursor, deadline, queue)
+            }
+            result => result,
+        }
+    }
+
+    fn attempt(
+        filter: Filter,
         gpu: &Device,
         cursor: bool,
         deadline: Instant,
         queue: DispatchRetained<DispatchQueue>,
     ) -> Result<Self> {
         let output = Output::new(gpu.clone())?;
-        let config = configuration(gpu.display.width, gpu.display.height, cursor, gpu.hdr);
+        let config = configuration(
+            gpu.display.width,
+            gpu.display.height,
+            cursor,
+            gpu.hdr,
+            gpu.yuv,
+        );
         // SAFETY: All inputs are live, the configuration is local and the output and
         // its serial callback queue live with the stream. No main queue is involved.
         let stream = unsafe {
@@ -164,10 +214,22 @@ impl Stream {
         };
         let (tx, rx) = mpsc::channel();
         let starting = Weak::from_retained(&session.stream);
+        let native = gpu.yuv.is_some();
         let completion = RcBlock::new(move |error: *mut NSError| {
             let result = autoreleasepool(|_| {
                 // SAFETY: The completion borrows a nullable NSError until it returns.
                 unsafe { error.as_ref() }.map_or(Ok(()), |e| {
+                    use objc2_screen_capture_kit::{SCStreamErrorCode, SCStreamErrorDomain};
+                    // SAFETY: ScreenCaptureKit exports a constant error domain.
+                    let domain = unsafe { SCStreamErrorDomain };
+                    if native
+                        && e.code() == SCStreamErrorCode::InvalidParameter.0
+                        && &*e.domain() == domain
+                    {
+                        return Err(anyhow!(FormatError(
+                            "ScreenCaptureKit rejected the capture configuration"
+                        )));
+                    }
                     Err(anyhow!("Cannot start ScreenCaptureKit: {e}"))
                 })
             });
@@ -222,8 +284,8 @@ mod tests {
             return;
         }
         autoreleasepool(|_| {
-            let hdr = configuration(1920, 1080, true, true);
-            let sdr = configuration(1920, 1080, true, false);
+            let hdr = configuration(1920, 1080, true, true, None);
+            let sdr = configuration(1920, 1080, true, false, None);
             // SAFETY: Both configurations are local and this Mac supports HDR capture.
             unsafe {
                 assert_eq!(
@@ -246,7 +308,7 @@ mod tests {
     fn native_rate_and_cursor_policy_reach_the_screen_configuration() {
         autoreleasepool(|_| {
             for cursor in [false, true] {
-                let config = configuration(2560, 1440, cursor, false);
+                let config = configuration(2560, 1440, cursor, false, None);
                 // SAFETY: Reading the private configuration starts no stream.
                 unsafe {
                     assert_eq!((config.width(), config.height()), (2560, 1440));
