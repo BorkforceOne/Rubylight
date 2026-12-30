@@ -212,6 +212,13 @@ unsafe extern "C" fn query(
                 mfxStatus_MFX_ERR_UNSUPPORTED
             };
         }
+        if input.is_null() && has_ext_buffer(output, MFX_EXTBUFF_ENCODED_FRAME_INFO) {
+            return if matches!(driver.mode, Mode::Blurred | Mode::TellsNothing) {
+                OK
+            } else {
+                mfxStatus_MFX_ERR_UNSUPPORTED
+            };
+        }
         if input.is_null() && has_ext_buffer(output, MFX_EXTBUFF_AVC_REFLIST_CTRL) {
             return if driver.mode == Mode::NoLists {
                 mfxStatus_MFX_ERR_UNSUPPORTED
@@ -414,7 +421,11 @@ unsafe extern "C" fn encode(
             if extra.NumExtParam != 0 {
                 let mfx = driver.params.__bindgen_anon_1.mfx;
                 let avc = MFX_CODEC_AVC.to_le_bytes();
-                assert_eq!(mfx.CodecId.to_le_bytes(), avc, "no other codec has it");
+                assert!(
+                    mfx.CodecId.to_le_bytes() == avc
+                        || (mfx.CodecId.to_le_bytes() == MFX_CODEC_AV1.to_le_bytes()
+                            && matches!(driver.mode, Mode::Blurred | Mode::TellsNothing))
+                );
                 if driver.mode == Mode::TellsNothing {
                     return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
                 }
@@ -980,6 +991,45 @@ fn hevc_gets_a_keyframe_before_its_picture_order_count_reaches_16_bits() -> Resu
                 "codec {codec}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn av1_samples_only_when_supported_and_a_refusal_does_not_lose_the_picture() -> Result<()> {
+    for mode in [Mode::Plain, Mode::Blurred, Mode::TellsNothing] {
+        let coded = Negotiated {
+            width: 1560,
+            height: 720,
+            fps: 120,
+            codec: 2,
+            references: 1,
+            ..Default::default()
+        };
+        let mut session = Session::start(runtime()?, Path::new("mock"), 0, &coded)?;
+        // SAFETY: init constructed this session from a live Driver.
+        unsafe { (*session.raw.cast::<Driver>()).mode = mode };
+        session.check_reports()?;
+        session.configure(&coded, 30_988)?;
+        let mut slot = SurfaceSlot::new(
+            session.frame_info(),
+            Shape::new(&coded)?,
+            session.uses_vpl(),
+            session.supports_mem_type(),
+        )?;
+        let now = Instant::now();
+        for _ in 0..34 {
+            session.submit(&mut slot, false, now, now, 0)?;
+        }
+        assert_eq!(session.untold, mode != Mode::Blurred);
+        assert_eq!(
+            driver(&session).submissions,
+            if mode == Mode::TellsNothing { 35 } else { 34 }
+        );
+        assert_eq!(
+            session.usage.samples(),
+            if mode == Mode::Blurred { 2 } else { 0 }
+        );
     }
     Ok(())
 }

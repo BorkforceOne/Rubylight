@@ -272,8 +272,12 @@ impl Session {
             self.keep_on_card(&device.device)?;
         }
         self.refused = refused;
-        if self.coded.references > 1 && !self.takes_wishes()? {
-            self.coded.references = 1;
+        self.check_reports()?;
+        if self.coded.references > 1 {
+            let mut list = config::reference_list(&Wishes::default());
+            if !self.supports_extension(&raw mut list.Header)? {
+                self.coded.references = 1;
+            }
         }
         let coded = self.coded.clone();
         match self.configure(&coded, bitrate_kbps) {
@@ -291,10 +295,16 @@ impl Session {
         }
     }
 
-    /// Whether the encoder can be told which references to use and keep.
-    fn takes_wishes(&self) -> Result<bool> {
-        let mut list = config::reference_list(&Wishes::default());
-        let mut header = &raw mut list.Header;
+    fn check_reports(&mut self) -> Result<()> {
+        if self.coded.codec == 2 && self.uses_vpl() {
+            let mut report = config::picture_report();
+            self.untold = !self.supports_extension(&raw mut report.Header)?;
+        }
+        Ok(())
+    }
+
+    /// oneVPL Query mode 1 checks support before attaching a per-picture buffer.
+    fn supports_extension(&self, mut header: *mut mfxExtBuffer) -> Result<bool> {
         // SAFETY: plain C structure; zero is every field's "not asked about".
         let mut answer: mfxVideoParam = unsafe { zeroed() };
         answer.__bindgen_anon_1.mfx.CodecId = config::codec_id(self.coded.codec)?;
@@ -809,7 +819,12 @@ impl Session {
         let busy_deadline = Instant::now() + BUSY_TIMEOUT;
         let (syncp, told) = loop {
             self.submission.output = self.make_bitstream();
-            let asks = self.coded.codec == 0 && !self.stepped && !self.untold;
+            let asks = !self.untold
+                && match self.coded.codec {
+                    0 => !self.stepped,
+                    2 => !self.repeat && self.usage.sample_due(),
+                    _ => false,
+                };
             if asks {
                 self.ask_quantizer();
             }
@@ -907,6 +922,10 @@ impl Session {
             crate::frame_pool::copy_with_headroom(slice, headroom)
         };
         let bitrate = self.applied_bitrate_kbps;
+        if self.coded.codec == 2 {
+            let report = told.then_some(&self.submission.told);
+            self.usage.av1(self.repeat, report);
+        }
         let (real, far) = self.usage.picture(&bytes, &self.coded, bitrate);
         if let Some(far) = far {
             tracing::info!(
@@ -917,7 +936,7 @@ impl Session {
             );
         }
         self.stall.picture(real, idr, self.repeat, &self.coded);
-        if told {
+        if told && self.coded.codec == 0 {
             let quantizer = self.submission.told.QP;
             self.blur.picture(real, quantizer, self.repeat, &self.coded);
         }
