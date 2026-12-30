@@ -39,6 +39,10 @@ Android), and the corresponding HTTP and control paths in client/protocol/client
 
 2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
+2026-12-30 — Nightjar checked already concealed losses in client/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated chunked Dolby startup in client/protocol/client/src/audio/{mod.rs,tests.rs} (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated USB handling in binding/input/driver/{UsbDriverService,AbstractXboxController,Xbox360Controller}.java, preferences/StreamSettingsFragment.java and res/xml/usb_device_filter.xml (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
