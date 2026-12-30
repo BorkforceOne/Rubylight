@@ -83,7 +83,7 @@ pub(super) struct Worker {
 }
 impl Worker {
     pub fn start(
-        encoder: native::Encoder,
+        active: super::amd::Active<'static, native::Encoder>,
         settings: native::Settings,
         stream: Negotiated,
         on_gpu: bool,
@@ -118,7 +118,7 @@ impl Worker {
                         row_order: Notice::default(), size: Notice::default(),
                         repeats: RepeatCache::default(),
                     })),
-                    encoder,
+                    active,
                     pending: None,
                     on_gpu,
                     spent: Spent::default(),
@@ -420,7 +420,7 @@ struct Encoding {
     size: (u32, u32),
     focus: Option<Box<focus::Map>>,
     wave: Option<Box<Wave>>,
-    encoder: native::Encoder,
+    active: super::amd::Active<'static, native::Encoder>,
     /// The compositor may recycle its DMA-BUF when the last Picture goes away.
     /// Keep it alive across the asynchronous Vulkan read until NVENC returns output.
     pending: Option<(Stamp, Arc<Picture>)>,
@@ -580,14 +580,14 @@ impl Encoding {
             return Ok(());
         };
         let mut tail = None;
-        let result = self.encoder.drain_nvenc(&mut |packet| {
+        let result = self.active.encoder.drain_nvenc(&mut |packet| {
             let bytes = copy_packet(self.av1, &packet, None);
             tail = Some(stamp.piece(bytes, Unit::Whole, packet.keyframe));
         });
         // A failed submission may already have torn down the codec. In that
         // case drain returns without a callback and the old source still needs a fence.
         if result.is_err() || tail.is_none() {
-            retire_failed_input(source, || self.encoder.wait_for_inputs());
+            retire_failed_input(source, || self.active.encoder.wait_for_inputs());
         }
         result?;
         shared.deliver(
@@ -655,7 +655,7 @@ impl Encoding {
             view = self.writer.view(job)?;
             Some((&image, &view))
         } else {
-            self.writer.write(job, &mut self.encoder.planes()?)?;
+            self.writer.write(job, &mut self.active.encoder.planes()?)?;
             None
         };
         let converted = Instant::now();
@@ -664,7 +664,7 @@ impl Encoding {
         } else {
             pyrowave::PACKET_BOUNDARY
         };
-        let (bytes, packets) = match self.encoder.encode_pyrowave(
+        let (bytes, packets) = match self.active.encoder.encode_pyrowave(
             picture,
             plan.budget,
             boundary,
@@ -676,7 +676,7 @@ impl Encoding {
                     &mut self.imported,
                     &job.image,
                     false,
-                    self.encoder.refused_buffer(),
+                    self.active.encoder.refused_buffer(),
                 );
                 return Err(error.into());
             }
@@ -721,7 +721,7 @@ impl Encoding {
         job.plan.is_none()
             && ((job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
                 && takes_rate(self.kbps, job.kbps, job.idr, false)
-                && !self.encoder.live_bitrate()
+                && !self.active.encoder.live_bitrate()
                 || self.pending.is_some() && self.metadata.is_some_and(|hdr| hdr != job.metadata))
     }
 
@@ -736,11 +736,16 @@ impl Encoding {
             return self.wave(&job, plan, shared, finished);
         }
         if (job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
-            && takes_rate(self.kbps, job.kbps, job.idr, self.encoder.live_bitrate())
+            && takes_rate(
+                self.kbps,
+                job.kbps,
+                job.idr,
+                self.active.encoder.live_bitrate(),
+            )
         {
             self.drain_before_input(shared)?;
             self.converted = None;
-            self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
+            self.active.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
             (self.kbps, self.vbv_kbits) = (job.kbps, job.vbv_kbits);
         }
         if self
@@ -748,7 +753,7 @@ impl Encoding {
             .is_some_and(|metadata| metadata != job.metadata)
         {
             self.drain_before_input(shared)?;
-            self.encoder.set_hdr(job.metadata);
+            self.active.encoder.set_hdr(job.metadata);
             self.metadata = Some(job.metadata);
         }
         // Older decoders count signed 16-bit picture order values. Prefer
@@ -761,7 +766,7 @@ impl Encoding {
         if let Some(lost) = lost
             && !idr
         {
-            recovers = self.encoder.invalidate(lost as i64);
+            recovers = self.active.encoder.invalidate(lost as i64);
             idr = !recovers;
         }
         // Only a whole picture can carry the reference-repair packet type.
@@ -809,7 +814,7 @@ impl Encoding {
         if job.repeat
             && job.focus.is_none()
             && last.as_ref().is_some_and(|last| last.matches(&job))
-            && let Some(result) = self.encoder.repeat(number, idr, &mut emit)
+            && let Some(result) = self.active.encoder.repeat(number, idr, &mut emit)
         {
             result?;
             converted = start;
@@ -823,16 +828,17 @@ impl Encoding {
             let view = self.writer.view(&job)?;
             converted = Instant::now();
             let result = self
+                .active
                 .encoder
                 .encode_view(&image, &view, number, idr, &mut emit);
             learn_import(
                 &mut self.imported,
                 &job.image,
                 result.is_ok(),
-                self.encoder.refused_buffer(),
+                self.active.encoder.refused_buffer(),
             );
             if let Err(error) = result {
-                retire_failed_input(job.image.texture, || self.encoder.wait_for_inputs());
+                retire_failed_input(job.image.texture, || self.active.encoder.wait_for_inputs());
                 return Err(error.into());
             }
             if prior.is_none() && *finished {
@@ -845,7 +851,7 @@ impl Encoding {
                 *finished = true;
             }
         } else {
-            let mut planes = self.encoder.planes()?;
+            let mut planes = self.active.encoder.planes()?;
             self.writer.write(&job, &mut planes)?;
             if let Some(request) = job.focus {
                 let map = self.focus.get_or_insert_with(|| {
@@ -853,7 +859,7 @@ impl Encoding {
                 });
                 map.prepare(request, &planes, idr || self.spent.pictures == 0, recovers);
                 converted = Instant::now();
-                let result = map.encode(&mut self.encoder, number, idr, &mut emit);
+                let result = map.encode(&mut self.active.encoder, number, idr, &mut emit);
                 let mut output = lock(&shared.output);
                 output.focus = map.stats;
                 if let Err(error) = result {
@@ -863,7 +869,7 @@ impl Encoding {
             } else {
                 self.focus = None;
                 converted = Instant::now();
-                self.encoder.encode(number, idr, &mut emit)?;
+                self.active.encoder.encode(number, idr, &mut emit)?;
                 self.converted = Some(Converted::new(&job));
             }
         }

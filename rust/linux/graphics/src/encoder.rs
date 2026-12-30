@@ -8,6 +8,7 @@
 //! as it is done. The stream sees it as it sees the asynchronous encoders on Windows: pictures
 //! go in, an event tells of output, and the backlog says when the next picture is welcome.
 
+mod amd;
 mod check;
 mod focus;
 use butterpollo_media_policy::pyrowave::encode as framing;
@@ -148,6 +149,7 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
     crate::device_loss::DeviceLost::check()?;
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
+    let _launch = amd::enter(backend, false)?;
     let node = device.render_node()?;
     if backend == "nvenc" {
         native::prepare_nvenc(Some(node))?;
@@ -202,6 +204,7 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
+    let _launch = amd::enter(backend, false)?;
     let mut encoder = native::Encoder::open(&settings)?;
     let result = check_import(
         backend,
@@ -331,6 +334,7 @@ fn open(
     } else {
         Ok(())
     };
+    let lease = amd::enter(backend, image.is_none())?;
     let prepared = if settings.backend == native::Backend::Vaapi && image.is_some() {
         settings
             .device
@@ -415,7 +419,10 @@ fn open(
         overlay: None,
         metadata: device.hdr_metadata(),
         worker: Worker::start(
-            encoder,
+            amd::Active {
+                encoder,
+                _lease: lease,
+            },
             settings,
             stream.clone(),
             on_gpu,
