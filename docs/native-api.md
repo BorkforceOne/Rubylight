@@ -766,7 +766,7 @@ POST /api/native/v1/audio/party
 
 File transfer lets a paired device send files to the PC and fetch them back. It needs the host's `file_transfer` setting (off by default) and the device's Upload files or Download files bit, which no device has until the console grants it. Both are read on every request and every 250 ms while a transfer runs: turning either off ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte. Files go to and come from `file_transfer_dir`, or the signed-in user's `Downloads\Rubylight` when that is empty, and are read and written as that Windows user.
 
-While a stream runs or starts, uploads and downloads together move at `file_transfer_stream_mbps` (50 Mbit/s by default; 0 for full speed); the rate is read again every 250 ms. Otherwise they run at full speed.
+While a stream runs or starts, uploads and downloads share `file_transfer_stream_mbps` (50 Mbit/s by default, 0 for full speed) with shared folders and clipboard image and file transfers over HTTPS. This includes clipboard pictures even when ordinary file transfer is off. The host checks the rate every 250 ms. Otherwise transfers run at full speed.
 
 ```http
 GET /api/native/v1/files

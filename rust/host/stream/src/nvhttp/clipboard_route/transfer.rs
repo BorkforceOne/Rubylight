@@ -1,0 +1,255 @@
+//! Clipboard HTTP bodies share the file-transfer pacer. Poll at most one slice
+//! ahead so a slow or cancelled paste never queues a whole file on the host.
+
+use crate::{state::Shared, stream::clipboard_blobs::CopyProgress};
+use axum::body::{Body, Bytes, HttpBody};
+use butterpollo_input_policy::couch_menu::{Frame, Shared as Overlay};
+use hyper::body::{Frame as HttpFrame, SizeHint};
+use std::{
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll, ready},
+    time::{Duration, Instant},
+};
+use tokio::{sync::SemaphorePermit, time::Sleep};
+
+pub(super) const SLICE: usize = 64 * 1024;
+const SHOW_AFTER: Duration = Duration::from_millis(400);
+const REFRESH: Duration = Duration::from_millis(250);
+
+pub(super) struct Transfer {
+    host: Shared,
+    device: String,
+    source: Body,
+    tail: Bytes,
+    waiting: Option<Pin<Box<Sleep>>>,
+    progress: CopyProgress,
+    next_update: Instant,
+    shown: Option<(Arc<Overlay>, Arc<Frame>)>,
+    upload: bool,
+    _permit: Option<SemaphorePermit<'static>>,
+}
+
+impl Transfer {
+    pub(super) fn new(
+        host: &Shared,
+        device: &str,
+        source: Body,
+        progress: CopyProgress,
+        upload: bool,
+    ) -> Self {
+        Self {
+            host: host.clone(),
+            device: device.to_owned(),
+            source,
+            tail: Bytes::new(),
+            waiting: None,
+            next_update: progress.started + SHOW_AFTER,
+            progress,
+            shown: None,
+            upload,
+            _permit: None,
+        }
+    }
+
+    pub(super) fn file(mut self, permit: SemaphorePermit<'static>) -> Body {
+        self._permit = Some(permit);
+        Body::new(self)
+    }
+
+    pub(super) fn image(host: &Shared, device: &str, data: Bytes) -> Body {
+        let progress = CopyProgress::new(data.len() as u64);
+        Body::new(Self::new(host, device, Body::from(data), progress, false))
+    }
+
+    fn update(&mut self) {
+        let now = Instant::now();
+        if now < self.next_update {
+            return;
+        }
+        self.next_update = now + REFRESH;
+        if !self.progress.update_due(now, REFRESH) {
+            return;
+        }
+        let Some(stream) = crate::pc_access::own_streams(&self.host, &self.device)
+            .into_iter()
+            .next()
+        else {
+            return;
+        };
+        let Some(frame) = crate::couch_menu::clipboard_progress(
+            &self.host,
+            &stream,
+            self.upload,
+            self.progress.done,
+            self.progress.total,
+        ) else {
+            return;
+        };
+        let frame = Arc::new(frame);
+        if stream.couch_menu.progress(Some(frame.clone()), None) {
+            self.shown = Some((stream.couch_menu.clone(), frame));
+        }
+    }
+}
+
+impl HttpBody for Transfer {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn size_hint(&self) -> SizeHint {
+        let mut hint = self.source.size_hint();
+        let buffered = self.tail.len() as u64;
+        if let Some(max) = hint.upper() {
+            hint.set_upper(max.saturating_add(buffered));
+        }
+        hint.set_lower(hint.lower().saturating_add(buffered));
+        hint
+    }
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<HttpFrame<Bytes>, Self::Error>>> {
+        if self.tail.is_empty() {
+            let frame = match ready!(Pin::new(&mut self.source).poll_frame(cx)) {
+                Some(Ok(frame)) => frame,
+                other => return Poll::Ready(other),
+            };
+            self.tail = match frame.into_data() {
+                Ok(data) => data,
+                Err(other) => return Poll::Ready(Some(Ok(other))),
+            };
+        }
+        let count = self.tail.len().min(SLICE);
+        if self.waiting.is_none() {
+            let delay = self.host.file_transfers.pace(&self.host, count as u64);
+            if !delay.is_zero() {
+                self.progress.add_delay(delay);
+                self.waiting = Some(Box::pin(tokio::time::sleep(delay)));
+            }
+        }
+        if let Some(wait) = &mut self.waiting {
+            ready!(wait.as_mut().poll(cx));
+            self.waiting = None;
+        }
+        self.progress.done += count as u64;
+        self.update();
+        Poll::Ready(Some(Ok(HttpFrame::data(self.tail.split_to(count)))))
+    }
+}
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        let Some((overlay, frame)) = self.shown.take() else {
+            return;
+        };
+        if self.progress.done < self.progress.total && self.tail.is_empty() {
+            // Bridge successive range requests. Never clear a newer transfer.
+            let frame = Arc::downgrade(&frame);
+            tokio::spawn(async move {
+                tokio::time::sleep(SHOW_AFTER).await;
+                if let Some(frame) = frame.upgrade() {
+                    overlay.progress(None, Some(&frame));
+                }
+            });
+        } else {
+            overlay.progress(None, Some(&frame));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+
+    async fn read(body: &mut Body) -> Bytes {
+        std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx))
+            .await
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn clipboard_pacing_uses_small_slices_even_when_unlimited() {
+        let f = Fixture::new();
+        let host = &f.host;
+        let payload = Bytes::from(vec![18; SLICE * 5 + 7]);
+        let limit = |value: &str| {
+            host.config
+                .write()
+                .unwrap()
+                .values
+                .insert("file_transfer_stream_mbps".into(), value.into());
+            host.file_transfers.clear_pacing_check_for_test();
+        };
+        limit("1");
+        let mut stream = None;
+        for rate in [None, Some(125_000), None] {
+            if rate.is_some() {
+                stream = Some(f.session(f.client(u32::MAX), Role::Stream));
+                host.file_transfers.clear_pacing_check_for_test();
+            } else if stream.is_some() {
+                limit("0");
+            }
+            let mut body = Transfer::image(host, "other device", payload.clone());
+            assert_eq!(body.size_hint().exact(), Some(payload.len() as u64));
+            let first = read(&mut body).await;
+            assert_eq!(first.len(), SLICE);
+            assert_eq!(first.as_ptr(), payload.as_ptr());
+            assert_eq!(host.file_transfers.pacer_rate_for_test(), rate);
+            assert_eq!(
+                body.size_hint().exact(),
+                Some((payload.len() - SLICE) as u64)
+            );
+            if rate.is_none() {
+                for expected in [SLICE, SLICE, SLICE, SLICE, 7] {
+                    assert_eq!(read(&mut body).await.len(), expected);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn clipboard_pacing_releases_the_read_slot_on_cancellation() {
+        static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let f = Fixture::new();
+        let len = 4 * SLICE;
+        let copy = CopyProgress::new(len as u64);
+        let body = Body::from(vec![42; len]);
+        let mut transfer =
+            Transfer::new(&f.host, "device", body, copy, false).file(READS.try_acquire().unwrap());
+        assert_eq!(read(&mut transfer).await.len(), SLICE);
+        assert!(READS.try_acquire().is_err());
+        drop(transfer);
+        assert!(READS.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_progress_survives_ticket_changes_and_clears_on_cancel() {
+        let f = Fixture::new();
+        let stream = f.session(f.client(u32::MAX), Role::Stream);
+        let mut paste = CopyProgress::new(4 * SLICE as u64);
+        paste.started -= SHOW_AFTER;
+        paste.done = SLICE as u64;
+        let next_ticket = paste.clone();
+        let source = Body::from(vec![9; 3 * SLICE]);
+        let mut body = Body::new(Transfer::new(
+            &f.host,
+            &stream.launch.client.uuid,
+            source,
+            paste,
+            true,
+        ));
+        assert_eq!(read(&mut body).await.len(), SLICE);
+        assert!(stream.couch_menu.frame().is_some());
+        assert!(!Overlay::is_open(stream.couch_menu.load()));
+        assert!(!next_ticket.update_due(Instant::now(), REFRESH));
+        drop(body);
+        assert!(stream.couch_menu.frame().is_none());
+    }
+}

@@ -230,6 +230,23 @@ impl Shared {
         });
     }
 
+    /// A transfer can draw only while there is neither a menu nor a privacy
+    /// warning. Cleanup is conditional so a previous copy can't hide a new one.
+    pub fn progress(&self, next: Option<Arc<Frame>>, previous: Option<&Arc<Frame>>) -> bool {
+        self.change(|state, frame| {
+            if Self::is_open(state) || self.warning.lock().unwrap().is_some() {
+                return None;
+            }
+            if let Some(expected) = previous
+                && !self.frame().is_some_and(|f| Arc::ptr_eq(&f, expected))
+            {
+                return None;
+            }
+            *frame = Some(next);
+            Some(0)
+        })
+    }
+
     /// Publishes a newly drawn panel. Refused (returns `false`, frame
     /// dropped) once the menu has closed, so a late frame never shows.
     pub fn publish(&self, new: Frame) -> bool {
@@ -333,6 +350,28 @@ mod tests {
             scale: 1,
             rgba: vec![255; 288 * 272 * 4].into(),
         }
+    }
+
+    #[test]
+    fn clipboard_progress_never_hides_a_warning_menu_or_newer_copy() {
+        let shared = Shared::new();
+        let first = Arc::new(frame());
+        let next = Arc::new(frame());
+        assert!(shared.progress(Some(first.clone()), None));
+        assert!(!Shared::is_open(shared.load()));
+        assert!(shared.progress(Some(next.clone()), None));
+        assert!(!shared.progress(None, Some(&first)));
+        assert!(Arc::ptr_eq(&shared.frame().unwrap(), &next));
+        shared.warning(Some(frame()));
+        assert!(!shared.progress(None, Some(&next)));
+        assert!(!shared.progress(Some(first.clone()), None));
+        shared.warning(None);
+        shared.open().unwrap();
+        assert!(!shared.progress(Some(first.clone()), None));
+        shared.close();
+        assert!(shared.progress(Some(first.clone()), None));
+        assert!(shared.progress(None, Some(&first)));
+        assert!(shared.frame().is_none());
     }
 
     #[test]

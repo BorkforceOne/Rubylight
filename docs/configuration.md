@@ -1279,7 +1279,7 @@ Off by default. With **File transfer** (`file_transfer`) on, paired devices can 
 | `file_transfer` | `false` | Turns file transfer on. Applies to the next request. |
 | `file_transfer_dir` | empty | The folder uploads go to and downloads come from, as an absolute path. Empty means `Downloads\Rubylight` of the signed-in user. |
 | `file_transfer_max_mb` | `4096` | The largest upload in MiB, refused before it starts. |
-| `file_transfer_stream_mbps` | `50` | While a stream runs or starts, all uploads and downloads together move at this many Mbit/s. `0` lets them run at full speed. Applies to running transfers within a second. |
+| `file_transfer_stream_mbps` | `50` | While a stream runs or starts, uploads and downloads including shared folders and clipboard pictures and files over HTTPS share this many Mbit/s. `0` lets them run at full speed. Applies to running transfers within a second. |
 
 ## Shared folders
 

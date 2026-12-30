@@ -1,6 +1,11 @@
 //! `/actions/clipboard`: reading and writing the PC's clipboard, text and images, within their limits.
 
+mod transfer;
+
 use super::*;
+use crate::stream::clipboard_blobs::CopyProgress;
+use axum::body::{Body, HttpBody};
+use transfer::Transfer;
 
 /// What `/actions/clipboard` carries: `type=text`, or `type=png` while the
 /// host's `clipboard_image` setting is on (`docs/native-api.md`).
@@ -210,7 +215,11 @@ pub(super) async fn clipboard_read(
             clipboard::read_png(max)
         };
         return match tokio::task::spawn_blocking(read).await {
-            Ok(Ok(Some(png))) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
+            Ok(Ok(Some(png))) => (
+                [(header::CONTENT_TYPE, "image/png")],
+                Transfer::image(&h, &device, png.into()),
+            )
+                .into_response(),
             Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
             // The device did nothing wrong: an image this host can't
             // convert is 415 whatever is wrong with it.
@@ -274,7 +283,18 @@ pub async fn clipboard_write(
     } else {
         None
     };
-    let body = match body_within(request.into_body(), limit).await {
+    let body = request.into_body();
+    let body = if kind == ClipboardType::Png {
+        let progress = CopyProgress::new(
+            declared
+                .or_else(|| body.size_hint().exact())
+                .unwrap_or_default(),
+        );
+        Body::new(Transfer::new(&h, &device, body, progress, true))
+    } else {
+        body
+    };
+    let body = match body_within(body, limit).await {
         Ok(body) => body,
         Err(status) => {
             if status == StatusCode::PAYLOAD_TOO_LARGE {
@@ -319,7 +339,10 @@ fn is_png_content_type(headers: &axum::http::HeaderMap) -> bool {
 /// A request body of at most `limit` bytes: 413 once it passes that, 400
 /// when it can't be read.
 async fn body_within(mut body: axum::body::Body, limit: usize) -> Result<Vec<u8>, StatusCode> {
-    use axum::body::HttpBody;
+    let expected = body.size_hint().exact().unwrap_or_default();
+    if expected > limit as u64 {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
     let mut bytes = Vec::new();
     while let Some(frame) =
         std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
@@ -411,7 +434,19 @@ pub(super) async fn clipboard_blob_upload(
             .unwrap_or(MAX_BLOB_BYTES)
             .min(MAX_BLOB_BYTES)
     };
-    let body = match body_within(request.into_body(), limit).await {
+    let body = request.into_body();
+    let total = body.size_hint().exact().unwrap_or_default();
+    if total > limit as u64 {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let body = Body::new(Transfer::new(
+        &h,
+        &device,
+        body,
+        CopyProgress::new(total),
+        true,
+    ));
+    let body = match body_within(body, limit).await {
         Ok(b) => b,
         Err(status) => return status.into_response(),
     };
@@ -446,7 +481,11 @@ pub(super) async fn clipboard_blob_download(
     }
     let ct = axum::http::HeaderValue::from_str(&mime)
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream"));
-    ([(header::CONTENT_TYPE, ct)], data).into_response()
+    (
+        [(header::CONTENT_TYPE, ct)],
+        Transfer::image(&h, &device, data),
+    )
+        .into_response()
 }
 
 /// Bounds concurrent `GET /api/v1/file-transfer/{id}/{index}` reads (up to 64 MiB each)
@@ -461,12 +500,14 @@ pub(super) async fn file_transfer_download(
     axum::extract::Path((id, index)): axum::extract::Path<(String, usize)>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom};
+    use tokio::io::AsyncReadExt;
+    use tokio_util::io::ReaderStream;
     let perm = (1 << 17) | butterpollo_session::native::FILE_DOWNLOAD;
     let Ok(device) = active_clipboard_device(&h, &c, perm, true) else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let Some((path, expected_size)) =
+    let Some((path, expected_size, mut progress)) =
         crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.host_offer_file(&device, &id, index)
     else {
         return StatusCode::NOT_FOUND.into_response();
@@ -478,95 +519,82 @@ pub(super) async fn file_transfer_download(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let read_res = tokio::task::spawn_blocking(
-        move || -> std::result::Result<(StatusCode, Vec<u8>, Option<String>), StatusCode> {
-            // Keep the semaphore permit alive for the full duration of the blocking read so
-            // disconnecting HTTP clients cannot cancel the request future and release the slot
-            // while a 64 MiB read is still running on Tokio's blocking pool.
-            let _read_permit = read_permit;
-            // Open under signed-in user impersonation with FILE_FLAG_OPEN_REPARSE_POINT and
-            // handle verification to prevent SYSTEM privilege disclosure and symlink TOCTOU.
-            let mut file = crate::stream::clipboard_blobs::open_host_offer_file(&path).map_err(
-                |err| match err {
-                    crate::stream::clipboard_blobs::HostFileOpenError::NotFound => {
-                        StatusCode::NOT_FOUND
-                    }
-                    crate::stream::clipboard_blobs::HostFileOpenError::Forbidden => {
-                        StatusCode::FORBIDDEN
-                    }
-                },
-            )?;
-            let actual_len = file
-                .metadata()
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-                .len()
-                .min(expected_size);
-            let (start, end, partial) =
-                if let Some(spec) = range_hdr.as_deref().and_then(|s| s.strip_prefix("bytes=")) {
-                    let mut parts = spec.splitn(2, '-');
-                    let s = parts
-                        .next()
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?;
-                    let e = match parts.next() {
-                        Some("") | None => actual_len.saturating_sub(1),
-                        Some(v) => v
-                            .parse::<u64>()
-                            .ok()
-                            .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?
-                            .min(actual_len.saturating_sub(1)),
-                    };
-                    if s > e || (actual_len > 0 && s >= actual_len) {
-                        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
-                    }
-                    (s, e, true)
-                } else {
-                    (0, actual_len.saturating_sub(1), false)
+    let read_res = tokio::task::spawn_blocking(move || {
+        // The permit follows the handle from the blocking open into the response.
+        // Open under signed-in user impersonation with FILE_FLAG_OPEN_REPARSE_POINT and
+        // handle verification to prevent SYSTEM privilege disclosure and symlink TOCTOU.
+        let mut file = crate::stream::clipboard_blobs::open_host_offer_file(&path).map_err(
+            |err| match err {
+                crate::stream::clipboard_blobs::HostFileOpenError::NotFound => {
+                    StatusCode::NOT_FOUND
+                }
+                crate::stream::clipboard_blobs::HostFileOpenError::Forbidden => {
+                    StatusCode::FORBIDDEN
+                }
+            },
+        )?;
+        let actual_len = file
+            .metadata()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .len()
+            .min(expected_size);
+        let (start, end, partial) =
+            if let Some(spec) = range_hdr.as_deref().and_then(|s| s.strip_prefix("bytes=")) {
+                let mut parts = spec.splitn(2, '-');
+                let s = parts
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?;
+                let e = match parts.next() {
+                    Some("") | None => actual_len.saturating_sub(1),
+                    Some(v) => v
+                        .parse::<u64>()
+                        .ok()
+                        .ok_or(StatusCode::RANGE_NOT_SATISFIABLE)?
+                        .min(actual_len.saturating_sub(1)),
                 };
-            if actual_len == 0 {
-                if partial {
+                if s > e || (actual_len > 0 && s >= actual_len) {
                     return Err(StatusCode::RANGE_NOT_SATISFIABLE);
                 }
-                return Ok((StatusCode::OK, Vec::new(), None));
-            }
-            let to_read = (end - start + 1) as usize;
-            if to_read > 64 * 1024 * 1024 {
-                return Err(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-            file.seek(SeekFrom::Start(start))
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let mut buf = vec![0u8; to_read];
-            file.read_exact(&mut buf)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            let cr = partial.then(|| format!("bytes {start}-{end}/{actual_len}"));
-            Ok((
-                if partial {
-                    StatusCode::PARTIAL_CONTENT
-                } else {
-                    StatusCode::OK
-                },
-                buf,
-                cr,
-            ))
-        },
-    )
+                (s, e, true)
+            } else {
+                (0, actual_len.saturating_sub(1), false)
+            };
+        if actual_len == 0 && partial {
+            return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+        }
+        let to_read = (end - start + 1).min(actual_len);
+        if to_read > 64 * 1024 * 1024 {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        file.seek(SeekFrom::Start(start))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let cr = partial.then(|| format!("bytes {start}-{end}/{actual_len}"));
+        Ok((file, start, to_read, cr, read_permit))
+    })
     .await;
     match read_res {
-        Ok(Ok((status, data, Some(cr)))) => (
-            status,
-            [
-                (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-                (header::CONTENT_RANGE, cr),
-            ],
-            data,
-        )
-            .into_response(),
-        Ok(Ok((status, data, None))) => (
-            status,
-            [(header::CONTENT_TYPE, "application/octet-stream")],
-            data,
-        )
-            .into_response(),
+        Ok(Ok((file, start, len, range, permit))) => {
+            progress.done += start;
+            let file = tokio::fs::File::from_std(file).take(len);
+            let source = Body::from_stream(ReaderStream::with_capacity(file, transfer::SLICE));
+            let body = Transfer::new(&h, &device, source, progress, false).file(permit);
+            let mut response = (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+                    (header::CONTENT_LENGTH, len.to_string()),
+                ],
+                body,
+            )
+                .into_response();
+            if let Some(range) = range {
+                *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_RANGE, range.parse().expect("numeric range"));
+            }
+            response
+        }
         Ok(Err(status)) => status.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -593,7 +621,22 @@ pub(super) async fn file_transfer_chunk_upload(
     let result = if let Some(err_hdr) = err_hdr {
         Err(err_hdr)
     } else {
-        match body_within(request.into_body(), MAX_FILE_CHUNK_BYTES).await {
+        let progress = match crate::stream::clipboard_blobs::CLIPBOARD_BLOBS
+            .chunk_progress(&device, &ticket)
+        {
+            Ok(progress) => progress,
+            Err("not_found") => return StatusCode::NOT_FOUND.into_response(),
+            Err("forbidden") => return StatusCode::FORBIDDEN.into_response(),
+            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+        };
+        let body = Body::new(Transfer::new(
+            &h,
+            &device,
+            request.into_body(),
+            progress,
+            true,
+        ));
+        match body_within(body, MAX_FILE_CHUNK_BYTES).await {
             Ok(b) => Ok(b),
             Err(status) => return status.into_response(),
         }
@@ -727,5 +770,85 @@ mod tests {
         ] {
             assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{what}");
         }
+    }
+
+    #[tokio::test]
+    async fn clipboard_pacing_shares_one_budget_across_all_four_routes() {
+        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        use axum::{
+            body::{Body, to_bytes},
+            extract::Path,
+        };
+        use rubylight_protocol::clipboard_sync::BlobRef;
+        let f = Fixture::new();
+        let host = &f.host;
+        let device = f.client(u32::MAX);
+        let id = device.uuid.clone();
+        let _stream = f.session(device, Role::Stream);
+        let h = || State(host.clone());
+        let c = || Extension(f.connection(true));
+        let set = |key: &str, value: &str| {
+            host.config
+                .write()
+                .unwrap()
+                .values
+                .insert(key.into(), value.into());
+        };
+        set("file_transfer_stream_mbps", "4");
+        set("file_transfer", "false");
+        const SIZE: usize = 256 * 1024;
+        let data = vec![47; SIZE];
+        let request = || {
+            axum::extract::Request::builder()
+                .header(header::CONTENT_TYPE, "image/png")
+                .header(header::CONTENT_LENGTH, SIZE)
+                .body(Body::from(data.clone()))
+                .unwrap()
+        };
+        let path = host.directory.join("offer.bin");
+        std::fs::write(&path, [vec![13; 10], data.clone()].concat()).unwrap();
+        let offer = store.register_host_offer(&id, &[path]).unwrap();
+        // Another transfer already spent the burst allowance.
+        let _ = host
+            .file_transfers
+            .pace(host, crate::file_transfers::PACE_BURST);
+        let mut times = Vec::new();
+        let start = Instant::now();
+        let response = clipboard_blob_upload(h(), c(), request()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let blob =
+            BlobRef::decode_json(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        times.push(start.elapsed());
+        let start = Instant::now();
+        let response = clipboard_blob_download(h(), c(), Path(blob.id)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(to_bytes(response.into_body(), SIZE).await.unwrap(), data);
+        times.push(start.elapsed());
+
+        set("file_transfer", "true");
+        let (ticket, rx) = store.register_chunk_ticket(&id, SIZE, CopyProgress::new(SIZE as u64));
+        let start = Instant::now();
+        let response = file_transfer_chunk_upload(h(), c(), Path(ticket), request()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(rx.try_recv().unwrap().unwrap(), data);
+        times.push(start.elapsed());
+
+        let start = Instant::now();
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::RANGE, "bytes=10-".parse().unwrap());
+        let response = file_transfer_download(h(), c(), Path((offer.id, 0)), headers).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()[header::CONTENT_RANGE],
+            "bytes 10-262153/262154"
+        );
+        assert_eq!(to_bytes(response.into_body(), SIZE).await.unwrap(), data);
+        times.push(start.elapsed());
+        store.release_device(&id);
+        eprintln!("256 KiB at 4 Mbps, image up / down, file up / down: {times:?}");
+        assert!(
+            times.iter().all(|d| *d >= Duration::from_millis(380)),
+            "{times:?}"
+        );
     }
 }

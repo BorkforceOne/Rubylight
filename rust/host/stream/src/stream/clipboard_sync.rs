@@ -19,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
+use axum::body::Bytes;
 use butterpollo_config::config::Config;
 use butterpollo_session::native::{FILE_DOWNLOAD, FILE_UPLOAD};
 use rubylight_protocol::clipboard_sync::{
@@ -101,10 +102,10 @@ pub fn allowed(config: &Config, launch: &Launch) -> Allowed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
     Text(String),
-    Png(Vec<u8>),
+    Png(Bytes),
     TextAndPng {
         text: String,
-        png: Vec<u8>,
+        png: Bytes,
     },
     BlobRef {
         reference: BlobRef,
@@ -118,8 +119,8 @@ impl Item {
     fn frame(self, token: u32) -> Frame {
         let (kind, payload) = match self {
             Item::Text(text) => (KIND_TEXT, text.into_bytes()),
-            Item::Png(png) => (KIND_PNG, png),
-            Item::TextAndPng { png, .. } => (KIND_PNG, png),
+            Item::Png(png) => (KIND_PNG, png.to_vec()),
+            Item::TextAndPng { png, .. } => (KIND_PNG, png.to_vec()),
             Item::BlobRef { reference, .. } => (
                 KIND_REF,
                 reference.encode_json().unwrap_or_default().into_bytes(),
@@ -217,7 +218,7 @@ fn inbound(frame: Frame, allowed: &Allowed) -> Result<Option<(u32, Item)>, Refus
         KIND_PNG => match allowed.png {
             None => Err(Refused::Images),
             Some(max) if frame.payload.len() > max => Err(Refused::TooLarge),
-            Some(_) => Ok(Some((token, Item::Png(frame.payload)))),
+            Some(_) => Ok(Some((token, Item::Png(frame.payload.into())))),
         },
         KIND_REF => {
             let Some(reference) = BlobRef::decode_json(&frame.payload) else {

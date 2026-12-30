@@ -175,7 +175,7 @@ fn the_clipboard_permissions_decide_each_way() {
 fn frames_are_refused_by_permission_kind_and_size() {
     let mut sync = PeerSync::default();
     let now = Instant::now();
-    let png = |len| Item::Png(vec![0x89; len]).frame(9).encode().unwrap();
+    let png = |len| Item::Png(vec![0x89; len].into()).frame(9).encode().unwrap();
     assert_eq!(
         sync.accept(&text(1, "hi"), &ALL, now),
         Accepted::Write(Item::Text("hi".into()))
@@ -211,7 +211,7 @@ fn frames_are_refused_by_permission_kind_and_size() {
     );
     assert_eq!(
         sync.accept(&png(4), &ALL, now),
-        Accepted::Write(Item::Png(vec![0x89; 4]))
+        Accepted::Write(Item::Png(vec![0x89; 4].into()))
     );
     let small = Allowed {
         png: Some(3),
@@ -616,7 +616,7 @@ fn compound_text_and_png_burst_and_pixel_hash_echo_suppression() {
         peer.accept(&png_wire, &ALL, now),
         Accepted::Write(Item::TextAndPng {
             text: "caption".into(),
-            png: png.clone(),
+            png: png.clone().into(),
         })
     );
 
@@ -633,7 +633,9 @@ fn compound_text_and_png_burst_and_pixel_hash_echo_suppression() {
     // Pixel-hash echo suppression: write PNG, then simulate OS re-encoding the same pixels
     // into different PNG bytes (extra metadata chunk) -> must NOT bounce back!
     let mut watch2 = Watch::new(fake.clone(), ALL);
-    watch2.write(Item::Png(png.clone()), None, None).unwrap();
+    watch2
+        .write(Item::Png(png.clone().into()), None, None)
+        .unwrap();
     // Append an ancillary tEXt chunk before IEND? Simply re-write same pixels via new sequence.
     let mut state = fake.0.lock().unwrap();
     state.sequence += 1;

@@ -1350,6 +1350,30 @@ fn preset_setting(config: &Config) -> Option<Setting> {
     })
 }
 
+/// Draw only the action and progress, never a file name or clipboard content.
+pub(crate) fn clipboard_progress(
+    h: &Shared,
+    s: &Session,
+    upload: bool,
+    done: u64,
+    total: u64,
+) -> Option<Frame> {
+    let mode = s.stream_mode();
+    let layout = Layout::for_stream(mode.width, mode.height).ok()?;
+    let key = if upload {
+        "couch_menu/clipboard_set"
+    } else {
+        "couch_menu/clipboard_read"
+    };
+    let label = i18n::catalogue(h.config.read().unwrap().get("locale", "en"), key)?;
+    let text = if total > 0 {
+        format!("{label}  {}%", (done.saturating_mul(100) / total).min(100))
+    } else {
+        format!("{label}  {} KiB", done / 1024)
+    };
+    Some(render::warning(&layout, &text))
+}
+
 pub(crate) fn privacy_warning(h: &Shared, s: &Session) {
     let mode = s.stream_mode();
     if let Ok(layout) = Layout::for_stream(mode.width, mode.height) {

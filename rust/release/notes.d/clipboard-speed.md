@@ -1,0 +1,1 @@
+- **Copy and paste.** Pictures and files on the clipboard now share the file transfer speed limit while anyone streams. Larger copies can take longer. You’ll see progress on the stream while you wait.
