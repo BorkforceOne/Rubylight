@@ -343,6 +343,7 @@ pub(crate) fn receive(
     socket: &Arc<ReplySocket>,
     bytes: &[u8],
     peer: SocketAddr,
+    local: Option<IpAddr>,
 ) -> bool {
     if bytes.len() != wire::HEADER {
         return false;
@@ -367,7 +368,10 @@ pub(crate) fn receive(
             let nonce = rand::random();
             job.challenge = Some((peer, nonce));
             drop(state);
+            // The OS may otherwise reply from a different adapter or a VPN.
+            socket.answer_from(peer, local);
             let _ = socket.send_to(&Message::Challenge(nonce).encode(token), peer);
+            socket.forget(peer);
         }
         Message::Start(nonce) if job.started.is_none() && job.challenge == Some((peer, nonce)) => {
             if !allowed(h, job.session.as_deref())
@@ -385,9 +389,11 @@ pub(crate) fn receive(
             if std::thread::Builder::new()
                 .name("auto-rate".into())
                 .spawn(move || {
+                    socket.answer_from(peer, local);
                     if send(&h, session.as_deref(), &socket, peer, &offer, token, &live).is_none() {
                         live.store(false, Ordering::Release);
                     }
+                    socket.forget(peer);
                 })
                 .is_err()
             {

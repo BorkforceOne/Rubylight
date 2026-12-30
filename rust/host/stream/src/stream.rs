@@ -1007,7 +1007,7 @@ impl Media {
                             loop {
                                 match socket.receive(&mut b) {
                                     Ok((n, peer, local)) => {
-                                        if !is_audio && crate::auto_rate::receive(&ping_host, socket, &b[..n], peer) {
+                                        if !is_audio && crate::auto_rate::receive(&ping_host, socket, &b[..n], peer, local) {
                                             continue;
                                         }
                                         if rubylight_protocol::wifi_keepawake::is_datagram(&b[..n])

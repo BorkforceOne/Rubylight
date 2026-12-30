@@ -43,8 +43,8 @@ fn the_paired_address_has_to_answer_and_still_have_permission() {
     let addr = socket.local_addr().unwrap();
     let token = job.token().unwrap();
     let hello = Message::Hello.encode(token);
-    receive(h, &sender, &hello, "127.0.0.2:40000".parse().unwrap());
-    receive(h, &sender, &Message::Hello.encode(token ^ 1), addr);
+    receive(h, &sender, &hello, "127.0.0.2:40000".parse().unwrap(), None);
+    receive(h, &sender, &Message::Hello.encode(token ^ 1), addr, None);
     assert!(
         h.auto_rate
             .0
@@ -56,14 +56,20 @@ fn the_paired_address_has_to_answer_and_still_have_permission() {
             .challenge
             .is_none()
     );
-    receive(h, &sender, &hello, addr);
+    receive(h, &sender, &hello, addr, None);
     let mut reply = [0; wire::HEADER];
     assert_eq!(socket.recv(&mut reply).unwrap(), wire::HEADER);
     let (ticket, Message::Challenge(nonce)) = Message::decode(&reply).unwrap() else {
         panic!()
     };
     assert_eq!(ticket, token);
-    receive(h, &sender, &Message::Start(nonce ^ 1).encode(token), addr);
+    receive(
+        h,
+        &sender,
+        &Message::Start(nonce ^ 1).encode(token),
+        addr,
+        None,
+    );
     assert!(
         h.auto_rate
             .0
@@ -76,7 +82,7 @@ fn the_paired_address_has_to_answer_and_still_have_permission() {
             .is_none()
     );
     h.paired.write().unwrap().clients[0].perm = 0;
-    receive(h, &sender, &Message::Start(nonce).encode(token), addr);
+    receive(h, &sender, &Message::Start(nonce).encode(token), addr, None);
     assert!(h.auto_rate.0.lock().unwrap().job.is_none());
 }
 
