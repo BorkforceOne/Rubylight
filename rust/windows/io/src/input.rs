@@ -155,6 +155,7 @@ pub struct Injector {
     virtual_screen: Option<RECT>,
     /// When absolute input was last reported ignored for a missing display.
     display_warned: Option<std::time::Instant>,
+    cursor_retry: Option<Instant>,
     /// SendInput, or a stand-in in tests.
     inject: fn(&[INPUT]) -> usize,
     /// `inject_pointer` for touch frames, or a stand-in in tests.
@@ -261,6 +262,7 @@ impl Injector {
             lookup: None,
             virtual_screen: None,
             display_warned: None,
+            cursor_retry: None,
             inject,
             inject_touch: inject_pointer,
             virtual_mouse: false,
