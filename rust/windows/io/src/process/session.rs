@@ -150,6 +150,16 @@ fn disconnected_user_sessions(host: u32) -> Result<Vec<u32>> {
     };
     Ok(disconnected_desktops(host, &sessions, session_has_user))
 }
+/// A visible, signed-in desktop. Query the WTS user name so a portable host can
+/// check its own session too. Only the service can obtain a WTS user token.
+pub(crate) fn active_user_desktop() -> bool {
+    current_session().is_ok_and(|id| {
+        session_connection(id).is_ok_and(|(state, _)| state == WTSActive)
+            && matches!(session_has_user(id), Ok(true))
+            && matches!(session_locked(), Ok(false))
+    })
+}
+
 /// Whether this process's session is locked, so that whoever is at the PC has to sign in.
 pub fn session_locked() -> Result<bool> {
     let session = current_session()?;

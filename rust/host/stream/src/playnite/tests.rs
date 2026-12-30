@@ -297,6 +297,51 @@ fn fullscreen_waits_for_the_ui_and_ignores_the_short_lived_launcher() {
 }
 
 #[test]
+fn fullscreen_without_a_plugin_focuses_once_and_ends_after_exit_grace() {
+    let mut state = LaunchState {
+        fullscreen: true,
+        ..Default::default()
+    };
+    let at = Instant::now();
+    state.poll_fullscreen_at(true, at);
+    assert_eq!(state.take_focus(false), None);
+    state.poll_fullscreen_at(true, at + Duration::from_secs(30));
+    assert_eq!(state.take_focus(true), Some(true));
+    assert_eq!(state.take_focus(true), None);
+    let at = at + Duration::from_secs(30);
+    state.poll_fullscreen_at(false, at);
+    state.poll_fullscreen_at(true, at + EXIT_GRACE);
+    assert_eq!(state.phase, Phase::Starting);
+    assert!(!state.focus_menu);
+    state.poll_fullscreen_at(false, at + EXIT_GRACE);
+    state.poll_fullscreen_at(false, at + EXIT_GRACE * 2);
+    assert_eq!(state.phase, Phase::Exited);
+    assert!(!state.relaunch_menu(false));
+}
+
+#[test]
+fn fullscreen_without_a_plugin_stays_with_a_game_that_closes_the_menu() {
+    let mut state = LaunchState {
+        fullscreen: true,
+        ..Default::default()
+    };
+    let at = Instant::now();
+    state.poll_menu(true, false, at);
+    state.poll_menu(false, true, at + EXIT_GRACE);
+    state.poll_menu(false, true, at + Duration::from_secs(60));
+    assert_ne!(state.phase, Phase::Exited);
+    assert!(!state.relaunch_menu(false));
+    let end = at + Duration::from_secs(61);
+    state.poll_menu(false, false, end);
+    assert!(!state.relaunch_menu(false));
+    state.poll_menu(false, false, end + EXIT_GRACE);
+    assert!(state.relaunch_menu(false));
+    assert!(!state.relaunch_menu(false));
+    state.poll_menu(true, false, end + EXIT_GRACE * 2);
+    assert!(state.focus_menu);
+}
+
+#[test]
 fn fullscreen_returns_to_the_menu_after_a_game_and_can_launch_another() {
     let mut state = LaunchState {
         fullscreen: true,
@@ -478,7 +523,16 @@ fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
     assert!(needs_update("0.4.14.3", &target));
     std::fs::write(target.join("extension.yaml"), "Version: 0.5.0").unwrap();
     std::fs::remove_file(target.join("SunshinePlaynite.psm1")).unwrap();
+    // Library connectors advertise sync through the manifest without the launcher script.
+    assert_eq!(version(&target).as_deref(), Some("0.5.0"));
+    assert!(!plugin_present(&target));
     assert!(!needs_update("0.4.14", &target));
+    let f = crate::state::test_support::Fixture::new();
+    let status = status_with_plugin(&f.host, Some(&target));
+    assert_eq!(status["installed"], true);
+    assert_eq!(status["complete"], false);
+    std::fs::write(target.join("SunshinePlaynite.psm1"), "module").unwrap();
+    assert_eq!(status_with_plugin(&f.host, Some(&target))["complete"], true);
     std::fs::remove_dir_all(target).unwrap();
 }
 
@@ -547,17 +601,17 @@ fn failed_sync_retries_on_the_next_watch_tick() {
 #[test]
 fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
     let f = crate::state::test_support::Fixture::new();
-    *f.host.config.write().unwrap() = butterpollo_config::config::Config::parse(
-        "playnite_fullscreen_entry_enabled=true\nplaynite_auto_sync=false",
-    )
-    .unwrap();
+    *f.host.config.write().unwrap() =
+        butterpollo_config::config::Config::parse("playnite_auto_sync=false").unwrap();
+    let settings = Settings::from_config(&f.host.config.read().unwrap());
+    let tick = || refresh_fullscreen(&f.host, &settings, Some(true), true);
     // The first tick adds the entry; after that the library on disk stays as it is, byte for
     // byte, and no new version is published.
-    watch(&f.host);
+    tick();
     let saved = std::fs::read(&f.host.apps_path).unwrap();
     let version = f.host.config_version.load(Ordering::Acquire);
-    watch(&f.host);
-    watch(&f.host);
+    tick();
+    tick();
     assert!(
         f.host
             .apps
@@ -572,6 +626,38 @@ fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {
         version,
         "the tick rewrote an unchanged library"
     );
+
+    let includes = || {
+        f.host
+            .apps
+            .read()
+            .unwrap()
+            .iter()
+            .any(|a| a.name == "Playnite (Fullscreen)")
+    };
+    refresh_fullscreen(&f.host, &settings, None, true);
+    assert!(includes());
+    assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+    refresh_fullscreen(&f.host, &settings, Some(false), true);
+    assert!(!includes());
+    tick();
+    assert!(includes());
+    crate::steam::update_library(&f.host, |apps, doc| {
+        let i = apps
+            .iter()
+            .position(|a| a["name"] == "Playnite (Fullscreen)")
+            .unwrap();
+        crate::library::dismiss(doc, &[apps.remove(i)]);
+        true
+    })
+    .unwrap();
+    tick();
+    assert!(!includes());
+    crate::library::restore(&f.host, Some(&[playnite::FULLSCREEN_KEY.into()])).unwrap();
+    tick();
+    assert!(includes());
+    refresh_fullscreen(&f.host, &settings, Some(true), false);
+    assert!(!includes());
 }
 
 #[test]
@@ -825,7 +911,7 @@ fn late_alias_replacement_keeps_one_usable_playnite_launch() {
     for cleanup in [true, false] {
         let mut settings = Settings::from_config(&Default::default());
         settings.remove_uninstalled = cleanup;
-        settings.fullscreen_entry = false;
+        settings.fullscreen_entry = Some(false);
         let sync = |apps: &mut Vec<Value>, games: &[Game], mode| {
             playnite::reconcile(apps, games, &settings, 10, &Artwork::new(), mode, &[])
         };
@@ -1033,7 +1119,7 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         let before = host.apps.read().unwrap().len();
         let mut settings = Settings::from_config(&Default::default());
         settings.auto_sync = true;
-        settings.fullscreen_entry = false;
+        settings.fullscreen_entry = Some(false);
         let games = [Game {
             id: "cold".into(),
             name: "Playnite title".into(),
@@ -1209,7 +1295,7 @@ fn steam_dismissal_after_exit(edit: &str, after_exit: Option<u32>) {
     let desktop = host.apps.read().unwrap()[0].clone();
     let before = host.apps.read().unwrap().len();
     let mut settings = Settings::from_config(&Default::default());
-    settings.fullscreen_entry = false;
+    settings.fullscreen_entry = Some(false);
     crate::steam::update_library(host, |_, document| {
         document["launcher-dismissed"] = json!(["steam:570"]);
         true
@@ -1296,7 +1382,7 @@ fn late_alias_steam_dismissal_survives_id_less_batches_without_an_import() {
     let host = &f.host;
     let before = host.apps.read().unwrap().len();
     let mut settings = Settings::from_config(&Default::default());
-    settings.fullscreen_entry = false;
+    settings.fullscreen_entry = Some(false);
     crate::steam::update_library(host, |_, document| {
         document["launcher-dismissed"] = json!(["steam:570", "steam:571"]);
         true
@@ -1417,7 +1503,7 @@ fn late_alias_uninstall_without_artwork_keeps_only_the_edited_copy() {
     let host = &f.host;
     let before = host.apps.read().unwrap().len();
     let mut settings = Settings::from_config(&Default::default());
-    settings.fullscreen_entry = false;
+    settings.fullscreen_entry = Some(false);
     settings.remove_uninstalled = true;
     let export = |installed, complete| {
         let mut games = ["edited", "plain"].map(|id| Game {
@@ -1458,7 +1544,7 @@ fn late_alias_an_epic_removal_binds_only_the_installed_guid() {
     let host = &f.host;
     let before = host.apps.read().unwrap().len();
     let mut settings = Settings::from_config(&Default::default());
-    settings.fullscreen_entry = false;
+    settings.fullscreen_entry = Some(false);
     crate::steam::update_library(host, |_, doc| {
         crate::library::dismiss(
             doc,
@@ -1509,7 +1595,7 @@ fn late_alias_an_epic_removal_follows_the_installation_never_its_namesake() {
         ..Default::default()
     };
     let mut settings = Settings::from_config(&Default::default());
-    settings.fullscreen_entry = false;
+    settings.fullscreen_entry = Some(false);
     for store_first in [true, false] {
         let f = crate::state::test_support::Fixture::new();
         let host = &f.host;
