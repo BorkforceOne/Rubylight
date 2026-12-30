@@ -99,8 +99,9 @@ impl Worker {
                 // threads that capture and send.
                 // On a GPU the first picture opens the device and the encoder, which may take
                 // longer than a real-time thread may run without a pause.
-                let mut waits_for_gpu = settings.backend != native::Backend::Software;
-                let mut _priority = None;
+                let gpu = settings.backend != native::Backend::Software;
+                let mut priority = None;
+                let mut last_size = None;
                 let mut encoding = Encoding {
                     size: (settings.width, settings.height),
                     focus: None,
@@ -122,6 +123,8 @@ impl Worker {
                 };
                 loop {
                     let Some((job, lost)) = state.next(encoding.pending.is_some()) else {
+                        // Draining NVENC closes the codec. The next input opens it again.
+                        priority = None;
                         if let Err(error) = encoding.drain(&state) {
                             state.fail_drain(error);
                         }
@@ -130,6 +133,13 @@ impl Worker {
                         }
                         continue;
                     };
+                    // A change of source size can build the downscale shader.
+                    // Keep the first use lazy without compiling on a realtime thread.
+                    let size = (job.image.width, job.image.height);
+                    if last_size != Some(size) || encoding.reopens(&job) {
+                        priority = None;
+                    }
+                    last_size = Some(size);
                     let mut finished = false;
                     state.drawing.store(true, Ordering::Release);
                     let drawn = job.image.texture.drawn();
@@ -137,8 +147,10 @@ impl Worker {
                     let result =
                         drawn.and_then(|()| encoding.run(job, lost, &state, &mut finished));
                     let failed = result.is_err();
-                    if !failed && std::mem::take(&mut waits_for_gpu) {
-                        _priority = Some(crate::capture::EncoderPriority::new());
+                    if failed {
+                        priority = None;
+                    } else if gpu && priority.is_none() {
+                        priority = Some(crate::capture::EncoderPriority::new());
                     }
                     if let Err(error) = result {
                         // Conversion may have failed before submission, or the codec
@@ -662,6 +674,14 @@ impl Encoding {
         self.spent.converted += converted - start;
         self.spent.encoded += converted.elapsed();
         Ok(())
+    }
+
+    fn reopens(&self, job: &Job) -> bool {
+        job.plan.is_none()
+            && ((job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
+                && takes_rate(self.kbps, job.kbps, job.idr, false)
+                && !self.encoder.live_bitrate()
+                || self.pending.is_some() && self.metadata.is_some_and(|hdr| hdr != job.metadata))
     }
 
     fn run(

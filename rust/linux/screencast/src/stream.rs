@@ -123,6 +123,7 @@ unsafe extern "C" {
         render_node: c_int,
         hdr: bool,
         metadata: bool,
+        on_streaming: Option<extern "C" fn()>,
         message: *mut c_char,
         room: usize,
     ) -> *mut c_void;
@@ -221,6 +222,7 @@ impl Stream {
                 node_file.as_ref().map_or(-1, AsRawFd::as_raw_fd),
                 options.hdr,
                 cast.metadata,
+                options.on_streaming,
                 message.as_mut_ptr().cast(),
                 ROOM,
             )

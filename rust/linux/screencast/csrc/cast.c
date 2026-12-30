@@ -76,6 +76,7 @@ struct rl_cast {
 	struct early early;
 	struct spa_source *patience, *release;
 	bool ran;
+	void (*on_streaming)(void);
 	int event, error, drm;
 	char message[256];
 };
@@ -348,6 +349,7 @@ static void state_changed(void *data, enum pw_stream_state old, enum pw_stream_s
 	if (state == PW_STREAM_STATE_ERROR) fail(c, -EIO, error ? error : "the desktop ended the screen cast");
 	else if (state == PW_STREAM_STATE_UNCONNECTED && old > PW_STREAM_STATE_CONNECTING) fail(c, -EPIPE, "the desktop ended the screen cast");
 	else if (state == PW_STREAM_STATE_STREAMING) {
+		if (!c->ran && c->on_streaming) c->on_streaming();
 		c->ran = true;
 		wait_paused(c, 0);
 	} else if (state == PW_STREAM_STATE_PAUSED && c->ran) wait_paused(c, PAUSE_NS);
@@ -460,7 +462,7 @@ void rl_cast_close(struct rl_cast *c)
 struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_t serial,
 			     uint32_t refresh, uint32_t width,
 			     uint32_t height, const uint64_t *modifiers,
-			     uint32_t modifier_count, uint32_t patience_ms, bool skip_unchanged, int render_node, bool hdr, bool metadata,
+			     uint32_t modifier_count, uint32_t patience_ms, bool skip_unchanged, int render_node, bool hdr, bool metadata, void (*on_streaming)(void),
 			     char *message, size_t room)
 {
 	pw_init(NULL, NULL);
@@ -485,6 +487,7 @@ struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_
 	c->refresh = SPA_MIN(refresh, 1000u);
 	c->skip_unchanged = skip_unchanged;
 	c->metadata = metadata;
+	c->on_streaming = on_streaming;
 	c->width = width;
 	c->height = height;
 	c->modifier_count = SPA_MIN(modifier_count, (uint32_t)MODIFIERS);
