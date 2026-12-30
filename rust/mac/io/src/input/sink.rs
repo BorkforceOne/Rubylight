@@ -91,6 +91,7 @@ impl PostedEvent {
         match self {
             Self::MouseButton { down, .. }
             | Self::Key { down, .. }
+            | Self::Media { down, .. }
             | Self::FlagsChanged { down, .. }
             | Self::Unicode { down, .. } => !down,
             Self::MouseMove { .. } | Self::Scroll { .. } => false,

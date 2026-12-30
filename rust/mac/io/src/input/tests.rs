@@ -1827,6 +1827,8 @@ fn only_letting_go_is_a_release() {
 #[test]
 fn transport_keys_release_on_disconnect() {
     for (vk, key) in [(0xb0, 17), (0xb1, 18), (0xb3, 16)] {
+        assert!(PostedEvent::Media { key, down: false }.is_release());
+        assert!(!PostedEvent::Media { key, down: true }.is_release());
         let sink = MockSink::new((100.0, 100.0));
         let mut injector = make_injector(
             "display-1",
