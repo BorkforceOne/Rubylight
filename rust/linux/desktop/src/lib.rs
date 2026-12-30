@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod discovery;
 pub mod game_mode;
 pub mod gamescope;
 mod heads;
@@ -13,7 +14,7 @@ pub mod windows;
 mod wlr;
 pub mod x11;
 
-pub use heads::{Change, Head, Mode, add_mode, apply, heads, nearest};
+pub use heads::{Change, Head, Mode, add_mode, apply, apply_checked, heads, nearest, sample_until};
 pub use kde::takes_modes as kwin_takes_modes;
 pub use wayland::connect;
 pub use x11::read as x11_outputs;
@@ -131,17 +132,34 @@ impl Shared {
 }
 
 /// The watch, kept for the process: outputs are asked for all the time.
-static WATCH: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+static WATCH: discovery::Discovery<Shared> = discovery::Discovery::new();
 
 fn watch() -> Result<Arc<Shared>> {
-    let mut slot = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(shared) = slot.as_ref().filter(|shared| !shared.lock().closed) {
-        return Ok(shared.clone());
-    }
+    watch_until(Instant::now() + Duration::from_secs(5))
+}
+
+fn watch_until(deadline: Instant) -> Result<Arc<Shared>> {
+    WATCH.get(deadline, |shared| !shared.lock().closed, open_watch)
+}
+
+fn open_watch() -> Result<Arc<Shared>> {
+    // Keep X11 fallback available even if a Wayland socket accepts but
+    // never answers. A late Wayland reply cannot overwrite X11's snapshot.
+    static WAYLAND: discovery::Discovery<Shared> = discovery::Discovery::new();
+    let wayland = match WAYLAND.get(
+        Instant::now() + Duration::from_secs(4),
+        |shared| !shared.lock().closed,
+        || {
+            let shared = Arc::new(Shared::default());
+            wayland::watch(&shared)?;
+            Ok(shared)
+        },
+    ) {
+        Ok(shared) => return Ok(shared),
+        Err(error) => error,
+    };
     let shared = Arc::new(Shared::default());
-    if let Err(wayland) = wayland::watch(&shared)
-        && let Err(x11) = x11::watch(&shared)
-    {
+    if let Err(x11) = x11::watch(&shared) {
         if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
             anyhow::bail!(
                 "No desktop display was passed to the host. In a terminal on the desktop, run systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user restart rubylight.service"
@@ -149,7 +167,6 @@ fn watch() -> Result<Arc<Shared>> {
         }
         anyhow::bail!("no desktop can be reached (Wayland: {wayland:#}; X11: {x11:#})");
     }
-    *slot = Some(shared.clone());
     Ok(shared)
 }
 
@@ -166,10 +183,17 @@ pub fn outputs_generation() -> Result<(Vec<Output>, u64)> {
 /// Waits, on the compositor's events, until `found` says so or `timeout` passes.
 pub fn wait_outputs(
     timeout: Duration,
+    found: impl FnMut(&[Output]) -> bool,
+) -> Result<Option<Vec<Output>>> {
+    wait_outputs_until(Instant::now() + timeout, found)
+}
+
+/// Includes opening the watcher in the caller's deadline.
+pub fn wait_outputs_until(
+    deadline: Instant,
     mut found: impl FnMut(&[Output]) -> bool,
 ) -> Result<Option<Vec<Output>>> {
-    let shared = watch()?;
-    let deadline = Instant::now() + timeout;
+    let shared = watch_until(deadline)?;
     let mut state = shared.lock();
     loop {
         if found(&state.outputs) {

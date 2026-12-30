@@ -1,12 +1,7 @@
 //! The Wayland compositor's outputs, kept current by its events.
 use crate::{Output, RECT, Shared};
 use anyhow::{Context, Result};
-use std::{
-    os::unix::net::UnixStream,
-    path::PathBuf,
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     protocol::{
@@ -275,34 +270,27 @@ delegate_noop!(Watcher: ignore ZxdgOutputManagerV1);
 
 pub(crate) fn watch(shared: &Arc<Shared>) -> Result<()> {
     let connection = connect()?;
-    let (ready, first) = mpsc::channel();
-    let watched = shared.clone();
+    let mut events = connection.new_event_queue();
+    let queue = events.handle();
+    connection.display().get_registry(&queue, ());
+    let mut watcher = Watcher {
+        shared: shared.clone(),
+        manager: None,
+        known: vec![],
+    };
+    // Globals, then the outputs' own events, then those of their xdg_output.
+    // Already on the single discovery worker. Never abandon a second opener.
+    for _ in 0..3 {
+        events
+            .roundtrip(&mut watcher)
+            .context("the compositor refused the connection")?;
+    }
     std::thread::Builder::new()
         .name("outputs".into())
         .spawn(move || {
-            let mut events = connection.new_event_queue();
-            let queue = events.handle();
-            connection.display().get_registry(&queue, ());
-            let mut watcher = Watcher {
-                shared: watched.clone(),
-                manager: None,
-                known: vec![],
-            };
-            // Globals, then the outputs' own events, then those of their xdg_output.
-            let mut result = Ok(0);
-            for _ in 0..3 {
-                result = result.and_then(|_| events.roundtrip(&mut watcher));
-            }
-            let started = result.is_ok();
-            let _ = ready.send(result.map(|_| ()));
-            if started {
-                while events.blocking_dispatch(&mut watcher).is_ok() {}
-                tracing::info!("the compositor's connection for outputs ended");
-            }
-            watched.close();
+            while events.blocking_dispatch(&mut watcher).is_ok() {}
+            tracing::info!("the compositor's connection for outputs ended");
+            watcher.shared.close();
         })?;
-    first
-        .recv_timeout(Duration::from_secs(5))
-        .context("the compositor does not answer")?
-        .context("the compositor refused the connection")
+    Ok(())
 }

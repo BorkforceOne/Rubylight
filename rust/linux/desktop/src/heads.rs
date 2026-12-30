@@ -112,19 +112,51 @@ fn backend() -> Backend {
         Backend::Watch
     }
 }
+/// Sample display management on one read-only worker. A stalled D-Bus
+/// call or registry must not keep a launch (or its undo stack) alive.
+static SAMPLE: crate::discovery::Discovery<Vec<Head>> = crate::discovery::Discovery::new();
+
+pub fn sample_until(deadline: std::time::Instant, stopped: impl Fn() -> bool) -> Result<Vec<Head>> {
+    let sample = SAMPLE.get_until(
+        deadline,
+        |_| false,
+        || managed_heads().map(std::sync::Arc::new),
+        stopped,
+    )?;
+    Ok((*sample).clone())
+}
+
+fn capture_heads() -> Result<Vec<Head>> {
+    Ok(crate::outputs()?.iter().map(from_output).collect())
+}
+
 /// Every connected display.
 pub fn heads() -> Result<Vec<Head>> {
+    // Don't immediately repeat a stalled launch query on the RTSP worker.
+    if SAMPLE.unavailable() {
+        return capture_heads();
+    }
+    managed_heads()
+}
+
+fn managed_heads() -> Result<Vec<Head>> {
     match backend() {
         Backend::Kde => crate::kde::heads(),
         Backend::Mutter => crate::mutter::heads(),
         Backend::Wlr => crate::wlr::heads(),
-        Backend::Watch => Ok(crate::outputs()?.iter().map(from_output).collect()),
+        Backend::Watch => capture_heads(),
     }
 }
 /// Makes every change at once. Changes already in force cost nothing.
 pub fn apply(changes: &[Change]) -> Result<()> {
+    apply_checked(changes, |_| Ok(()))
+}
+
+/// Validate the same snapshot used to decide which changes to send.
+pub fn apply_checked(changes: &[Change], check: impl FnOnce(&[Head]) -> Result<()>) -> Result<()> {
     let backend = backend();
-    let current = heads()?;
+    let current = managed_heads()?;
+    check(&current)?;
     let mut wanted = changes.to_vec();
     if matches!(backend, Backend::Kde) {
         no_negative_positions(&mut wanted, &current);
