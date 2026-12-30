@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import importlib
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -22,11 +23,15 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def info(version):
+def bundle_id(identity):
+    return ID if identity != "-" else ID + ".development"
+
+
+def info(version, identifier=ID):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[a-zA-Z0-9.-]+)?", version):
         raise ValueError("Expected the release version without v")
     return dict(CFBundleExecutable="Rubylight", CFBundleName="Rubylight",
-                CFBundlePackageType="APPL", CFBundleIdentifier=ID, LSUIElement=True,
+                CFBundlePackageType="APPL", CFBundleIdentifier=identifier, LSUIElement=True,
                 CFBundleIconFile="Rubylight.icns", CFBundleShortVersionString=version,
                 CFBundleVersion=version.split("-")[0], LSMinimumSystemVersion=MINIMUM,
                 NSBonjourServices=["_nvstream._tcp"],
@@ -34,8 +39,16 @@ def info(version):
                 NSScreenCaptureUsageDescription="Stream the picture and sound to your paired devices.")
 
 
-def sign_command(identity, target):
-    return desktop.codesign_command(identity, target)
+def sign_command(identity, target, *, self_signed=False, identifier=None):
+    if not self_signed:
+        return desktop.codesign_command(identity, target)
+    if not re.fullmatch(r"[A-F0-9]{40}", identity):
+        raise ValueError("A stable certificate fingerprint is required")
+    command = ["codesign", "--force", "--sign", identity, "--timestamp=none"]
+    if identifier:
+        requirement = f'designated => identifier "{identifier}" and certificate leaf = H"{identity}"'
+        command += ["--identifier", identifier, "-r", "=" + requirement]
+    return [*command, str(target)]
 
 
 def notarize(target, profile, *, archive=None):
@@ -60,14 +73,19 @@ def build(args, work):
                                           ("MacOS", "Resources", "Frameworks", "Library/LaunchAgents")]
     for folder in (mac, resources, frameworks, agents):
         folder.mkdir(parents=True)
-    (contents / "Info.plist").write_bytes(plistlib.dumps(info(args.version)))
-    (agents / f"{ID}.plist").write_bytes(plistlib.dumps(dict(
-        Label=ID, BundleProgram="Contents/MacOS/Rubylight", ProgramArguments=["Rubylight", "--background"],
+    identifier = bundle_id(args.identity)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info(args.version, identifier)))
+    (agents / f"{identifier}.plist").write_bytes(plistlib.dumps(dict(
+        Label=identifier, BundleProgram="Contents/MacOS/Rubylight", ProgramArguments=["Rubylight", "--background"],
         RunAtLoad=True, LimitLoadToSessionType="Aqua")))
     web = ROOT / "rust/web/dist"
     if (web / ".rubylight-target").read_text().strip() != "macos":
         raise ValueError("Build the console with RUBYLIGHT_TARGET=macos")
     shutil.copytree(web, resources / "web")
+    if args.profile and os.environ.get("MACOS_TRANSITION_SIGNATURE"):
+        import base64
+        proof = base64.b64decode(os.environ["MACOS_TRANSITION_SIGNATURE"], validate=True)
+        (resources / "DeveloperID.sig").write_bytes(proof)
     for path in [ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "rust/THIRD_PARTY.md", args.prefix / "COPYING"]:
         shutil.copyfile(path, resources / ("Opus-COPYING" if path.name == "COPYING" else path.name))
     for size in (16, 32, 64, 128, 256, 512, 1024):
@@ -85,10 +103,11 @@ def build(args, work):
     for binary in [*sorted(frameworks.iterdir()), host, launcher]:
         check_binary(binary)
         if binary != launcher:
-            run(*sign_command(args.identity, binary))
-    run(*sign_command(args.identity, app))
+            run(*sign_command(args.identity, binary, self_signed=args.self_signed,
+                              identifier=identifier + ".host" if binary == host else None))
+    run(*sign_command(args.identity, app, self_signed=args.self_signed, identifier=identifier))
     run("codesign", "--verify", "--deep", "--strict", app)
-    if args.identity != "-":
+    if args.identity != "-" and not args.self_signed:
         run("codesign", "--verify", "-R", '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', app)
     if args.profile:
         archive = work / "app.zip"
@@ -96,8 +115,9 @@ def build(args, work):
         notarize(app, args.profile, archive=archive)
         run("spctl", "--assess", "--type", "execute", app)
     dmg = args.out / f"rubylight-{args.version}-macos-arm64.dmg"
-    desktop.create_dmg(app, dmg, volume_name="Rubylight")
-    if args.identity != "-":
+    desktop.create_dmg(app, dmg, volume_name="Rubylight",
+                       readme=None if args.profile else HERE / "Read Me First.txt")
+    if args.identity != "-" and not args.self_signed:
         run("codesign", "--force", "--sign", args.identity, "--timestamp", dmg)
         run("codesign", "--verify", dmg)
     if args.profile:
@@ -116,11 +136,14 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", type=Path, default=Path("dist"))
     parser.add_argument("--identity", default="-")
+    parser.add_argument("--self-signed", action="store_true")
     parser.add_argument("--profile", help="notarytool keychain profile")
     parser.add_argument("--keep-app", action="store_true")
     args = parser.parse_args()
     args.prefix = args.prefix.resolve()
     args.out = args.out.resolve()
+    if args.self_signed and (args.profile or args.identity == "-"):
+        parser.error("Self-signed releases require a stable certificate and cannot be notarized")
     if args.profile and args.identity == "-":
         parser.error("Notarization requires a Developer ID Application certificate")
     args.out.mkdir(parents=True, exist_ok=True)

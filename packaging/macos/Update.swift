@@ -1,4 +1,4 @@
-// The installed signature supplies the Team ID. No team name is taken from the download.
+// Pin the installed certificate or Apple team. Only the original key may authorize migration.
 import Foundation
 import Security
 
@@ -18,15 +18,46 @@ func command(_ executable: String, _ arguments: [String]) throws {
     if process.terminationStatus != 0 { throw Failure("\(executable) failed") }
 }
 
-func signingTeam(_ app: URL) -> String? {
-    var code: SecStaticCode?
-    var info: CFDictionary?
-    guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess,
-          let code,
-          SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-          let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
-          team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil else { return nil }
-    return team
+struct Signer {
+    let leaf: SecCertificate
+    let team: String?
+
+    init?(_ app: URL) {
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess,
+              let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let values = info as? [String: Any],
+              let chain = values[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let first = chain.first else { return nil }
+        leaf = first
+        team = values[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    // Only the old signing key can designate a successor. Bind the authorization
+    // to both our bundle ID and the future Developer ID team.
+    func authorizes(_ newTeam: String, in candidate: URL) -> Bool {
+        guard let key = SecCertificateCopyKey(leaf),
+              let proof = try? Data(contentsOf: candidate.appendingPathComponent("Contents/Resources/DeveloperID.sig"))
+        else { return false }
+        let message = Data("io.github.ramazankara.rubylight:DeveloperID:\(newTeam)".utf8)
+        return SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256, message as CFData, proof as CFData, nil)
+    }
+
+    func verify(_ candidate: URL) throws {
+        try command("/usr/bin/codesign", ["--verify", "--strict", "--deep", candidate.path])
+        guard let next = Signer(candidate) else { throw Failure("The update has no signing certificate.") }
+        if team == nil && SecCertificateCopyData(leaf) as Data == SecCertificateCopyData(next.leaf) as Data {
+            return
+        }
+        guard let target = next.team, target.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil,
+              team == target || (team == nil && authorizes(target, in: candidate)) else {
+            throw Failure("The update is signed by a different publisher.")
+        }
+        try command("/usr/bin/codesign", ["--verify", "-R", "=" + requirement(target), candidate.path])
+        try command("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])
+    }
 }
 
 func requirement(_ team: String) -> String {
@@ -36,11 +67,8 @@ func requirement(_ team: String) -> String {
 
 func install(_ image: URL, version: String) throws {
     let app = Bundle.main.bundleURL
-    guard let team = signingTeam(app) else { throw Failure("A Developer ID signature is required.") }
-    try replace(app, image: image, version: version) { candidate in
-        try command("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R", "=" + requirement(team), candidate.path])
-        try command("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])
-    }
+    guard let signer = Signer(app) else { throw Failure("A signed installation is required.") }
+    try replace(app, image: image, version: version, verify: signer.verify)
 }
 
 func replace(_ app: URL, image: URL, version: String, verify: (URL) throws -> Void) throws {

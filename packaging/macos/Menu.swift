@@ -16,6 +16,7 @@ final class Menu: NSObject, NSMenuDelegate {
     var inputEnabled = false
     var started = false
     var checking: Timer?
+    var changedSigner = false
 
     override init() {
         super.init()
@@ -46,6 +47,7 @@ final class Menu: NSObject, NSMenuDelegate {
             add("Disconnect devices", "disconnect")
         }
         menu.addItem(.separator())
+        if changedSigner { add("Apple signing changed. Allow access again…", "permissions") }
         add("Review permissions…", "permissions")
         add("Notifications…", "notifications")
         add("Start at login", "login")
@@ -90,8 +92,18 @@ final class Menu: NSObject, NSMenuDelegate {
         if message["port"] != nil {
             state = "Rubylight is ready"
             inputEnabled = message["input"] as? Bool ?? false
+            if !started, let signer = Signer(bundle.bundleURL) {
+                let key = "ProjectSignedInstallation"
+                let defaults = UserDefaults.standard
+                changedSigner = signer.team != nil && defaults.bool(forKey: key)
+                if changedSigner {
+                    notify("Rubylight now uses Apple Developer ID",
+                           "macOS will ask for permissions again. Choose Review permissions in the Rubylight menu.")
+                }
+                defaults.set(signer.team == nil, forKey: key)
+            }
             if !started && !background {
-                // Wait for the console listener. The host publishes the port before binding.
+                // Give the console listener a chance to start accepting connections.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     self.send("open")
                     self.permissions(first: true)

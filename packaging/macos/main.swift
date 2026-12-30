@@ -64,7 +64,7 @@ final class Supervisor: NSObject, NSApplicationDelegate {
         var environment = ProcessInfo.processInfo.environment
         environment["RUBYLIGHT_MENU"] = "1"
         environment["RUBYLIGHT_SIGNED_APP"] = nil
-        if signingTeam(bundle.bundleURL) != nil && files.isWritableFile(atPath: bundle.bundleURL.deletingLastPathComponent().path) {
+        if Signer(bundle.bundleURL) != nil && files.isWritableFile(atPath: bundle.bundleURL.deletingLastPathComponent().path) {
             environment["RUBYLIGHT_SIGNED_APP"] = "1"
         }
         process.environment = environment

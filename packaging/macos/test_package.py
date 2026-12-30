@@ -40,6 +40,21 @@ class MacPackage(unittest.TestCase):
                          ["codesign", "--force", "--sign", "Developer ID Application",
                           "--options", "runtime", "--timestamp", str(target)])
 
+    def test_project_identity_is_bound_to_the_certificate(self):
+        fingerprint = "AB" * 20
+        args = package.sign_command(fingerprint, Path("Rubylight.app"),
+                                    self_signed=True, identifier=package.ID)
+        requirement = args[args.index("-r") + 1]
+        self.assertIn(f'identifier "{package.ID}"', requirement)
+        self.assertIn(f'and certificate leaf = H"{fingerprint}"', requirement)
+        for value in ("-", "", "Rubylight Host Signing"):
+            with self.assertRaises(ValueError):
+                package.sign_command(value, Path("Rubylight.app"), self_signed=True)
+
+    def test_each_unsigned_build_has_a_separate_identifier(self):
+        self.assertNotEqual(package.bundle_id("-"), package.ID)
+        self.assertEqual(package.bundle_id("AB" * 20), package.ID)
+
     def test_notarization_staples_the_app_and_final_image(self):
         with tempfile.TemporaryDirectory() as work, patch.object(package, "run") as run:
             root = Path(work)

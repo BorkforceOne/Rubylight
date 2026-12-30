@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Sign and notarize this host build on main
+        description: Sign a host release on main
         type: boolean
         default: false
 permissions:
@@ -27,6 +27,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.13"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
@@ -50,12 +53,13 @@ jobs:
       - name: Package test build
         if: ${{ !inputs.release }}
         run: python3 packaging/macos/package.py --binary target/release/butterpollo --version "$VERSION" --prefix "$RUNNER_TEMP/opus"
-      - name: Sign, notarize and staple
+      - name: Sign the release with the protected identity
         if: inputs.release
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          MACOS_TRANSITION_SIGNATURE: ${{ secrets.MACOS_TRANSITION_SIGNATURE }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
         run: |
@@ -68,6 +72,6 @@ jobs:
           hdiutil verify *.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rubylight-macos-${{ inputs.release && 'notarized' || 'test' }}-${{ github.sha }}
+          name: rubylight-macos-${{ inputs.release && 'signed' || 'test' }}-${{ github.sha }}
           path: dist/*.dmg*
           if-no-files-found: error
