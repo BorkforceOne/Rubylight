@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "여기에서 아무것도 선택하지 않으면 연결이 끊겨도 기기가 돌아올 수 있도록 디스플레이를 최대 1분 동안 유지합니다. ‘전용’ 배치에서는 그동안 물리 모니터가 꺼져 있습니다. 이 PC의 마우스나 키보드를 사용하면 바로 다시 켜지지만 컨트롤러로는 켜지지 않습니다. 사용자 지정 값은 밀리초 단위이며 두 경우에 모두 적용됩니다. 최대 30일입니다.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "앱이 실행되는 동안 Lossless Scaling이 게임 화면을 확대합니다. 프레임을 생성하려면 ‘프레임 생성’에서 ‘Lossless Scaling’을 선택하세요.",
 "While this app runs, devices see only its own commands.": "이 앱이 실행되는 동안 기기에는 앱의 명령만 표시됩니다.",
+"While you play as a guest, use the controls in your game stream.": "게스트로 플레이하는 동안에는 게임 스트림에서 조작하세요.",
 "Why": "이유",
 "Why this tip?": "이 팁이 표시된 이유",
 "Why?": "이유",

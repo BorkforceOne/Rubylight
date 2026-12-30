@@ -12,10 +12,10 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use rubylight_protocol::{
     audio_ext, clipboard_sync, controller_identity, cursor_shape, fec_gf16, fec_report, frame_warp,
-    frame_warp_v2, gamepad_override, hdr, hdr_calibration, input_repeat, keyboard_layout,
-    launch_curtain, motion_cover, packed444, party_audio, pen, pipeline_rates, quick_suspend,
-    rate_change, screen_change, session_cipher, stream_dvr, text_input, transport_feedback, usb,
-    video_packet, wifi_keepawake,
+    frame_warp_v2, gamepad_override, guests_changed, hdr, hdr_calibration, input_repeat,
+    keyboard_layout, launch_curtain, motion_cover, packed444, party_audio, pen, pipeline_rates,
+    quick_suspend, rate_change, screen_change, session_cipher, stream_dvr, text_input,
+    transport_feedback, usb, video_packet, wifi_keepawake,
 };
 
 pub use rubylight_protocol::fec_report::FecChoice;
@@ -189,6 +189,9 @@ pub struct Offered {
     /// Screen changes (0x555E), in the DESCRIBE of a stream whose launch named both screens
     /// (`rlScreenChange=1`, `rlOtherScreen`) and got a display of its own that lists them.
     pub screen_change_stream: bool,
+    /// The host can report guest changes. Only a stream that asked gets the ID.
+    pub guests_changed: bool,
+    pub guests_changed_stream: bool,
 }
 
 impl Offered {
@@ -237,6 +240,8 @@ impl Offered {
         wifi_keepawake: false,
         screen_change: false,
         screen_change_stream: false,
+        guests_changed: false,
+        guests_changed_stream: false,
     };
 
     /// The serverinfo elements of what is offered, in a fixed order; none for
@@ -412,6 +417,12 @@ impl Offered {
                 screen_change::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.guests_changed {
+            fields.push((
+                guests_changed::SERVERINFO_FIELD,
+                guests_changed::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         fields
     }
 
@@ -549,6 +560,10 @@ impl Offered {
             (
                 self.screen_change_stream,
                 screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
+            ),
+            (
+                self.guests_changed_stream,
+                guests_changed::GUESTS_CHANGED_MESSAGE_TYPE,
             ),
         ]
         .into_iter()

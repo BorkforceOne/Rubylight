@@ -200,8 +200,19 @@ async fn only_a_device_that_may_approve_new_devices_invites_and_never_beyond_its
 #[tokio::test]
 async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_it_in() {
     let s = Setup::new();
+    // Without Host control, the quiet flag must reveal nothing about open invitations.
+    let other = s.get("/session/guests").await.json();
+    assert_eq!(other["manage"], false);
+    assert_eq!(other["quiet"], false);
+    s.host_control(true);
+    let manager = s.get("/session/guests").await.json();
+    assert_eq!(manager["manage"], true);
+    assert_eq!(manager["quiet"], true);
     // `guest_join` stays off: an invited device asks anyway.
     let created = console_invite(&s.f, Some(Permission::ControllerKeyboardMouse));
+    assert_eq!(s.get("/session/guests").await.json()["quiet"], false);
+    s.host_control(false);
+    assert_eq!(s.get("/session/guests").await.json()["quiet"], false);
     let (_, result) = redeem(&s.f, &created.link, "Friend").await;
     result.unwrap();
     let friend = saved(&s.f, "Friend").unwrap();
@@ -212,6 +223,8 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
         Err(Refusal::InvitedJoinsOnly)
     );
     let _owner = s.streaming();
+    // A paired invited device can still ask after spending the link.
+    assert_eq!(s.get("/session/guests").await.json()["quiet"], false);
     // Another app, or a stream of another kind.
     assert_eq!(
         join(s.host(), &friend, false, true).await.unwrap(),

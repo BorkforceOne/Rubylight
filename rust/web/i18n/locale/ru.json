@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "Пока здесь ничего не выбрано, при обрыве связи дисплей сохраняется до минуты, чтобы устройство могло вернуться. При расположении «Эксклюзивный» физические мониторы в это время остаются выключенными; мышь или клавиатура этого ПК сразу их возвращает, контроллер — нет. Свои значения задаются в миллисекундах и действуют в обоих случаях. Максимум 30 дней.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "Пока работает приложение, Lossless Scaling масштабирует игру. Чтобы создавались промежуточные кадры, выберите Lossless Scaling для «Генерация кадров».",
 "While this app runs, devices see only its own commands.": "Пока работает это приложение, устройства видят только его команды.",
+"While you play as a guest, use the controls in your game stream.": "Пока вы играете в качестве гостя, используйте элементы управления в трансляции игры.",
 "Why": "Почему",
 "Why this tip?": "Почему такой совет?",
 "Why?": "Почему?",

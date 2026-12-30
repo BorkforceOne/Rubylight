@@ -4,7 +4,7 @@
 //! need the device's own Restart and shut down PC grant; installing needs
 //! Host control and no other device streaming. Every refusal is logged.
 use super::{
-    Failure, Reply, caller, expect_empty_body, json, permission_required, read_body,
+    Failure, Reply, caller, expect_empty_body, json, permission_required_for, read_body,
     require_host_control,
 };
 use axum::{
@@ -221,7 +221,7 @@ fn power_blocking(
         Ok(gate) => gate,
         Err(refusal) => {
             let failure = match refusal {
-                Refused::NotAllowed => permission_required(action.permission_label()),
+                Refused::NotAllowed => permission_required_for(&client, action.permission_label()),
                 Refused::Unavailable(reason) => {
                     Failure::new(ErrorCode::TemporarilyUnavailable, format!("{reason}."))
                 }

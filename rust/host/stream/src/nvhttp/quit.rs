@@ -16,7 +16,7 @@ pub fn terminate_refused(h: &Shared, client: &str) -> bool {
     };
     if !same_device(&game.owner, client)
         && (h.device_guests.guest_id(h, client).is_some()
-            || h.device_guests.knows_in(&game.generation, client))
+            || h.device_guests.quit_restricted_in(&game.generation, client))
     {
         return true;
     }

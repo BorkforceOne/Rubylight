@@ -333,6 +333,7 @@ impl Streaming {
             connecting.plan.display_id.clone(),
             connecting.plan.display_name.clone(),
         );
+        let guests_changed = facts.guests_changed;
         let mut streaming = Self {
             remote_pointer,
             audio_session: connecting.audio_session.take(),
@@ -503,7 +504,7 @@ impl Streaming {
             lateness: late_input::Lateness::default(),
             host_audio: Default::default(),
             spatial_sound,
-            guests: Default::default(),
+            guests: guests::Guests::new(guests_changed),
             quick_suspend,
             curtain,
             pending_command: None,
@@ -855,6 +856,8 @@ impl Streaming {
                 .audio_devices_changed
                 .fetch_add(1, Ordering::AcqRel);
         }
+        #[cfg(target_os = "ios")]
+        self.shared.microphone_route_forwarded();
         if route_gen != self.mobile.last_mic_route_gen
             && !crate::ios_bridge::audio_is_interrupted()
         {
@@ -949,6 +952,7 @@ impl Streaming {
             link.pause(self.unseen.resting());
         }
         self.remote_pointer.suspended = false;
+        #[cfg(not(target_os = "ios"))]
         self.shared.background_muted.store(false, Ordering::Relaxed);
         self.mobile.resumed_at = Some(Instant::now());
         #[cfg(target_os = "ios")]
@@ -983,6 +987,10 @@ impl Streaming {
         self.shared
             .audio_devices_changed
             .fetch_add(1, Ordering::AcqRel);
+        // Keep the output excused until the foreground session is active
+        // and the audio thread can see the new device generation.
+        #[cfg(target_os = "ios")]
+        self.shared.background_muted.store(false, Ordering::Release);
         let ui_window = crate::ios_bridge::uikit_window(window);
         if self.settings.gamepad_motion_fallback && self.settings.controller_motion {
             crate::ios_bridge::set_device_motion_enabled(true);

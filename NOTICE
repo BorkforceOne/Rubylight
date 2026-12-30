@@ -27,9 +27,21 @@ a stream in Game.java and ui/StreamWindow.java under client/app/src/main/java/co
 (Moonlight Android, https://github.com/moonlight-stream/moonlight-android,
 Cameron Gutman and contributors, GPL-3.0).
 
+2026-12-30 — RamazanKara's Rubylight (formerly Butterpollo)
+https://github.com/RamazanKara/Rubylight — Nightjar updated guest notifications in
+Game.java, GameConnection.java, GameLifecycle.java, nvstream/{NvConnection,
+NvConnectionActions,NvConnectionListener}.java, nvstream/jni/{MoonBridge,
+MoonBridgeConstants}.java and nvstream/http/HostCapabilities.java (Moonlight
+Android), and the corresponding HTTP and control paths in client/protocol/client
+(Moonlight Android and moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
+
 2026-12-30 — Nightjar updated rotation in GameVideoOutput.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar checked already concealed losses in client/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated chunked Dolby startup in client/protocol/client/src/audio/{mod.rs,tests.rs} (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 

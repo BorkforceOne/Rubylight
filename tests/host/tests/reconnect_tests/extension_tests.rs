@@ -547,3 +547,99 @@ async fn cursor_shape_is_offered_for_vdisplay_hardware_cursor_and_withheld_when_
     h.end(&session, client).await?;
     h.finish().await
 }
+
+/// The same owner on an old client gets no new control messages. On a new
+/// client, a console invitation and the guest that follows both wake the reader.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guests_changed_needs_opt_in_and_follows_the_running_game() -> Result<()> {
+    use butterpollo_session::invites::{InvitedGuest, MARKER};
+    use butterpollo_stream::multiclient::{self, Gate, Join};
+    use rubylight_protocol::guests_changed::{GUESTS_CHANGED_MESSAGE_TYPE, LAUNCH_PARAMETER};
+    let deadline = Duration::from_secs(2);
+    for asks in [false, true] {
+        let h = Harness::configured(10_000, 2, "guest_join=off\n").await?;
+        h.h.current_app.lock().unwrap().as_mut().unwrap().owner = "0".into();
+        let extra: Vec<_> = asks
+            .then_some((LAUNCH_PARAMETER, "1"))
+            .into_iter()
+            .collect();
+        let launch = h.launch_with(0, false, None, &extra).await?;
+        let describe = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+        assert_eq!(describe.contains("0x555f"), asks);
+        let (session, client) = h.play(&launch).await?;
+        let notices = || {
+            client
+                .kinds
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&kind| kind == GUESTS_CHANGED_MESSAGE_TYPE)
+                .count()
+        };
+        // The console can change who may manage guests without changing the list.
+        let before = notices();
+        h.h.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), true.into());
+        h.h.notify_webrtc_clients_changed();
+        if asks {
+            until("Host control granted", deadline, || notices() > before).await;
+        }
+        let before = notices();
+        let invite = butterpollo_stream::invites::create(&h.h, None, None, None).unwrap();
+        if asks {
+            until("new invitation", deadline, || notices() > before).await;
+        }
+        let mut friend = h.h.paired.read().unwrap().clients[1].clone();
+        friend.extra.insert(
+            MARKER.into(),
+            InvitedGuest {
+                until: invite.expires,
+                permission: invite.permission,
+            }
+            .marker(),
+        );
+        let guests = &h.h.device_guests;
+        let before = notices();
+        let host = h.h.clone();
+        let waiting = tokio::task::spawn_blocking(move || {
+            host.device_guests.gate(
+                &host,
+                &Join {
+                    client: &friend,
+                    joins_game: true,
+                    plain: true,
+                },
+            )
+        });
+        until("invited friend asking", deadline, || {
+            (!asks || notices() > before) && !guests.view(&h.h).waiting.is_empty()
+        })
+        .await;
+        // So far no sweeper has run. The gate itself must have announced this request.
+        let id = guests.view(&h.h).waiting[0].id;
+        let before = notices();
+        guests.approve(id, None, None).unwrap();
+        multiclient::start(&h.h);
+        assert!(matches!(waiting.await?.unwrap(), Gate::Guest { .. }));
+        if asks {
+            until("friend admitted", deadline, || notices() > before).await;
+        }
+        let before = notices();
+        guests.kick(&h.h, id).unwrap();
+        if asks {
+            until("friend gone", deadline, || notices() > before).await;
+        }
+        let frames = client.frames.load(Ordering::Acquire);
+        until("more video", WAIT, || {
+            client.frames.load(Ordering::Acquire) > frames + 2
+        })
+        .await;
+        if !asks {
+            assert_eq!(notices(), 0);
+        }
+        h.end(&session, client).await?;
+        h.finish().await?;
+    }
+    Ok(())
+}

@@ -47,6 +47,8 @@ const ALL_ON: Offered = Offered {
     wifi_keepawake: true,
     screen_change: true,
     screen_change_stream: true,
+    guests_changed: true,
+    guests_changed_stream: true,
 };
 
 #[test]
@@ -104,6 +106,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("GamepadOverrideVersion", "1"),
             ("WifiKeepAwakeVersion", "1"),
             ("ScreenChangeVersion", "1"),
+            ("GuestsChangedVersion", "1"),
         ]
     );
     assert_eq!(
@@ -122,13 +125,14 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
              a=x-rl-audio.pcmFormats:176400,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5508,0x5539,0x553a,0x553b,0x553c,0x553d,0x553e,0x5540,0x5542,0x5543,\
-             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559,0x555e\r\n"
+             0x5544,0x5545,0x5546,0x5547,0x5548,0x5549,0x554a,0x554b,0x554c,0x5554,0x5559,0x555e,0x555f\r\n"
     );
     assert_eq!(
         ALL_ON.control_ids(),
         [
             0x5508, 0x5539, 0x553A, 0x553B, 0x553C, 0x553D, 0x553E, 0x5540, 0x5542, 0x5543, 0x5544,
-            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559, 0x555E
+            0x5545, 0x5546, 0x5547, 0x5548, 0x5549, 0x554A, 0x554B, 0x554C, 0x5554, 0x5559, 0x555E,
+            0x555F
         ]
     );
 }
@@ -861,4 +865,25 @@ fn hdr_dynamic_launch_parameter_only_turns_the_metadata_off() {
         apply_hdr_dynamic(&mut config, &options(value)).unwrap();
         assert_eq!(config.hdr_dynamic_metadata(), on, "{value:?}");
     }
+}
+
+#[test]
+fn old_clients_never_get_the_guest_notification_id() {
+    let offer = Offered {
+        guests_changed: true,
+        ..Offered::NONE
+    };
+    assert_eq!(
+        offer.serverinfo_fields(),
+        [("GuestsChangedVersion", "1".to_string())]
+    );
+    assert_eq!(offer.describe_lines(), "");
+    assert_eq!(
+        Offered {
+            guests_changed_stream: true,
+            ..offer
+        }
+        .describe_lines(),
+        "a=x-rl-control:0x555f\r\n"
+    );
 }

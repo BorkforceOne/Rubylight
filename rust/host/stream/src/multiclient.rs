@@ -119,6 +119,9 @@ impl SweepWake {
 #[derive(Default)]
 pub struct DeviceGuests {
     state: Mutex<Guests>,
+    /// Published by the existing guest sweep. The control loop never locks guest state.
+    version: AtomicU64,
+    changes: AtomicU64,
     /// Told when a join request is answered.
     answered: Condvar,
     kbm: Mutex<Kbm>,
@@ -324,6 +327,7 @@ pub(crate) fn sweep(h: &Shared) {
                 .filter(|(_, key)| !pad_owner.is_some_and(|owner| pads_of(key, owner)))
                 .collect()
         };
+        guests.version.store(state.version(), Ordering::Release);
         let streaming = state.streaming();
         if streaming {
             guests.streaming.store(true, Ordering::Release);
@@ -484,6 +488,19 @@ impl Expired {
 }
 
 impl DeviceGuests {
+    /// Session guest changes, plus invitations and changes of pointer owner which
+    /// are kept outside the guest list.
+    pub(crate) fn revision(&self) -> (u64, u64) {
+        (
+            self.version.load(Ordering::Acquire),
+            self.changes.load(Ordering::Acquire),
+        )
+    }
+
+    pub(crate) fn changed(&self) {
+        self.changes.fetch_add(1, Ordering::Release);
+    }
+
     /// Wakes the background `guests` sweeper thread when parked idle.
     pub fn wake_sweeper(&self) {
         self.sweep_wake.notify();
@@ -581,6 +598,9 @@ impl DeviceGuests {
             // Under the same lock: whoever sees the request can also end the wait for it.
             if let Some(Admission::Waiting { id }) = admission {
                 locked(&self.waiters).insert(id, ticket);
+                // Prompt the owner even when the sweep is stuck releasing a controller
+                // or its worker failed to start. The request is already in the list.
+                self.changed();
             }
             (admission, ended, expired)
         };
@@ -797,14 +817,14 @@ impl DeviceGuests {
 
     /// A client may send Quit after it has already disconnected. Its guest
     /// place belongs only to that particular run of the game.
-    pub(crate) fn knows_in(&self, generation: &str, device: &str) -> bool {
-        locked(&self.state).knows_in(generation, device_uuid(device))
+    pub(crate) fn quit_restricted_in(&self, generation: &str, device: &str) -> bool {
+        locked(&self.state).quit_restricted_in(generation, device_uuid(device))
     }
 
     /// A Remote Monitor or Remote Input opened before joining has no guest
     /// mark. While this pairing plays as a guest, only its guest streams can
     /// send input or use the clipboard. No lookup on an ordinary game stream.
-    fn other_role_of_guest(&self, s: &Session) -> bool {
+    pub(crate) fn other_role_of_guest(&self, s: &Session) -> bool {
         s.launch.role != butterpollo_session::session::Role::Stream
             && self.streaming.load(Ordering::Acquire)
             && locked(&self.state)
@@ -978,6 +998,7 @@ impl DeviceGuests {
                 self.releasing.store(true, Ordering::Release);
             }
         }
+        self.changed();
         self.notify_wake();
     }
 

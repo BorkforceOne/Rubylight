@@ -150,7 +150,7 @@ Add `pub const RUBYLIGHT_71_CONTROL_IDS: RangeInclusive<u16> = 0x5550..=0x555F;`
 | `0x5558`, `0x555A..=0x555D` | *(Held for designs in work)* | Headroom | — | — | Keep unused in the range test until their designs land. |
 | `0x5559` *(in code)* | `motion_cover::MOTION_COVER_MESSAGE_TYPE` | Motion cover | Bidirectional | Request reliable, moves unreliable | One camera move (a homography, 16 bytes) per picture, the last six with every frame, so a client that lost pictures keeps the last whole one moving. |
 | `0x555E` | `screen_change::SCREEN_CHANGE_MESSAGE_TYPE` | [37 · Fold display](37-fold-display.md) | Bidirectional | Reliable, ordered | Select a predeclared panel, cancel or return the result. Desktop only. No change to `0x5532`. |
-| `0x555F` | *(Free for future reservations)* | Headroom | — | — | Keep unused in the range test. |
+| `0x555F` | `guests_changed::GUESTS_CHANGED_MESSAGE_TYPE` | [Guest changes](../control-messages.md#0x555f-guests-changed-1-byte) | Host to client | Reliable, ordered | Refresh the guest list. No guest data. |
 
 ### 10.2 Video Header Bits & Input Magics
 
@@ -185,6 +185,7 @@ All fields are filled from `rust/core/media-policy/src/extensions.rs` (`Offered`
 | Motion cover | `MotionCoverVersion` *(in code)* | `1` | `a=x-rl-control:0x5559` *(in code)* | Launch `rlMotionCover=1` *(in code)* |
 | W5 Request Access | `RequestAccessVersion` | `1` | *(none)* | HTTPS routes in §10.5 |
 | [37 · Fold display](37-fold-display.md) · `Feature::ScreenChange` / `SCREEN_CHANGE` | `ScreenChangeVersion` | `1` | Add `0x555E` to `a=x-rl-control` only for an accepted launch | Launch or resume `rlScreenChange=1` and `rlOtherScreen=<w>x<h>` in stream orientation. No ANNOUNCE change. |
+| [Guest changes](../multiclient.md) · `Feature::GuestsChanged` / `GUESTS_CHANGED` | `GuestsChangedVersion` | `1` | Add `0x555F` to `a=x-rl-control` only for an accepted stream | Launch or resume with `rlGuestsChanged=1`. No ANNOUNCE change. |
 
 The private display driver also has `CAP_COPY_PRIORITY = 1 << 8` and the add flag `ADD_FLAG_COPY_PRIORITY = 1 << 2`: the host sends the flag only to a driver with the capability, which a driver that won't raise the priority leaves out, and both protocol versions stay unchanged.
 

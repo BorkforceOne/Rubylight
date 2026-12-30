@@ -8,7 +8,9 @@
 //! the device chooses its name. Moonlight's `/unpair` after a wrong PIN comes
 //! without a certificate, so anyone at the address could send it: it counts for
 //! nothing here, and the approval ends when the wait does.
-use super::{Failure, Reply, caller, json, permission_required, read_body};
+use super::{
+    Failure, Reply, caller, json, permission_required, permission_required_for, read_body,
+};
 use axum::{
     Extension,
     extract::{Request, State},
@@ -69,7 +71,7 @@ fn require_approver(client: &Client) -> Result<(), Failure> {
     client
         .may_approve_pairing()
         .then_some(())
-        .ok_or_else(|| permission_required("Approve new devices"))
+        .ok_or_else(|| permission_required_for(client, "Approve new devices"))
 }
 
 /// `GET /pairing/requests`.

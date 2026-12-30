@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "Burada bir şey seçilmediği sürece, bağlantı koptuğunda cihaz geri dönebilsin diye ekran bir dakikaya kadar korunur. “Tek ekran” düzeninde fiziksel monitörler bu sırada kapalı kalır; bu bilgisayarın faresi veya klavyesi onları hemen geri getirir, oyun kumandası getirmez. Özel değerler milisaniye cinsindendir ve ikisi için de geçerlidir. En fazla 30 gün.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "Uygulama çalışırken oyunu Lossless Scaling ölçeklendirir. Oluşturulan kareler için “Kare oluşturma” altında “Lossless Scaling”i seçin.",
 "While this app runs, devices see only its own commands.": "Bu uygulama çalışırken cihazlar yalnızca onun kendi komutlarını görür.",
+"While you play as a guest, use the controls in your game stream.": "Misafir olarak oynarken oyun yayınındaki kontrolleri kullanın.",
 "Why": "Neden",
 "Why this tip?": "Neden bu ipucu?",
 "Why?": "Neden?",
