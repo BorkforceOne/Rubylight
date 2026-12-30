@@ -673,10 +673,11 @@ fn a_device_that_shows_nothing_asks_for_keyframes_and_reports_no_loss() {
         asks.map(|&picture| unseen.keyframe(picture, 120_000))
             .collect()
     };
-    // As a phone asked at 120 fps: the fourth settles it, and it is said once.
+    // As a phone asked at 120 fps. Its first two were less than a quarter of a second apart, so
+    // they count as one, and the fifth settles it. It is said once.
     let mut unseen = Unseen::default();
     let answers = asked(&mut unseen, &[31, 57, 117, 177, 237, 297]);
-    assert_eq!(answers, [false, false, false, true, false, false]);
+    assert_eq!(answers, [false, false, false, false, true, false]);
 
     // One burst is one request, and one a stream has now and then says nothing about its start.
     assert!(!asked(&mut Unseen::default(), &[31, 32, 33, 34, 35, 60, 61]).contains(&true));
