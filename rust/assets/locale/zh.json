@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC 峰值码率倍率",
     "nvenc_peak_bitrate_ratio_desc": "可变码率模式下允许的最大突发码率倍率（默认 1.5×）。值越高，复杂场景越清晰，但网络突发也越大。",
     "nvenc_rate_control_desc": "恒定码率（CBR，默认）可保持网络流量平稳。可变码率（VBR）依据目标画质允许复杂场景突发至峰值倍率，弱网下可能丢包。",
-    "nvenc_twopass_desc": "对每帧执行分析通道以更好地分配码率并防止超标。默认且推荐 'quarter_res'；关闭可能导致码率尖峰和丢包。",
+    "nvenc_twopass_desc": "对每帧执行分析通道以更好地分配码率并防止超标。默认且推荐 'quarter_res'；关闭可能导致码率尖峰和丢包。使用 AV1 时，'quarter_res' 按关闭处理，否则码率会远超所选值。",
     "nvenc_weighted_prediction_desc": "改善淡入淡出和亮度变化时的画质，但会禁用 HEVC 分帧编码。需要 Direct3D 11；在 Direct3D 12 下会警告并回退。",
     "nvidia_virtual_display_vsync": "在虚拟显示器上强制开启 VSync",
     "nvidia_virtual_display_vsync_desc": "可选（默认关闭）。在虚拟显示器串流期间临时开启 NVIDIA 全局 VSync，以修复跳帧（例如 DLSS 帧生成）。串流结束时恢复原设置；单游戏配置文件和自定义值保持不变。请重启正在运行的游戏。",

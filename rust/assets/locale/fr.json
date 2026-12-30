@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "Multiplicateur de débit de crête (NVENC)",
     "nvenc_peak_bitrate_ratio_desc": "Pic de débit maximal autorisé en mode débit variable (par défaut 1,5×). Des valeurs plus élevées améliorent les scènes chargées mais créent de plus forts pics réseau.",
     "nvenc_rate_control_desc": "Le débit constant (CBR, par défaut) garde le trafic réseau régulier. Le débit variable (VBR) autorise des pics jusqu'au multiplicateur selon la qualité cible, avec un risque de perte de paquets sur réseau faible.",
-    "nvenc_twopass_desc": "Effectue une passe d'analyse par image pour mieux répartir les bits et tenir le débit. 'quarter_res' est le réglage par défaut recommandé ; Désactivé peut causer des pics et des pertes de paquets.",
+    "nvenc_twopass_desc": "Effectue une passe d'analyse par image pour mieux répartir les bits et tenir le débit. 'quarter_res' est le réglage par défaut recommandé ; Désactivé peut causer des pics et des pertes de paquets. Avec AV1, 'quarter_res' équivaut à Désactivé, car il enverrait bien plus que le débit choisi.",
     "nvenc_weighted_prediction_desc": "Améliore la qualité lors des fondus et changements de luminosité, mais désactive l'encodage fractionné pour HEVC. Nécessite Direct3D 11 ; sous Direct3D 12, il se replie avec un avertissement.",
     "nvidia_virtual_display_vsync": "Forcer la VSync sur l'écran virtuel",
     "nvidia_virtual_display_vsync_desc": "Optionnel (désactivé par défaut). Active temporairement la VSync globale NVIDIA pendant les flux sur écran virtuel pour corriger les images sautées (par ex. avec DLSS Frame Generation). Rétablit le réglage initial à la fin du flux ; les profils par jeu et valeurs personnalisées ne sont pas modifiés. Redémarrez les jeux en cours.",

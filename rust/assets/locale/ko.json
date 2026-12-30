@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC 최대 비트레이트 배수",
     "nvenc_peak_bitrate_ratio_desc": "가변 비트레이트 모드에서 허용하는 최대 비트레이트 버스트입니다(기본 1.5×). 높을수록 복잡한 장면이 좋아지지만 네트워크 버스트가 커집니다.",
     "nvenc_rate_control_desc": "고정 비트레이트(CBR, 기본값)는 네트워크 트래픽을 일정하게 유지합니다. 가변 비트레이트(VBR)는 목표 품질과 최대 배수까지 버스트를 허용해 약한 회선에서 패킷 손실을 유발할 수 있습니다.",
-    "nvenc_twopass_desc": "각 프레임에 분석 패스를 수행해 비트를 고르게 배분하고 비트레이트를 지킵니다. 'quarter_res'가 기본이자 권장값이며 끄면 스파이크와 패킷 손실이 생길 수 있습니다.",
+    "nvenc_twopass_desc": "각 프레임에 분석 패스를 수행해 비트를 고르게 배분하고 비트레이트를 지킵니다. 'quarter_res'가 기본이자 권장값이며 끄면 스파이크와 패킷 손실이 생길 수 있습니다. AV1에서는 선택한 비트레이트를 크게 넘기므로 'quarter_res'가 끔으로 처리됩니다.",
     "nvenc_weighted_prediction_desc": "페이드 및 밝기 변화 시 화질을 개선하지만 HEVC 분할 프레임 인코딩을 끕니다. Direct3D 11이 필요하며 Direct3D 12에서는 경고와 함께 폴백됩니다.",
     "nvidia_virtual_display_vsync": "가상 디스플레이에서 VSync 강제",
     "nvidia_virtual_display_vsync_desc": "선택 기능(기본 끔). 가상 디스플레이 스트림 동안에만 NVIDIA 전역 VSync를 임시로 켜서 프레임 누락(DLSS Frame Generation 등)을 해결합니다. 스트림 종료 시 원래 설정으로 복원되며 게임별 프로필과 사용자 값은 건드리지 않습니다. 실행 중인 게임은 재시작하세요.",

@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC Tepe Bit Hızı Çarpanı",
     "nvenc_peak_bitrate_ratio_desc": "Değişken bit hızı modunda izin verilen maksimum artış (varsayılan 1,5×). Daha yüksek değerler yoğun sahneleri iyileştirir ancak daha büyük ağ sıçramaları oluşturur.",
     "nvenc_rate_control_desc": "Sabit bit hızı (CBR, varsayılan) ağ trafiğini dengeli tutar. Değişken bit hızı (VBR) hedef kaliteyle tepe çarpanına kadar artışa izin verir; zayıf bağlantılarda paket kaybına yol açabilir.",
-    "nvenc_twopass_desc": "Bitleri daha iyi dağıtmak ve bit hızını korumak için her karede analiz geçişi yapar. 'quarter_res' varsayılan ve önerilendir; Kapalı, sıçramalara ve paket kaybına yol açabilir.",
+    "nvenc_twopass_desc": "Bitleri daha iyi dağıtmak ve bit hızını korumak için her karede analiz geçişi yapar. 'quarter_res' varsayılan ve önerilendir; Kapalı, sıçramalara ve paket kaybına yol açabilir. AV1'de 'quarter_res' Kapalı sayılır, çünkü seçilen bit hızının çok üzerinde veri gönderirdi.",
     "nvenc_weighted_prediction_desc": "Kararmalarda ve parlaklık değişimlerinde kaliteyi artırır ancak HEVC bölünmüş kare kodlamayı kapatır. Direct3D 11 gerektirir; Direct3D 12'de uyarı vererek geri döner.",
     "nvidia_virtual_display_vsync": "Sanal Ekranda VSync'i Zorla",
     "nvidia_virtual_display_vsync_desc": "İsteğe bağlı (varsayılan olarak kapalı). Atlanan kareleri (ör. DLSS Frame Generation ile) düzeltmek için sanal ekran yayınları boyunca NVIDIA genel VSync'ini geçici olarak açar. Yayın bitince eski ayarı geri yükler; oyun profilleri ve özel değerler korunur. Çalışan oyunları yeniden başlatın.",

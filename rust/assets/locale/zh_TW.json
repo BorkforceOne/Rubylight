@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC 峰值位元率倍率",
     "nvenc_peak_bitrate_ratio_desc": "可變位元率模式下允許的最大突發位元率倍率（預設 1.5×）。值越高，複雜場景越清晰，但網路突發也越大。",
     "nvenc_rate_control_desc": "固定位元率（CBR，預設）可維持網路流量平穩。可變位元率（VBR）依目標畫質允許複雜場景突發至峰值倍率，弱網下可能掉封包。",
-    "nvenc_twopass_desc": "對每影格執行分析通道以更佳地分配位元並防止超標。預設且推薦 'quarter_res'；關閉可能導致位元率尖峰與掉封包。",
+    "nvenc_twopass_desc": "對每影格執行分析通道以更佳地分配位元並防止超標。預設且推薦 'quarter_res'；關閉可能導致位元率尖峰與掉封包。使用 AV1 時，'quarter_res' 視同關閉，否則位元率會遠超所選值。",
     "nvenc_weighted_prediction_desc": "改善淡入淡出與亮度變化時的畫質，但會停用 HEVC 分割影格編碼。需要 Direct3D 11；在 Direct3D 12 下會警告並退回。",
     "nvidia_virtual_display_vsync": "在虛擬顯示器上強制開啟 VSync",
     "nvidia_virtual_display_vsync_desc": "選用（預設關閉）。在虛擬顯示器串流期間暫時開啟 NVIDIA 全域 VSync，以修復掉影格（例如 DLSS 影格生成）。串流結束時恢復原設定；單遊戲設定檔與自訂值保持不變。請重新啟動執行中的遊戲。",

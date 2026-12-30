@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "Moltiplicatore bitrate di picco (NVENC)",
     "nvenc_peak_bitrate_ratio_desc": "Picco massimo di bitrate consentito in modalità variabile (predefinito 1,5×). Valori più alti migliorano le scene complesse ma creano picchi di rete più ampi.",
     "nvenc_rate_control_desc": "Il bitrate costante (CBR, predefinito) mantiene il traffico stabile. Il variabile (VBR) consente picchi fino al moltiplicatore usando la qualità target, con rischio di perdita pacchetti su reti deboli.",
-    "nvenc_twopass_desc": "Esegue una passata di analisi per fotogramma per distribuire meglio i bit. 'quarter_res' è predefinito e consigliato; Disattivato può causare picchi e perdita di pacchetti.",
+    "nvenc_twopass_desc": "Esegue una passata di analisi per fotogramma per distribuire meglio i bit. 'quarter_res' è predefinito e consigliato; Disattivato può causare picchi e perdita di pacchetti. Con AV1, 'quarter_res' equivale a Disattivato, perché invierebbe molto più del bitrate scelto.",
     "nvenc_weighted_prediction_desc": "Migliora la qualità nelle dissolvenze e nei cambi di luminosità, ma disattiva la codifica split-frame per HEVC. Richiede Direct3D 11; su Direct3D 12 ripiega con un avviso.",
     "nvidia_virtual_display_vsync": "Forza VSync sul display virtuale",
     "nvidia_virtual_display_vsync_desc": "Opzionale (disattivato per impostazione predefinita). Attiva temporaneamente il VSync globale NVIDIA per la durata degli streaming su display virtuale per correggere i fotogrammi saltati (es. DLSS Frame Generation). Ripristina l'impostazione originale a fine streaming; i profili per gioco restano intatti. Riavvia i giochi in esecuzione.",

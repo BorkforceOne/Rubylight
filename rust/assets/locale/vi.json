@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "Hệ số tốc độ bit đỉnh NVENC",
     "nvenc_peak_bitrate_ratio_desc": "Mức tăng vọt tốc độ bit tối đa cho phép ở chế độ biến thiên (mặc định 1,5×). Giá trị cao cải thiện cảnh phức tạp nhưng tạo đột biến mạng lớn hơn.",
     "nvenc_rate_control_desc": "Tốc độ bit cố định (CBR, mặc định) giữ lưu lượng mạng ổn định. Biến thiên (VBR) cho phép cảnh phức tạp tăng vọt tới hệ số đỉnh theo chất lượng mục tiêu, có thể mất gói trên mạng yếu.",
-    "nvenc_twopass_desc": "Chạy bước phân tích trên mỗi khung để phân bổ bit tốt hơn và giữ đúng tốc độ bit. 'quarter_res' là mặc định và được khuyên dùng; Tắt có thể gây đột biến và mất gói.",
+    "nvenc_twopass_desc": "Chạy bước phân tích trên mỗi khung để phân bổ bit tốt hơn và giữ đúng tốc độ bit. 'quarter_res' là mặc định và được khuyên dùng; Tắt có thể gây đột biến và mất gói. Với AV1, 'quarter_res' được xem là Tắt vì nếu không sẽ gửi vượt xa tốc độ bit đã chọn.",
     "nvenc_weighted_prediction_desc": "Cải thiện chất lượng khi chuyển cảnh mờ và đổi độ sáng, nhưng tắt chia khung cho HEVC. Yêu cầu Direct3D 11; trên Direct3D 12 sẽ quay lui kèm cảnh báo.",
     "nvidia_virtual_display_vsync": "Buộc VSync trên màn hình ảo",
     "nvidia_virtual_display_vsync_desc": "Tùy chọn (mặc định tắt). Tạm bật VSync toàn cục của NVIDIA trong suốt phiên màn hình ảo để khắc phục bỏ khung hình (như với DLSS Frame Generation). Khôi phục cài đặt ban đầu khi kết thúc; hồ sơ từng trò chơi và giá trị tùy chỉnh được giữ nguyên. Khởi động lại trò chơi đang chạy.",

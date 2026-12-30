@@ -159,11 +159,12 @@ fn high_refresh_only_changes_pass_count_for_high_rate_hevc_and_av1() {
                 };
                 let original = read(false);
                 let enabled = read(true);
-                let lowest = preset == "lowest_latency";
-                assert_eq!(original.multipass == MULTI_PASS_DISABLED, lowest);
+                // AV1 never gets the quarter-resolution pass, whatever the rate.
+                let one_pass = preset == "lowest_latency" || codec == 2;
+                assert_eq!(original.multipass == MULTI_PASS_DISABLED, one_pass);
                 assert_eq!(
                     enabled.multipass == MULTI_PASS_DISABLED,
-                    lowest || (codec != 0 && qualifies),
+                    one_pass || (codec == 1 && qualifies),
                     "{preset}, codec {codec}, {fps} fps, {rate_millihz} mHz"
                 );
                 assert_eq!(enabled.spatial_aq, original.spatial_aq);
@@ -227,6 +228,45 @@ fn explicit_tuning_wins_over_lowest_latency_and_high_refresh_defaults() {
         Tuning::new(&below_120, &stream_60).unwrap().multipass,
         MULTI_PASS_QUARTER_RES
     );
+}
+#[test]
+fn av1_never_gets_the_quarter_resolution_pass_that_doubles_its_bitrate() {
+    for (setting, h264_and_hevc, av1) in [
+        ("", MULTI_PASS_QUARTER_RES, MULTI_PASS_DISABLED),
+        (
+            "nvenc_twopass=quarter_res",
+            MULTI_PASS_QUARTER_RES,
+            MULTI_PASS_DISABLED,
+        ),
+        (
+            "nvenc_twopass=below_120",
+            MULTI_PASS_QUARTER_RES,
+            MULTI_PASS_DISABLED,
+        ),
+        (
+            "nvenc_twopass=unknown",
+            MULTI_PASS_QUARTER_RES,
+            MULTI_PASS_DISABLED,
+        ),
+        (
+            "nvenc_twopass=full_res",
+            MULTI_PASS_FULL_RES,
+            MULTI_PASS_FULL_RES,
+        ),
+        (
+            "nvenc_twopass=disabled",
+            MULTI_PASS_DISABLED,
+            MULTI_PASS_DISABLED,
+        ),
+    ] {
+        for (codec, expected) in [(0, h264_and_hevc), (1, h264_and_hevc), (2, av1)] {
+            assert_eq!(
+                tuning(setting, codec).multipass,
+                expected,
+                "{setting} codec {codec}"
+            );
+        }
+    }
 }
 #[test]
 fn foundation_settings_parse_with_codec_bounds_and_fall_back_on_unknown_values() {

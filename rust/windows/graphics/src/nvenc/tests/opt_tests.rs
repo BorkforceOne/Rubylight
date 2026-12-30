@@ -603,6 +603,7 @@ fn high_refresh_selects_single_pass_without_disabling_spatial_aq() -> Result<()>
         ),
         (1, 119_880, "nvenc_high_refresh = true", MULTI_PASS_DISABLED),
         (2, 144_000, "nvenc_high_refresh = true", MULTI_PASS_DISABLED),
+        (2, 60_000, "", MULTI_PASS_DISABLED),
     ] {
         reset();
         let stream = Negotiated {

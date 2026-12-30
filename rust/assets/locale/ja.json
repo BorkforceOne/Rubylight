@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC ピークビットレート倍率",
     "nvenc_peak_bitrate_ratio_desc": "可変ビットレート時に許可する最大バースト倍率（既定 1.5×）。高いほど複雑な場面がきれいになりますが、ネットワーク負荷の急増が大きくなります。",
     "nvenc_rate_control_desc": "固定ビットレート（CBR、既定）は通信量を安定させます。可変ビットレート（VBR）は目標品質とピーク倍率まで急増を許し、弱い回線ではパケット損失の原因になり得ます。",
-    "nvenc_twopass_desc": "各フレームを事前解析してビット配分を整え、ビットレート内に収めます。既定・推奨は 'quarter_res'。オフにするとスパイクやパケット損失の原因になります。",
+    "nvenc_twopass_desc": "各フレームを事前解析してビット配分を整え、ビットレート内に収めます。既定・推奨は 'quarter_res'。オフにするとスパイクやパケット損失の原因になります。AV1 では選んだビットレートを大きく超えるため、'quarter_res' はオフとして扱われます。",
     "nvenc_weighted_prediction_desc": "フェードや輝度変化の画質を改善しますが、HEVC の分割フレームエンコードを無効にします。Direct3D 11 が必須で、Direct3D 12 では警告を出してフォールバックします。",
     "nvidia_virtual_display_vsync": "仮想ディスプレイで VSync を強制",
     "nvidia_virtual_display_vsync_desc": "オプトイン（既定オフ）。仮想ディスプレイ配信の間だけ NVIDIA のグローバル VSync を一時的に有効にし、フレームスキップ（DLSS Frame Generation 等）を抑えます。配信終了時に元の設定へ復元され、ゲーム別プロファイルやカスタム値は変更されません。起動中のゲームは再起動してください。",

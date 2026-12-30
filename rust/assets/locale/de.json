@@ -778,7 +778,7 @@
     "nvenc_peak_bitrate_ratio": "NVENC-Spitzenbitraten-Multiplikator",
     "nvenc_peak_bitrate_ratio_desc": "Maximaler Bitratensprung im Modus mit variabler Bitrate (Standard 1,5×). Höhere Werte verbessern aufwendige Szenen, erzeugen aber größere Netzwerkspitzen.",
     "nvenc_rate_control_desc": "Konstante Bitrate (CBR, Standard) hält den Netzwerkverkehr gleichmäßig. Variable Bitrate (VBR) erlaubt aufwendigen Szenen Spitzen bis zum Multiplikator anhand der Zielqualität, was auf schwachen Verbindungen Pakete verlieren kann.",
-    "nvenc_twopass_desc": "Führt einen Analysedurchlauf pro Bild aus, um Bits besser zu verteilen und die Bitrate einzuhalten. 'quarter_res' ist Standard und empfohlen; Aus kann Bitratenspitzen und Paketverlust verursachen.",
+    "nvenc_twopass_desc": "Führt einen Analysedurchlauf pro Bild aus, um Bits besser zu verteilen und die Bitrate einzuhalten. 'quarter_res' ist Standard und empfohlen; Aus kann Bitratenspitzen und Paketverlust verursachen. Bei AV1 gilt 'quarter_res' als Aus, weil es weit mehr als die gewählte Bitrate senden würde.",
     "nvenc_weighted_prediction_desc": "Verbessert die Qualität bei Überblendungen und Helligkeitswechseln, deaktiviert aber Split-Frame-Encoding für HEVC. Erfordert Direct3D 11; unter Direct3D 12 wird mit Warnung zurückgefallen.",
     "nvidia_virtual_display_vsync": "VSync auf virtuellem Display erzwingen",
     "nvidia_virtual_display_vsync_desc": "Optional (standardmäßig aus). Aktiviert während virtueller Display-Streams vorübergehend das globale NVIDIA-VSync, um übersprungene Frames zu beheben (etwa bei DLSS Frame Generation). Stellt den ursprünglichen Wert nach Stream-Ende wieder her; spielspezifische Profile und eigene Werte bleiben unberührt. Laufende Spiele neu starten.",

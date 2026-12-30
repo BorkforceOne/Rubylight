@@ -775,7 +775,7 @@
     "nvenc_peak_bitrate_ratio": "Mnożnik szczytowego bitrate'u (NVENC)",
     "nvenc_peak_bitrate_ratio_desc": "Maksymalny skok bitrate'u w trybie zmiennym (domyślnie 1,5×). Wyższe wartości poprawiają złożone sceny, ale powodują większe skoki ruchu sieciowego.",
     "nvenc_rate_control_desc": "Stały bitrate (CBR, domyślnie) utrzymuje równy ruch sieciowy. Zmienny (VBR) pozwala złożonym scenom przekraczać średnią do mnożnika szczytu według jakości docelowej, co na słabych łączach może gubić pakiety.",
-    "nvenc_twopass_desc": "Wykonuje przebieg analizy na każdej klatce, aby lepiej rozdzielać bity. 'quarter_res' jest domyślne i zalecane; Wyłączone może powodować skoki i utratę pakietów.",
+    "nvenc_twopass_desc": "Wykonuje przebieg analizy na każdej klatce, aby lepiej rozdzielać bity. 'quarter_res' jest domyślne i zalecane; Wyłączone może powodować skoki i utratę pakietów. Przy AV1 'quarter_res' działa jak Wyłączone, bo wysyłałoby znacznie więcej niż wybrany bitrate.",
     "nvenc_weighted_prediction_desc": "Poprawia jakość przy zanikaniach i zmianach jasności, ale wyłącza kodowanie dzielonych klatek dla HEVC. Wymaga Direct3D 11; w Direct3D 12 cofa się z ostrzeżeniem.",
     "nvidia_virtual_display_vsync": "Wymuś VSync na wirtualnym ekranie",
     "nvidia_virtual_display_vsync_desc": "Opcjonalne (domyślnie wyłączone). Tymczasowo włącza globalny VSync NVIDIA na czas strumieni z wirtualnym ekranem, aby naprawić pomijane klatki (np. z DLSS Frame Generation). Przywraca pierwotne ustawienie po zakończeniu strumienia; profile gier i własne wartości pozostają nietknięte. Uruchom ponownie działające gry.",
