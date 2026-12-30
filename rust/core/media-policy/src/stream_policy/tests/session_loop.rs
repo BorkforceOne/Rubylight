@@ -942,3 +942,43 @@ fn a_vrr_desktop_stays_at_48_and_holds_up_nothing_that_moves() {
         );
     }
 }
+
+#[test]
+fn constant_fills_missing_slots_without_pacing_new_pictures_by_repeats() {
+    for fps in [60, 90, 120] {
+        for source in [0, 30, 40, 59] {
+            let ready: Vec<_> = (0..(source * 5).max(1))
+                .map(|i| f64::from(i) * 1000. / f64::from(source.max(1)))
+                .collect();
+            for stream in [stream(fps), vrr(fps)] {
+                let sent = session(&stream, Pacing::Arrival, "-1", &ready, 5000.);
+                assert!(
+                    sent.len().abs_diff(fps as usize * 5) <= 1,
+                    "{fps}/{source}: {}",
+                    sent.len()
+                );
+                assert_eq!(
+                    sent.iter().filter(|(_, picture)| picture.is_some()).count(),
+                    ready.len()
+                );
+                for (at, picture) in sent {
+                    if let Some(i) = picture {
+                        assert!(at - ready[i] < 0.41, "{fps}/{source}: {at} vs {}", ready[i]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn constant_repeats_follow_the_game_after_a_still_menu() {
+    // The game starts just after the old menu's resend slot. Repeats between
+    // the game's pictures should be near the midpoint, never in pairs.
+    let mut ready = vec![0.];
+    ready.extend((0..90).map(|i| 1003. + f64::from(i) * 1000. / 30.));
+    let sent = session(&stream(60), Pacing::Arrival, "-1", &ready, 4000.);
+    for pair in sent.windows(2).filter(|pair| pair[0].0 > 1150.) {
+        assert!((12.0..21.0).contains(&(pair[1].0 - pair[0].0)), "{pair:?}");
+    }
+}

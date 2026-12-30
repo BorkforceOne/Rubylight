@@ -12,6 +12,7 @@
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import GripControl from '../settings/GripControl.svelte';
+  import SettingControl from '../settings/SettingControl.svelte';
   import SteamAccountSelect from '../settings/SteamAccountSelect.svelte';
   import type { Setting } from '../../lib/settings-types';
   import {
@@ -144,6 +145,20 @@
                   value={text}
                   inherit={inherit(setting)}
                   onchange={(value) => onset(setting.key, storedValue(setting, value))}
+                />
+              {:else if setting.key === 'minimum_fps_target' && control.kind === 'number'}
+                <SettingControl
+                  id={field}
+                  setting={{ ...setting, defaultText: inherit(setting), control: {
+                    ...control, presets: [{ value: 0, label: 'Automatic' }, ...(control.presets ?? [])],
+                  } }}
+                  value={isSet(own) ? Number(own) : null}
+                  invalidText={typing[setting.key]}
+                  oninvalid={(draft) => {
+                    if (draft === null) delete typing[setting.key];
+                    else typing[setting.key] = draft;
+                  }}
+                  onchange={(value) => onset(setting.key, value === null || value === '' ? undefined : Number(value))}
                 />
               {:else if setting.key.startsWith('back_grip_')}
                 <GripControl id={field} label={setting.label} value={text} inherit={inherit(setting)}

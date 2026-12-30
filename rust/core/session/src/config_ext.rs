@@ -164,10 +164,10 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
     if changed("minimum_fps_target") {
         let raw = unquote(next.values["minimum_fps_target"].trim()).trim();
         let Ok(value) = raw.parse::<f64>() else {
-            bail!("minimum_fps_target must be a number between 0 and 1000");
+            bail!("minimum_fps_target must be -1 or between 0 and 1000");
         };
-        if !value.is_finite() || !(0.0..=1000.0).contains(&value) {
-            bail!("minimum_fps_target must be between 0 and 1000");
+        if value != -1.0 && !(0.0..=1000.0).contains(&value) {
+            bail!("minimum_fps_target must be -1 or between 0 and 1000");
         }
     }
     for key in [
@@ -435,6 +435,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(config.get("stream_preset", ""), "workstation");
+        assert_eq!(
+            saved(json!({"minimum_fps_target": -1}))
+                .unwrap()
+                .get("minimum_fps_target", ""),
+            "-1"
+        );
         // Retired/unrecognized encoder names normalize to "auto" via `RETIRED_SETTINGS`.
         assert_eq!(
             saved(json!({"encoder": "bogus"}))
@@ -449,7 +455,8 @@ mod tests {
             json!({"frame_pacing": "bogus"}),
             json!({"bitrate_adaptation": "bogus"}),
             json!({"updates": "bogus"}),
-            json!({"minimum_fps_target": -1}),
+            json!({"minimum_fps_target": -2}),
+            json!({"minimum_fps_target": -0.5}),
             json!({"minimum_fps_target": 1001}),
             json!({"dvr_max_ram_mb": 64}),
             json!({"usb_max_devices": 0}),

@@ -142,6 +142,11 @@ fn watch() -> Result<Arc<Shared>> {
     if let Err(wayland) = wayland::watch(&shared)
         && let Err(x11) = x11::watch(&shared)
     {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+            anyhow::bail!(
+                "No desktop display was passed to the host. In a terminal on the desktop, run systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user restart rubylight.service"
+            );
+        }
         anyhow::bail!("no desktop can be reached (Wayland: {wayland:#}; X11: {x11:#})");
     }
     *slot = Some(shared.clone());

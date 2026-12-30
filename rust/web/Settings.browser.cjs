@@ -336,7 +336,7 @@ test('bitrate fields use Mbps and keep integer kilobits on the wire', async t =>
   assert.equal(await pacing.inputValue(), '18.025');
 });
 
-test('automatic choices appear on request and stay visible while pending or saved', async t => {
+test('frame pacing offers Constant and keeps custom rates across saves', async t => {
   const { page, writes } = await fixture(t);
   const key = 'minimum_fps_target';
   const row = setting(page, key);
@@ -344,8 +344,12 @@ test('automatic choices appear on request and stay visible while pending or save
   await page.goto(base + '/settings/picture');
   await openGroup(page, 'Frame pacing');
   await setting(page, 'phase_lock').waitFor();
-  assert.equal(await row.count(), 0);
-  await search(page, key);
+  const mode = row.getByRole('combobox');
+  await mode.selectOption({ label: 'Constant' });
+  await save(page);
+  assert.deepEqual(writes.shift(), { minimum_fps_target: -1 });
+  await search(page, 'lock fps');
+  await mode.selectOption({ label: 'Custom' });
   await input.fill('16.5');
   await search(page, '');
   await input.waitFor();
@@ -357,10 +361,10 @@ test('automatic choices appear on request and stay visible while pending or save
   assert.equal(await input.inputValue(), '16.5');
   await row.getByRole('button', { name: /^Reset/ }).click();
   await save(page);
-  await row.waitFor({ state: 'detached' });
+  await input.waitFor({ state: 'detached' });
   assert.deepEqual(writes[1], { minimum_fps_target: null });
   await page.goto(base + '/settings/picture?setting=' + key);
-  await input.waitFor();
+  await mode.waitFor();
   await page.waitForFunction(() => document.activeElement.closest('[data-setting]')?.dataset.setting === 'minimum_fps_target');
   assert.equal(writes.length, 2);
 });
@@ -476,6 +480,17 @@ test('zero delay disables key repeat rate and turning the keyboard off locks pen
   await rate.getByRole('button', { name: /^Undo/ }).click();
   await rate.waitFor({ state: 'detached' });
   assert.deepEqual(writes, []);
+});
+
+test('the display picker offers connected monitors that are off', async t => {
+  const { page, writes } = await fixture(t, { virtual_display_mode: 'disabled' }, {
+    platform: 'linux',
+    capture_status: { displays: [{ display_name: 'DP-1' }], inactive_connectors: ['HDMI-A-1'] },
+  });
+  await page.goto(base + '/settings/picture?setting=output_name');
+  await setting(page, 'output_name').getByRole('combobox').selectOption({ label: 'HDMI-A-1 · Off' });
+  await save(page);
+  assert.deepEqual(writes, [{ output_name: 'HDMI-A-1' }]);
 });
 
 test('host-wide HDR and VSync switches remain editable with a physical display', async t => {

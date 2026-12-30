@@ -30,6 +30,7 @@
 //! ```
 #![cfg(target_os = "linux")]
 
+mod dkms;
 pub mod edid;
 #[cfg(test)]
 mod fake;
@@ -84,10 +85,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotInstalled => write!(
-                f,
-                "the virtual display driver is not loaded ({CONTROL_NODE} does not exist)"
-            ),
+            Self::NotInstalled => match dkms::missing_driver() {
+                Some(message) => f.write_str(&message),
+                None => write!(
+                    f,
+                    "the virtual display driver is not loaded ({CONTROL_NODE} does not exist)"
+                ),
+            },
             Self::PermissionDenied => write!(f, "no permission to open {CONTROL_NODE}"),
             Self::Incompatible {
                 driver_major,
