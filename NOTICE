@@ -250,6 +250,10 @@ Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
   hardware buffers with a target time, an approach taken from
   clients/android/native/src/pyro/asc.rs. No code was copied.
 
+On 2026-12-30 RamazanKara/Rubylight updated ten-bit output dithering in
+client/protocol/desktop-media/src/pyrowave.hlsl, pyrowave-planes.spv and
+metal/pyrowave-planes.metal (PyroWave, Hans-Kristian Arntzen, MIT).
+
 On 2026-12-27 RamazanKara/Rubylight adapted the following changes to
 PyroWave, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
 - client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch
