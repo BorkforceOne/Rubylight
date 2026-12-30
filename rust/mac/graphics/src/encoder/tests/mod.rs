@@ -8,6 +8,7 @@ mod recovery;
 mod size;
 
 use super::*;
+use crate::capture::Pixel;
 use butterpollo_media_policy::dvr::nal;
 use std::sync::MutexGuard;
 

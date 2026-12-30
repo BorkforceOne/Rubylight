@@ -7,7 +7,7 @@
 //! Parts are ported from Foundation Sunshine (AlkaidLab/foundation-sunshine, commit
 //! 880f1ef): `video_hdr_metadata.h`, `video_hdr_metadata.cpp` and `video_hdr_bitstream.cpp`.
 //! Copyright (c) Foundation Sunshine authors, GPL-3.0.
-//! Histogram and OBU writing modified 2026-12-21 by RamazanKara
+//! Histogram, scene cuts and OBU writing modified 2026-12-21 and 2026-12-30 by RamazanKara
 //! (<https://github.com/RamazanKara/Rubylight>).
 
 use crate::bitstream::rbsp::Writer as BitWriter;
@@ -95,7 +95,11 @@ impl FrameStats {
     /// Statistics from a histogram of PQ(maxRGB) in equal bins over 0..=1 (the GPU pass
     /// uses 1024) and the minimum and maximum of the same samples. The GPU pass samples a
     /// grid (one pixel per cell, at most 240x135), so both are the grid's, not the frame's
-    /// exact extremes: a highlight between the samples is missed. Means come from bin
+    /// exact extremes. For Dolby Vision and Vivid discard the outer 0.01% at
+    /// either end when reporting extrema (up to three grid points). A glint
+    /// moving on and off the grid would otherwise change the tone mapping
+    /// of the whole picture. All samples still contribute to both means and
+    /// the HDR10+ distribution, including its P99 peak. Means come from bin
     /// centres, percentiles from the upper edge of the bin that reaches them, all kept
     /// inside the minimum and maximum. `None` for an empty histogram or bounds outside 0..=1.
     pub fn from_histogram(bins: &[u32], min_pq: f32, max_pq: f32) -> Option<Self> {
@@ -122,18 +126,28 @@ impl FrameStats {
         }
         let mut percentiles_pq = [0.; 9];
         let (mut bin, mut below) = (0, 0u64);
-        for (slot, &percentage) in PERCENTAGES.iter().enumerate() {
-            let rank = (total * u64::from(percentage)).div_ceil(100);
+        let mut bin_at = |rank| {
             while below + u64::from(bins[bin]) < rank {
                 below += u64::from(bins[bin]);
                 bin += 1;
             }
-            percentiles_pq[slot] = (((bin + 1) as f64 * width) as f32).clamp(min_pq, max_pq);
+            bin
+        };
+        let trim = total / 10_000;
+        let low = bin_at(trim + 1);
+        for (slot, &percentage) in PERCENTAGES.iter().enumerate() {
+            let rank = (total * u64::from(percentage)).div_ceil(100);
+            percentiles_pq[slot] =
+                (((bin_at(rank) + 1) as f64 * width) as f32).clamp(min_pq, max_pq);
         }
+        let high = bin_at(total - trim);
+        // Keep sub-bin precision when the measured extreme is still in
+        // the retained bin. Never exclude the mean of a nearly flat frame.
+        let mean_pq = ((pq_sum / total as f64) as f32).clamp(min_pq, max_pq);
         Some(Self {
-            min_pq,
-            mean_pq: ((pq_sum / total as f64) as f32).clamp(min_pq, max_pq),
-            max_pq,
+            min_pq: ((low as f64 * width) as f32).clamp(min_pq, mean_pq),
+            mean_pq,
+            max_pq: (((high + 1) as f64 * width) as f32).clamp(mean_pq, max_pq),
             mean_nits: ((nits_sum / total as f64) as f32)
                 .clamp(pq_to_nits(min_pq), pq_to_nits(max_pq)),
             percentiles_pq,
@@ -766,7 +780,9 @@ fn is_scene_cut(previous: &FrameStats, current: &FrameStats) -> bool {
         .fold((0f32, 0f32), |(sum, largest), d| (sum + d, largest.max(d)));
     let spread = sum / PERCENTAGES.len() as f32;
     mean >= 0.10
-        || ends >= 0.18
+        // One edge moving past a rank can flip P10 or P90 by hundreds
+        // of codes with almost no change in the picture (Nightjar #521).
+        || (ends >= 0.18 && mean >= 0.01)
         || (spread >= 0.10 && largest >= 0.14)
         || (mean >= 0.06 && spread >= 0.06)
 }

@@ -591,3 +591,70 @@ fn cached_units_follow_every_frame_field_and_scene_refresh() {
         }
     }
 }
+
+#[test]
+fn bright_pan_keeps_the_rpu_steady_then_cuts_and_fades() {
+    use crate::hdr_dynamic::{Codec, Vivid, Writer as Dynamic};
+
+    // Replay the shader's 240x135 sample grid. A shadow edge moves through
+    // the 10th percentile, noise moves pixels between neighbouring bins, and
+    // the grid sometimes hits a small glint as the camera moves.
+    let mut dynamic = Dynamic::new(Codec::Hevc);
+    let mut writer = Writer::new(1000);
+    writer.set_metadata(hdr10());
+    let mut levels = Vec::new();
+    let mut cuts = Vec::new();
+    for picture in 0..96 {
+        let mut bins = [0; 1024];
+        if picture < 64 {
+            let shadow = 3232 + picture % 16;
+            let glint = u32::from(picture % 2 == 1);
+            let noise = (picture * 7919) % 512;
+            bins[256] = shadow;
+            bins[639] = 14000 + noise;
+            bins[640] = 32400 - shadow - bins[639] - glint;
+            bins[800] = glint;
+        } else {
+            // Hard cut, then a slow fade up, four PQ12 codes per sample.
+            bins[540 + picture as usize - 64] = 32400;
+        }
+        let lo = bins.iter().position(|&n| n > 0).unwrap();
+        let hi = bins.iter().rposition(|&n| n > 0).unwrap();
+        let centre = |i: usize| (i as f32 + 0.5) / 1024.;
+        let raw = FrameStats::from_histogram(&bins, centre(lo), centre(hi)).unwrap();
+        let sample = dynamic.sample(&raw).unwrap();
+        let vivid = Vivid::from_stats(&sample.stats).unwrap();
+        writer.sample(&sample);
+        let frame = writer.frame(false);
+        let l1 = frame.level1;
+        println!(
+            "{picture} max_bin={hi} L1={l1:?} refresh={} L6={:?}",
+            frame.scene_refresh, frame.metadata
+        );
+        assert_eq!(frame.metadata, hdr10());
+        assert_eq!(vivid.maximum_maxrgb, l1.max_pq);
+        if frame.scene_refresh {
+            cuts.push(picture);
+        }
+        levels.push(l1);
+    }
+    let peak_step = levels[..64]
+        .windows(2)
+        .map(|w| w[0].max_pq.abs_diff(w[1].max_pq))
+        .max()
+        .unwrap();
+    assert!(
+        peak_step <= 1,
+        "peak step {peak_step} PQ12, refreshes {cuts:?}"
+    );
+    assert!(
+        levels[..64]
+            .iter()
+            .all(|l| l.min_pq == 12 && l.avg_pq.abs_diff(levels[0].avg_pq) <= 1)
+    );
+    assert_eq!(cuts, [0, 64]);
+    assert_eq!(levels[64].max_pq, pq12(540.5 / 1024.));
+    for pair in levels[64..].windows(2) {
+        assert!((1..=4).contains(&(pair[1].max_pq - pair[0].max_pq)));
+    }
+}

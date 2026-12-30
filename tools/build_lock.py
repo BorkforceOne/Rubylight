@@ -798,12 +798,14 @@ class _WaitTicket:
     """Crash-safe FIFO wait ticket for shared build lanes (cargo, gradle, web).
 
     The requested lane names are encoded in the filename so Windows waiters can inspect
-    earlier tickets without opening an unshared file for reading.
+    earlier tickets without opening an unshared file for reading. since is the time of an
+    earlier ticket of the same waiter: it gets that place back.
     """
 
-    def __init__(self, folder, lanes):
+    def __init__(self, folder, lanes, since=None):
         self.folder = pathlib.Path(folder)
         self.lanes = frozenset(lanes)
+        self.since = since
         self.path = None
         self.handle = None
 
@@ -813,7 +815,7 @@ class _WaitTicket:
         self.folder.mkdir(parents=True, exist_ok=True)
         tag = '_'.join(sorted(self.lanes))
         for _ in range(8):
-            raw_ns = time.time_ns()
+            raw_ns = self.since or time.time_ns()
             ts_ns = raw_ns if type(raw_ns) is int else _REAL_TIME_NS()
             name = f'{ts_ns:020d}-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:6]}-{tag}.ticket'
             candidate = self.folder / name
@@ -821,6 +823,7 @@ class _WaitTicket:
             if handle:
                 self.path = candidate
                 self.handle = handle
+                self.since = ts_ns
                 return
             time.sleep(0.001)
 
@@ -975,9 +978,10 @@ class StageLease:
                     raise TimeoutError(f'{self.label}: still waiting after {self.timeout:g}s: {holder}. No lock removed.')
                 if blocked_shared:
                     if ticket.handle is None:
-                        ticket = _WaitTicket(queue_dir, blocked_shared)
+                        ticket = _WaitTicket(queue_dir, blocked_shared, ticket.since)
                         ticket.acquire()
                 elif ticket.handle is not None:
+                    # Only a target folder of its own is busy: let the others pass, keep the place.
                     ticket.release()
                 time.sleep(min(self.poll, max(0.0, deadline - now)))
         finally:

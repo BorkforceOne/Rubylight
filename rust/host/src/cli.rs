@@ -391,6 +391,7 @@ fn reset_credentials(directory: PathBuf, username: String, password: &str) -> Re
 
 fn smoke(args: &Args) -> Result<()> {
     let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
+    #[cfg(not(target_os = "macos"))]
     let _priority = butterpollo_win_graphics::capture::Priority::new();
     let mut capture =
         butterpollo_win_graphics::capture::Capture::new_format("", &args.capture, args.hdr)?;

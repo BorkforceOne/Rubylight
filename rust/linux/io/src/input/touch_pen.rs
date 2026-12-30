@@ -2,6 +2,7 @@
 use super::uinput::{Axis, Description, Device, EV_ABS, EV_KEY, Emit, Report, SYN};
 use super::*;
 use butterpollo_input_policy::virtual_hid::Contact;
+use std::sync::{Arc, Mutex, OnceLock};
 
 const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
@@ -130,17 +131,76 @@ fn contact_output<'a>(window: &'a Option<(String, RECT)>, output: &'a str) -> &'
     window.as_ref().map_or(output, |(name, _)| name)
 }
 
-/// The device's place on `output`, looked up again when the stream moves to another.
-fn placed(cached: &mut Option<(String, Place)>, device: &Device, output: &str) -> Place {
-    match cached {
-        Some((on, place)) if on == output => *place,
-        _ => {
-            let place = place(device, output);
-            *cached = Some((output.to_owned(), place));
-            place
+/// At most one outstanding KWin call per device. A move replaces any queued
+/// target. The input thread never takes a lock while reporting on the same output.
+#[derive(Default)]
+struct Placement {
+    current: Option<Arc<Target>>,
+    pending: Arc<Mutex<Option<Arc<Target>>>>,
+}
+
+struct Target {
+    output: String,
+    result: OnceLock<Place>,
+}
+
+impl Placement {
+    fn on(&mut self, device: &Arc<Device>, output: &str) -> Place {
+        if let Some(target) = &self.current
+            && target.output == output
+        {
+            return target.result.get().copied().unwrap_or(Place::Desktop);
+        }
+        let device = Arc::downgrade(device);
+        self.request(output, move |name| {
+            device.upgrade().map_or(Place::Desktop, |d| place(&d, name))
+        });
+        Place::Desktop
+    }
+
+    fn request(&mut self, output: &str, resolve: impl Fn(&str) -> Place + Send + 'static) {
+        let target = Arc::new(Target {
+            output: output.to_owned(),
+            result: OnceLock::new(),
+        });
+        self.current = Some(target.clone());
+        let pending = self.pending.clone();
+        if pending.lock().unwrap().replace(target.clone()).is_some() {
+            return;
+        }
+        if let Err(error) = std::thread::Builder::new()
+            .name("place-input".into())
+            .spawn(move || {
+                let mut active = target;
+                loop {
+                    // Keep the device alive during Set so its event number cannot be reused.
+                    let _ = active.result.set(resolve(&active.output));
+                    let mut next = pending.lock().unwrap();
+                    if next.as_ref().is_some_and(|new| Arc::ptr_eq(new, &active)) {
+                        *next = None;
+                        break;
+                    }
+                    active = next.as_ref().unwrap().clone();
+                }
+            })
+        {
+            *self.pending.lock().unwrap() = None;
+            tracing::warn!(%error, "could not place the input device");
+        }
+    }
+
+    #[cfg(test)]
+    fn ready(output: &str, place: Place) -> Self {
+        Self {
+            current: Some(Arc::new(Target {
+                output: output.to_owned(),
+                result: OnceLock::from(place),
+            })),
+            ..Self::default()
         }
     }
 }
+
 /// The slots of a multitouch device by client contact.
 #[derive(Default)]
 struct Slots {
@@ -186,9 +246,9 @@ impl Slots {
 
 #[derive(Default)]
 pub(super) struct Touch {
-    device: Option<Device>,
+    device: Option<Arc<Device>>,
     /// The output the device was put on, and how that went.
-    place: Option<(String, Place)>,
+    place: Placement,
     slots: Slots,
     /// The pass's moves not written yet: one report carries every finger's latest place.
     moves: Report,
@@ -197,8 +257,8 @@ impl Touch {
     #[cfg(test)]
     pub(super) fn recording(output: &str) -> Self {
         Self {
-            device: Some(Device::test_file(tempfile::tempfile().unwrap())),
-            place: Some((output.to_owned(), Place::Output)),
+            device: Some(Arc::new(Device::test_file(tempfile::tempfile().unwrap()))),
+            place: Placement::ready(output, Place::Output),
             ..Default::default()
         }
     }
@@ -236,8 +296,10 @@ impl Touch {
     }
     /// Plugs the device before the first contact, which the desktop would otherwise miss: it
     /// needs a moment to open a new device.
-    pub(super) fn prepare(&mut self) -> Result<()> {
-        self.device = Some(Self::create()?);
+    pub(super) fn prepare(&mut self, output: &str) -> Result<()> {
+        let device = Arc::new(Self::create()?);
+        self.place.on(&device, output);
+        self.device = Some(device);
         Ok(())
     }
     fn write(&mut self, events: &mut Report) -> Result<()> {
@@ -262,8 +324,8 @@ impl Touch {
 /// The one pen, between its frames.
 #[derive(Default)]
 pub(super) struct Pen {
-    device: Option<Device>,
-    place: Option<(String, Place)>,
+    device: Option<Arc<Device>>,
+    place: Placement,
     /// The tool in range.
     tool: Option<u16>,
     down: bool,
@@ -317,8 +379,10 @@ impl Pen {
             leds: &[],
         })
     }
-    pub(super) fn prepare(&mut self) -> Result<()> {
-        self.device = Some(Self::create()?);
+    pub(super) fn prepare(&mut self, output: &str) -> Result<()> {
+        let device = Arc::new(Self::create()?);
+        self.place.on(&device, output);
+        self.device = Some(device);
         Ok(())
     }
     /// Lifts the pen and takes it out of range.
@@ -344,7 +408,8 @@ impl Pen {
         sent
     }
 }
-/// Windows' tilt along each axis from a lean of `tilt` degrees towards `rotation`.
+/// Positive evdev tilt is right and down. This inverts Nightjar's atan2(-x, y), as in
+/// LizardByte Sunshine's inputtino_pen.cpp (GPL-3.0, LizardByte and contributors).
 fn tilt_axes(tilt: u8, rotation: u16) -> Option<(i32, i32)> {
     if tilt == u8::MAX || rotation == u16::MAX {
         return None;
@@ -353,7 +418,7 @@ fn tilt_axes(tilt: u8, rotation: u16) -> Option<(i32, i32)> {
     let tilt = f64::from(tilt.min(90)).to_radians();
     let up = tilt.cos().max(0.);
     let along = |side: f64| (side * tilt.sin()).atan2(up).to_degrees().round() as i32;
-    Some((along(-(-angle).sin()), along(-(angle).cos())))
+    Some((along((-angle).sin()), along((-angle).cos())))
 }
 
 /// A client's touchpad, as large as it says.
@@ -575,14 +640,14 @@ impl Injector {
             return Ok(());
         };
         if self.touch.device.is_none() {
-            self.touch.device = Some(Touch::create()?);
+            self.touch
+                .prepare(contact_output(&self.window_on, &self.output))?;
         }
         let device = self.touch.device.as_ref().expect("created above");
-        let place = placed(
-            &mut self.touch.place,
-            device,
-            contact_output(&self.window_on, &self.output),
-        );
+        let place = self
+            .touch
+            .place
+            .on(device, contact_output(&self.window_on, &self.output));
         let mut out = Report::new();
         if matches!(event, 2 | 4 | 6) {
             let Some(slot) = known else { return Ok(()) };
@@ -673,7 +738,8 @@ impl Injector {
             return Ok(());
         };
         if self.pen.device.is_none() {
-            self.pen.device = Some(Pen::create()?);
+            self.pen
+                .prepare(contact_output(&self.window_on, &self.output))?;
         }
         let mut out = Report::new();
         let key = if tool == 2 {
@@ -694,11 +760,10 @@ impl Injector {
             _ => self.pen.down,
         };
         let device = self.pen.device.as_ref().expect("created above");
-        let place = placed(
-            &mut self.pen.place,
-            device,
-            contact_output(&self.window_on, &self.output),
-        );
+        let place = self
+            .pen
+            .place
+            .on(device, contact_output(&self.window_on, &self.output));
         if event != 5 {
             let (px, py) = surface.axes(place, self.on_display(x, y));
             out.extend([Emit(EV_ABS, ABS_X, px), Emit(EV_ABS, ABS_Y, py)]);
@@ -799,13 +864,13 @@ impl Injector {
     ) -> [super::uinput::Recorded; 2] {
         let ((touch, touched), (pen, drawn)) = (Device::recording(), Device::recording());
         self.touch = Touch {
-            device: Some(touch),
-            place: Some((display.to_owned(), place)),
+            device: Some(Arc::new(touch)),
+            place: Placement::ready(display, place),
             ..Default::default()
         };
         self.pen = Pen {
-            device: Some(pen),
-            place: Some((display.to_owned(), place)),
+            device: Some(Arc::new(pen)),
+            place: Placement::ready(display, place),
             ..Default::default()
         };
         [touched, drawn]
@@ -815,6 +880,28 @@ impl Injector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_placement_never_holds_input_or_overwrites_a_newer_target() {
+        let mut placement = Placement::default();
+        let device = Arc::new(Device::test_file(tempfile::tempfile().unwrap()));
+        let (sent, received) = std::sync::mpsc::channel();
+        let (resume, wait) = std::sync::mpsc::channel();
+        placement.request("left", move |output| {
+            sent.send(output.to_owned()).unwrap();
+            if output == "left" {
+                wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            Place::Output
+        });
+        assert_eq!(received.recv().unwrap(), "left");
+        assert_eq!(placement.on(&device, "left"), Place::Desktop);
+        assert_eq!(placement.on(&device, "middle"), Place::Desktop);
+        assert_eq!(placement.on(&device, "right"), Place::Desktop);
+        resume.send(()).unwrap();
+        assert_eq!(received.recv().unwrap(), "right");
+        assert_eq!(placement.current.unwrap().result.wait(), &Place::Output);
+    }
 
     #[test]
     fn contacts_map_onto_the_streams_display() {
@@ -841,8 +928,10 @@ mod tests {
     fn tilt_is_split_by_its_direction() {
         assert_eq!(tilt_axes(u8::MAX, 0), None);
         assert_eq!(tilt_axes(0, 90), Some((0, 0)));
-        let (x, y) = tilt_axes(45, 90).unwrap();
-        assert_eq!((x.abs(), y), (45, 0));
+        assert_eq!(tilt_axes(45, 0), Some((0, 45)));
+        assert_eq!(tilt_axes(45, 90), Some((-45, 0)));
+        assert_eq!(tilt_axes(45, 180), Some((0, -45)));
+        assert_eq!(tilt_axes(45, 270), Some((45, 0)));
     }
     #[test]
     fn contact_output_borrows_the_window_display_or_stream_output() {

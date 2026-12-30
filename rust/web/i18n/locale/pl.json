@@ -1,4 +1,9 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Ta karta AMD nie może zakodować żądanego wideo. Wybierz inny kodek lub niższą rozdzielczość.",
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD nie mogło bezpośrednio zakodować pierwszego obrazu. Ten sam koder odczytuje teraz obrazy z pamięci systemowej.",
+"AMD video is paused": "Wideo AMD jest wstrzymane",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "Wideo AMD przestało odpowiadać. Na stronie Start wybierz „Spróbuj ponownie”. Jeśli wideo nadal jest wstrzymane, uruchom komputer ponownie.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Inna kopia Rubylight korzysta z wideo AMD. Zamknij ją i na stronie Start wybierz „Spróbuj ponownie”.",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Podczas transmisji zasłania fizyczne monitory czarnym tłem lub plakatem. Dostępny skrót klawiszowy znajdziesz w przeglądzie.",
 "Dismiss curtain <dismissShortcut/>": "Odsłoń ekran <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Zakończ transmisję, aby odsłonić ekran.",

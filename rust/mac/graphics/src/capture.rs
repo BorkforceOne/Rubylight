@@ -230,7 +230,7 @@ impl Capture {
         } else {
             warnings.clear("capture_backend");
         }
-        Self::open(name, hdr, config)
+        Self::open(name, hdr, config, dispatch2::DispatchQoS::UserInteractive)
     }
 
     /// The host uses this shortcut for window overlays on the same display. A display
@@ -259,10 +259,10 @@ impl Capture {
             !windows_only(kind),
             "The capture method {kind} is unavailable on macOS"
         );
-        Self::open(name, hdr, config)
+        Self::open(name, hdr, config, dispatch2::DispatchQoS::Default)
     }
 
-    fn open(name: &str, hdr: bool, config: &Config) -> Result<Self> {
+    fn open(name: &str, hdr: bool, config: &Config, qos: dispatch2::DispatchQoS) -> Result<Self> {
         ensure!(
             name != WAITING_WINDOW
                 && !name.starts_with(butterpollo_media_policy::app_window::WINDOW_TARGET_PREFIX),
@@ -288,7 +288,7 @@ impl Capture {
         gpu.hdr = hdr;
         let mode = device::Mode::current(&gpu)?;
         let cursor = config.boolean("wgc_cursor_capture", true);
-        let stream = stream::Stream::open(mode.display, &gpu, cursor)?;
+        let stream = stream::Stream::open(mode.display, &gpu, cursor, qos)?;
         mode.check()?;
         Ok(Self {
             stream,

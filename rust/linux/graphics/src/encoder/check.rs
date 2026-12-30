@@ -122,3 +122,47 @@ impl Encoder {
         encoder.probe_focus().map(Some)
     }
 }
+
+/// Keep ANNOUNCE's packed refusal before PLAY, without running a codec.
+pub fn packed_amd(tuning: &Config, stream: &Negotiated) -> Result<()> {
+    packed_size(stream, |size| {
+        let node = crate::capture::stream_node(tuning)?;
+        let _launch = super::amd::enter("amf", node.to_str(), false)?;
+        let display =
+            rubylight_linux_encode::Vaapi::open(node.to_str().context("missing AMD node")?)?;
+        Ok(display.packed(stream.codec == 2, stream.ten_bit(), size))
+    })
+}
+
+fn packed_size(stream: &Negotiated, ask: impl FnOnce((u32, u32)) -> Result<bool>) -> Result<()> {
+    anyhow::ensure!(
+        stream.chroma_packing != 0 && matches!(stream.codec, 1 | 2),
+        "invalid packed probe request"
+    );
+    stream.validate()?;
+    anyhow::ensure!(
+        ask(stream.coded_size())?,
+        super::interrupted::messages::UNSUPPORTED
+    );
+    Ok(())
+}
+
+#[test]
+fn amd_packed_announce_checks_the_whole_coded_surface_before_play() {
+    let stream = Negotiated {
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        codec: 1,
+        bitrate_kbps: 20_000,
+        chroma_packing: rubylight_protocol::packed444::VERSION,
+        ..Default::default()
+    };
+    let small = packed_size(&stream, |(_, h)| Ok(h <= 1080)).unwrap_err();
+    assert_eq!(small.to_string(), super::interrupted::messages::UNSUPPORTED);
+    packed_size(&stream, |size| {
+        assert_eq!(size, stream.coded_size());
+        Ok(true)
+    })
+    .unwrap();
+}

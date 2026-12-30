@@ -43,6 +43,7 @@ const PLACES = [
 ];
 /** Where the warnings under a stream and on the start page are raised, beside texts for logs and other apps. */
 const WARNINGS = [
+  'linux/graphics/src/encoder/interrupted/messages.rs',
   'core/media-policy/src/audio_dsp/mod.rs', 'core/media-policy/src/display_policy.rs', 'host/src/server.rs',
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
   'host/stream/src/mic.rs', 'host/stream/src/mic/usb.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/nvhttp/launch_steps.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',

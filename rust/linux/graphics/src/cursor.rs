@@ -3,7 +3,7 @@ use crate::capture::PointerShape;
 use rubylight_linux_convert as convert;
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Cursor {
     pub width: u32,
     pub height: u32,

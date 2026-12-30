@@ -11,6 +11,7 @@ use std::{
 };
 
 mod batch;
+pub use batch::is_gamepad_event;
 mod coordinates;
 use butterpollo_input_policy::keyboard_layout::SCANCODES;
 pub use coordinates::{Mapping, Picture, Rect, Size, on_display};
@@ -186,6 +187,7 @@ pub struct State<R, L, D: Driver> {
     /// The controllers' thread: a controller session's ([`Self::use_gamepads`]), or one of
     /// its own started with the first controller event.
     gamepads: Option<Arc<GamepadThread<D>>>,
+    guide_pads: Option<std::sync::Weak<GamepadThread<D>>>,
     /// The `gamepad` profile its own thread opens.
     gamepad_profile: u16,
     /// What wakes the control socket wait, for whichever thread the controllers get.
@@ -319,6 +321,7 @@ impl<R, L, D: Driver> State<R, L, D> {
             tap: Default::default(),
             tapped,
             gamepads: None,
+            guide_pads: None,
             gamepad_profile: profile,
             feedback_waker: None,
             policy,
@@ -362,11 +365,8 @@ impl<R, L, D: Driver> State<R, L, D> {
     /// If permission is revoked while `guide_button_hotkey` is held, releases Guide cleanly.
     pub fn set_client_controller_allowed(&mut self, allowed: bool) {
         self.client_controller_allowed = allowed;
-        if !allowed
-            && self.guide_hotkey.release()
-            && let Some(gamepads) = &self.gamepads
-        {
-            gamepads.set_guide_override(false);
+        if !allowed && self.guide_hotkey.release() {
+            self.set_guide(false);
         }
     }
     /// The keyboard layout keys the client did not normalize go with (None: the host's),
@@ -444,6 +444,33 @@ impl<R, L, D: Driver> State<R, L, D> {
             gamepads.set_haptics(false);
         }
         self.gamepads = Some(gamepads);
+    }
+    /// The desktop worker may use the controller thread's Guide override.
+    /// Its owner alone activates, parks and changes the feedback waker.
+    #[cfg(windows)]
+    pub fn share_for_guide(&mut self, pads: std::sync::Weak<GamepadThread<D>>) {
+        if let Some(extra) = self.gamepads.take() {
+            extra.set_guide_override(false);
+            drop(extra.stop());
+        }
+        self.guide_pads = Some(pads);
+        if self.guide_hotkey.is_pressed() {
+            self.set_guide(true);
+        }
+    }
+    fn set_guide(&self, pressed: bool) {
+        if let Some(pads) = &self.guide_pads {
+            if let Some(pads) = pads.upgrade() {
+                pads.set_guide_override(pressed);
+            }
+        } else if let Some(pads) = &self.gamepads {
+            pads.set_guide_override(pressed);
+        }
+    }
+    pub fn release_gamepads(&self) {
+        if let Some(gamepads) = &self.gamepads {
+            gamepads.release_all();
+        }
     }
     pub fn detach_gamepads(&mut self) {
         if let Some(gamepads) = &self.gamepads {
@@ -592,9 +619,7 @@ impl<T: Target> Dispatch<T> {
         }
     }
     pub fn release_all(&mut self) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.release_all();
-        }
+        self.release_gamepads();
         if let Err(error) = self.release_pointers_with(true) {
             tracing::warn!(%error, "input cleanup incomplete");
         }
@@ -621,10 +646,8 @@ impl<T: Target> Dispatch<T> {
             // released in the loop below.
             self.deferred_key_releases.clear();
             self.key_pressed_at.clear();
-            if self.guide_hotkey.release()
-                && let Some(gamepads) = &self.gamepads
-            {
-                gamepads.set_guide_override(false);
+            if self.guide_hotkey.release() {
+                self.set_guide(false);
             }
         }
         // The buttons a touch held are released below with the rest.
