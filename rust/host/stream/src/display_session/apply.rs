@@ -835,7 +835,13 @@ mod tests {
             ..Default::default()
         };
         for (physical, layout, virtual_mode, expected) in [
-            ("verify_only", "extended", false, 1),
+            // A Mac leaves its own screen as it is.
+            (
+                "verify_only",
+                "extended",
+                false,
+                i32::from(!cfg!(target_os = "macos")),
+            ),
             ("disabled", "extended", false, 0),
             ("disabled", "exclusive", true, 1),
             ("disabled", "extended", true, 0),
