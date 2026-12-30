@@ -1,0 +1,1 @@
+- The console offers only encoders your PC has a card for, and AMD’s own settings for a device only with an AMD card. What you already chose stays visible.
