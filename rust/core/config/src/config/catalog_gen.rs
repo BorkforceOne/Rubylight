@@ -819,7 +819,7 @@ impl Config {
             }
         }
     }
-    /// Stop a stream that requested a curtain after three seconds without verified full coverage.
+    /// Require coverage before launch and stop after three seconds of lost coverage.
     pub fn privacy_curtain_required(&self) -> bool {
         self.boolean("privacy_curtain_required", false)
     }

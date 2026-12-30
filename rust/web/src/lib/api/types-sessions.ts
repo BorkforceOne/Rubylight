@@ -359,6 +359,7 @@ export interface PrivacyCurtainStatus {
   monitors_covered: number;
   monitors_total?: number;
   coverage_complete?: boolean;
+  dismiss_shortcut?: string | null;
 }
 export interface LimiterStatus {
   status: true;

@@ -152,7 +152,7 @@ export const settings: Setting[] = [
   {
     key: 'privacy_curtain_mode',
     label: 'Physical monitor privacy curtain',
-    description: 'Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss.',
+    description: 'Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.',
     details: 'Uses Windows capture exclusion (WDA_EXCLUDEFROMCAPTURE) so Windows Graphics Capture still captures the real desktop and game while people near the PC see only the curtain. Lifts automatically when the stream ends or Rubylight stops.',
     category: 'general',
     group: 'Privacy',
@@ -162,7 +162,7 @@ export const settings: Setting[] = [
   {
     key: 'privacy_curtain_required',
     label: 'Require full monitor coverage',
-    description: 'End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.',
+    description: 'Start only when the curtain covers every physical monitor. End the stream if coverage is lost for three seconds, including when someone dismisses the curtain at the PC.',
     category: 'general',
     group: 'Privacy',
     control: { kind: 'toggle' },

@@ -832,6 +832,7 @@ mod tests {
             host_audio: guest_room,
             requested_rate: 60_000,
             options,
+            curtain: Default::default(),
             audio_preparation: Default::default(),
             preparing: Default::default(),
             transport,

@@ -79,6 +79,12 @@ test('api.privacyCurtain exposes status, setMode and dismiss endpoints with live
 
   // Active state shows emergency Dismiss and covered display count.
   const activeCurtain = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 2 };
+  const shortcutHtml = (dismiss_shortcut) => render(PrivacyCurtainControl, {
+    props: { curtain: { ...activeCurtain, dismiss_shortcut } },
+  }).body;
+  assert.match(shortcutHtml('Ctrl+Alt+Shift+Esc'), /Ctrl\+Alt\+Shift\+Esc/);
+  assert.match(shortcutHtml(null), /End the stream to dismiss the curtain/);
+  assert.doesNotMatch(shortcutHtml(undefined), /End the stream|Ctrl\+Alt/);
   const partial = { ...activeCurtain, monitors_covered: 1, monitors_total: 2, coverage_complete: false };
   const partialHtml = render(PrivacyCurtainControl, { props: { curtain: partial } }).body;
   assert.match(partialHtml, /Monitors covered 1\/2/);

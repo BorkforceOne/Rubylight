@@ -27,6 +27,28 @@ pub struct PosterBitmap {
     pub height: u32,
     pub bgra: Vec<u8>,
 }
+struct Poster {
+    image: Option<PosterBitmap>,
+    hint: String,
+}
+
+fn poster(mode: PrivacyCurtainMode, image: Option<PosterBitmap>, hint: String) -> Option<Poster> {
+    let poster = image.filter(|image| {
+        mode == PrivacyCurtainMode::Poster
+            && image.width > 0
+            && image.height > 0
+            && image
+                .width
+                .checked_mul(image.height)
+                .and_then(|n| n.checked_mul(4))
+                .is_some_and(|n| n as usize == image.bgra.len())
+    });
+    (mode == PrivacyCurtainMode::Poster).then_some(Poster {
+        image: poster,
+        hint,
+    })
+}
+
 pub struct CurtainSpec {
     pub mode: PrivacyCurtainMode,
     pub captured_output: Option<String>,
@@ -107,6 +129,7 @@ struct Stop {
     socket: Mutex<Option<OwnedFd>>,
     stopped: AtomicBool,
     wake: UnixStream,
+    paint: Mutex<Option<Option<Poster>>>,
     emergency: AtomicBool,
 }
 impl Stop {
@@ -132,7 +155,13 @@ impl Stop {
 }
 
 /// Block until an event or a dismissal. No timer is needed for a static cover.
-fn wait(display: &impl AsFd, wake: &UnixStream) -> Result<bool> {
+enum Event {
+    Display,
+    Paint(Option<Poster>),
+    Stop,
+}
+fn wait(display: &impl AsFd, mut wake: &UnixStream, stop: &Stop) -> Result<Event> {
+    use std::io::Read;
     let descriptor = |fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
@@ -145,7 +174,13 @@ fn wait(display: &impl AsFd, wake: &UnixStream) -> Result<bool> {
     loop {
         // SAFETY: both descriptors and the poll array stay live until poll returns.
         if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } >= 0 {
-            return Ok(fds[1].revents == 0);
+            if fds[1].revents == 0 {
+                return Ok(Event::Display);
+            }
+            if wake.read(&mut [0])? == 0 {
+                return Ok(Event::Stop);
+            }
+            return Ok(Event::Paint(stop.paint.lock().unwrap().take().flatten()));
         }
         let error = std::io::Error::last_os_error();
         if error.kind() != std::io::ErrorKind::Interrupted {
@@ -155,6 +190,7 @@ fn wait(display: &impl AsFd, wake: &UnixStream) -> Result<bool> {
 }
 
 pub struct CurtainHandle {
+    hint: String,
     coverage: Coverage,
     stop: Arc<Stop>,
     worker: JoinHandle<()>,
@@ -229,21 +265,26 @@ impl CurtainHandle {
         on_emergency: impl Fn() + Send + 'static,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::show_with_hint(
+            spec,
+            on_emergency,
+            cancelled,
+            "End the stream to dismiss the curtain.".into(),
+        )
+    }
+
+    pub fn show_with_hint(
+        spec: CurtainSpec,
+        on_emergency: impl Fn() + Send + 'static,
+        cancelled: impl Fn() -> bool,
+        hint: String,
+    ) -> Result<Self> {
         ensure!(
             spec.mode != PrivacyCurtainMode::Off,
             "privacy curtain is off"
         );
-        let poster = spec.poster.filter(|image| {
-            spec.mode == PrivacyCurtainMode::Poster
-                && image.width > 0
-                && image.height > 0
-                && image
-                    .width
-                    .checked_mul(image.height)
-                    .and_then(|n| n.checked_mul(4))
-                    .is_some_and(|n| n as usize == image.bgra.len())
-        });
-        Self::start(cancelled, on_emergency, move |ready, stop, cancel| {
+        let poster = poster(spec.mode, spec.poster, hint.clone());
+        let mut handle = Self::start(cancelled, on_emergency, move |ready, stop, cancel| {
             // A stalled handshake has no socket we can interrupt. Let retries
             // fail closed instead of accumulating blocked display threads.
             static SETUP: Mutex<()> = Mutex::new(());
@@ -256,13 +297,28 @@ impl CurtainHandle {
             if desktop::is_wayland() {
                 let connection = desktop::connect()?;
                 stop.attach(&connection)?;
-                wayland::run(connection, poster, ready, cancel)
+                wayland::run(connection, poster, ready, cancel, stop)
             } else {
                 let (connection, screen) = desktop::x11::connect()?;
                 stop.attach(connection.stream())?;
-                x11::run(connection, screen, poster, ready, cancel)
+                x11::run(connection, screen, poster, ready, cancel, stop)
             }
-        })
+        })?;
+        handle.hint = hint;
+        Ok(handle)
+    }
+
+    /// The display worker owns every surface. Wake it on the existing
+    /// dismissal socket and coalesce updates while it is painting.
+    pub fn repaint(&self, mode: PrivacyCurtainMode, image: Option<PosterBitmap>) {
+        use std::io::Write;
+        let mut slot = self.stop.paint.lock().unwrap();
+        if slot
+            .replace(poster(mode, image, self.hint.clone()))
+            .is_none()
+        {
+            let _ = (&self.stop.wake).write(&[1]);
+        }
     }
 
     fn start(
@@ -275,6 +331,7 @@ impl CurtainHandle {
         let (wake, cancel) = UnixStream::pair()?;
         let stop = Arc::new(Stop {
             wake,
+            paint: Mutex::default(),
             emergency: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             socket: Mutex::default(),
@@ -299,6 +356,7 @@ impl CurtainHandle {
                 }
             })?;
         let mut handle = Self {
+            hint: String::new(),
             coverage: Coverage::default(),
             stop,
             worker,
@@ -336,9 +394,28 @@ fn cancelled_connect_cannot_map_late_windows() {
     assert!(ended.recv_timeout(Duration::from_secs(1)).unwrap());
 }
 
+/// Draw the hint after the fitted image, including a dark backing behind
+/// the text when the chosen image fills the display.
+fn rows(
+    poster: &Poster,
+    width: u32,
+    height: u32,
+    mut put: impl FnMut(u32, &[u8]) -> Result<()>,
+) -> Result<()> {
+    if let Some(image) = &poster.image {
+        image_rows(image, width, height, &mut put)?;
+    }
+    let strip = butterpollo_session::privacy_curtain::hint_strip(&poster.hint, width, height);
+    let stride = width as usize * 4;
+    for (offset, row) in strip.rchunks_exact(stride).enumerate() {
+        put(height - 1 - offset as u32, row)?;
+    }
+    Ok(())
+}
+
 /// Scale a poster once per resize, retaining its aspect ratio. Stream rows
 /// to the display's backing store without allocating another full image.
-fn rows(
+fn image_rows(
     image: &PosterBitmap,
     width: u32,
     height: u32,

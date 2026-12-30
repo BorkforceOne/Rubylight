@@ -8,6 +8,9 @@
 //! `CurtainHandle::drop` joins the curtain thread whose emergency-dismiss callback also
 //! locks the mutex.
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) mod shortcut;
+
 use butterpollo_config::config::{Config, PrivacyCurtainMode};
 use butterpollo_session::privacy_curtain::{
     Coverage, CoverageAction, CoverageWatch, CurtainState, DesiredCurtain, Journal,
@@ -32,13 +35,23 @@ pub struct CurtainSnapshot {
     pub monitors_covered: u32,
     pub monitors_total: u32,
     pub coverage_complete: bool,
+    pub dismiss_shortcut: Option<&'static str>,
 }
+
+const FIRST_COVER: Duration = Duration::from_millis(900);
+const MISSING_COVER: &str = "Privacy curtain could not cover every physical monitor before streaming. Check the displays before reconnecting.";
+const INCOMPLETE: &str = "Privacy curtain incomplete. Someone at the PC may see the screen.";
 
 type Key = (PrivacyCurtainMode, Option<String>, Option<String>);
 
 trait Backend: Send + Sync {
+    fn poster(&self, raw: Option<&str>) -> Option<PosterBitmap> {
+        load_poster(raw)
+    }
+
     fn raise(
         &self,
+        _coordinator: &PrivacyCurtain,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
         _cancelled: &dyn Fn() -> bool,
@@ -48,8 +61,8 @@ trait Backend: Send + Sync {
 enum ActiveCurtain {
     Platform {
         handle: CurtainHandle,
-        #[cfg(target_os = "linux")]
-        _hotkey: Option<butterpollo_win_io::hotkey::Hotkey>,
+        #[cfg(not(target_os = "macos"))]
+        shortcut: shortcut::Binding,
     },
     #[cfg(test)]
     Fake(FakeCurtain),
@@ -72,6 +85,49 @@ impl Drop for FakeCurtain {
 }
 
 impl ActiveCurtain {
+    fn retarget(&self, _outputs: Option<String>) -> bool {
+        match self {
+            #[cfg(windows)]
+            Self::Platform { handle, .. } => {
+                handle.set_outputs(_outputs);
+                true
+            }
+            #[cfg(not(windows))]
+            Self::Platform { .. } => false,
+            #[cfg(test)]
+            Self::Fake(_) => true,
+        }
+    }
+
+    fn repaint(&self, _mode: PrivacyCurtainMode, _image: Option<PosterBitmap>) {
+        match self {
+            #[cfg(not(target_os = "macos"))]
+            Self::Platform { handle, .. } => handle.repaint(_mode, _image),
+            #[cfg(target_os = "macos")]
+            Self::Platform { .. } => {}
+            #[cfg(test)]
+            Self::Fake(_) => {}
+        }
+    }
+
+    fn needs_retry(&self) -> bool {
+        match self {
+            Self::Platform {
+                handle,
+                #[cfg(not(target_os = "macos"))]
+                shortcut,
+            } => {
+                #[cfg(not(target_os = "macos"))]
+                if shortcut.needs_retry() {
+                    return true;
+                }
+                handle.needs_retry()
+            }
+            #[cfg(test)]
+            Self::Fake(_) => false,
+        }
+    }
+
     fn coverage(&self) -> Coverage {
         match self {
             Self::Platform { handle, .. } => handle.coverage(),
@@ -89,35 +145,71 @@ struct PlatformBackend;
 impl Backend for PlatformBackend {
     fn raise(
         &self,
+        _coordinator: &PrivacyCurtain,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
         _cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<ActiveCurtain> {
-        let poster = if desired.mode == PrivacyCurtainMode::Poster {
-            load_poster(desired.image_path.as_deref())
-        } else {
-            None
-        };
         let spec = CurtainSpec {
-            mode: desired.mode,
+            mode: PrivacyCurtainMode::Blank,
             captured_output: desired.captured_output.clone(),
-            poster,
+            poster: None,
         };
         anyhow::ensure!(!_cancelled(), "privacy curtain cancelled");
         #[cfg(target_os = "macos")]
         let handle = CurtainHandle::show(spec, move || on_emergency())?;
         #[cfg(not(target_os = "macos"))]
-        let handle = CurtainHandle::show_until(spec, move || on_emergency(), _cancelled)?;
-        #[cfg(target_os = "linux")]
-        let hotkey = handle.dismiss_signal().and_then(|dismiss| {
-            butterpollo_win_io::hotkey::Hotkey::register(0x1b, 3, dismiss)
-                .inspect_err(|error| tracing::warn!(%error, "Ctrl+Alt+Esc unavailable. Dismiss the privacy curtain from the console"))
-                .ok()
-        });
+        let (handle, shortcut) =
+            _coordinator
+                .shortcuts
+                .curtain(on_emergency, |shared, press| {
+                    use shortcut::Registration;
+                    #[cfg(windows)]
+                    {
+                        let locale = _coordinator.lock().locale.clone();
+                        let hints = crate::couch_menu::curtain_hints(&locale);
+                        let handle = CurtainHandle::show_with_shortcut(
+                            spec,
+                            move || press(),
+                            _cancelled,
+                            shared,
+                            hints,
+                        )?;
+                        let (key, alive) = handle.shortcut();
+                        Ok((
+                            handle,
+                            key,
+                            key.filter(|_| !shared)
+                                .map(|_| Registration::new((), alive)),
+                        ))
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        use butterpollo_session::privacy_curtain::DismissKey;
+                        let mut owner = None;
+                        let key = DismissKey::choose(shared, |key| {
+                            let press = press.clone();
+                            let Ok(hotkey) = butterpollo_win_io::hotkey::Hotkey::register(
+                                0x1b,
+                                key.modifiers(),
+                                move || press(),
+                            ) else {
+                                return false;
+                            };
+                            let alive = hotkey.alive_flag();
+                            owner = Some(Registration::new(hotkey, alive));
+                            true
+                        });
+                        let locale = _coordinator.lock().locale.clone();
+                        let hint = DismissKey::hint(key, crate::couch_menu::curtain_hints(&locale));
+                        let handle = CurtainHandle::show_with_hint(spec, || {}, _cancelled, hint)?;
+                        Ok((handle, key, owner))
+                    }
+                })?;
         Ok(ActiveCurtain::Platform {
             handle,
-            #[cfg(target_os = "linux")]
-            _hotkey: hotkey,
+            #[cfg(not(target_os = "macos"))]
+            shortcut,
         })
     }
 }
@@ -195,6 +287,8 @@ struct Inner {
     /// Monotonic generation bumped on every handle replacement or emergency dismiss so a
     /// stale curtain thread callback can never clear a newer curtain's active state.
     generation: u64,
+    #[cfg(not(target_os = "macos"))]
+    locale: String,
 }
 
 /// Only the latest request matters. A pending task always samples the current
@@ -293,9 +387,13 @@ fn persist(inner: &Arc<Mutex<Inner>>, writer: &Arc<Worker>, profile_dir: &Path) 
 /// Host-owned coordinator for physical monitor privacy curtains across concurrent streams.
 pub struct PrivacyCurtain {
     inner: Arc<Mutex<Inner>>,
+    published: Arc<std::sync::Condvar>,
     reconcile: Arc<Worker>,
     writer: Arc<Worker>,
+    painter: Arc<Worker>,
     backend: Arc<dyn Backend>,
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) shortcuts: Arc<shortcut::Shortcuts>,
 }
 
 impl Default for PrivacyCurtain {
@@ -314,10 +412,16 @@ impl PrivacyCurtain {
                 active_key: None,
                 handle: None,
                 generation: 0,
+                #[cfg(not(target_os = "macos"))]
+                locale: String::new(),
             })),
+            published: Arc::default(),
             reconcile: Arc::default(),
             writer: Arc::default(),
+            painter: Arc::default(),
             backend,
+            #[cfg(not(target_os = "macos"))]
+            shortcuts: Arc::default(),
         }
     }
 
@@ -338,6 +442,82 @@ impl PrivacyCurtain {
         }
     }
 
+    /// NVHTTP can launch the game well before RTSP starts a video worker.
+    /// Hold the same guard through the handshake, including failure paths.
+    pub(crate) fn before_app(
+        &self,
+        h: &crate::state::Shared,
+        launch: &crate::state::Launch,
+        config: &Config,
+    ) -> anyhow::Result<()> {
+        if config.privacy_curtain_mode() == PrivacyCurtainMode::Off {
+            return Ok(());
+        }
+        let output = launch
+            .preparation
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.prepared().display.output());
+        let guard = self.begin_stream(launch.id.clone(), config, output, &h.directory);
+        let covered = guard.first_cover(
+            || h.stop.load(std::sync::atomic::Ordering::Acquire),
+            FIRST_COVER,
+        );
+        anyhow::ensure!(
+            !h.stop.load(std::sync::atomic::Ordering::Acquire),
+            "Host stopping"
+        );
+        if !covered {
+            anyhow::ensure!(!config.privacy_curtain_required(), "{MISSING_COVER}");
+            launch.warnings.set("privacy_curtain", INCOMPLETE);
+        }
+        *launch.curtain.lock().unwrap() = Some(Box::new(guard));
+        Ok(())
+    }
+
+    pub(crate) fn before_capture(
+        &self,
+        h: &crate::state::Shared,
+        session: &Arc<crate::state::Session>,
+        config: &Config,
+        output: String,
+    ) -> Option<StreamCurtainGuard> {
+        let launch = &session.launch;
+        let pending = launch.curtain.lock().unwrap().take();
+        let (guard, budget) = if let Some(pending) = pending {
+            let guard = *pending
+                .downcast::<StreamCurtainGuard>()
+                .expect("host curtain lease");
+            if self.lock().state.retarget(&launch.id, output) {
+                self.enqueue(&h.directory);
+            }
+            (guard, Duration::ZERO)
+        } else {
+            (
+                self.begin_stream(launch.id.clone(), config, Some(output), &h.directory),
+                FIRST_COVER,
+            )
+        };
+        let covered = guard.first_cover(
+            || session.stopping() || h.stop.load(std::sync::atomic::Ordering::Acquire),
+            budget,
+        );
+        if !covered && config.privacy_curtain_required() && self.lock().state.requested(&launch.id)
+        {
+            session.fail(MISSING_COVER);
+            return None;
+        }
+        if covered {
+            launch.warnings.clear("privacy_curtain");
+        }
+        let guard = guard.watch(session, config.privacy_curtain_required());
+        if !covered {
+            self.tick(h);
+        }
+        Some(guard)
+    }
+
     /// Register a stream with the privacy curtain coordinator and return an RAII guard that
     /// removes the stream and tears down the curtain automatically when dropped.
     pub fn begin_stream(
@@ -351,6 +531,10 @@ impl PrivacyCurtain {
         let image_path = config.get("privacy_curtain_image", "").to_owned();
         let desired = {
             let mut inner = self.lock();
+            #[cfg(not(target_os = "macos"))]
+            {
+                inner.locale = config.get("locale", "en").to_owned();
+            }
             inner
                 .state
                 .begin_stream(session_id.clone(), mode, image_path, captured_output)
@@ -420,6 +604,17 @@ impl PrivacyCurtain {
             monitors_covered,
             monitors_total: coverage.total,
             coverage_complete: active,
+            #[cfg(target_os = "macos")]
+            dismiss_shortcut: None,
+            #[cfg(not(target_os = "macos"))]
+            dismiss_shortcut: match &inner.handle {
+                Some(ActiveCurtain::Platform { handle, shortcut })
+                    if desired.active && !handle.needs_retry() =>
+                {
+                    shortcut.label()
+                }
+                _ => None,
+            },
         }
     }
 
@@ -510,10 +705,14 @@ impl PrivacyCurtain {
                 changes.push((session, action, hide));
             }
         }
-        let retry = up
-            && retry_at.is_none_or(|at| now >= at)
-            && (handle.is_none()
-                || matches!(handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry()));
+        // Release a locally dismissed listener on the reconcile worker.
+        // Its own callback cannot join the thread that delivered the key.
+        let retry = retry_at.is_none_or(|at| now >= at)
+            && if up {
+                handle.as_ref().is_none_or(ActiveCurtain::needs_retry)
+            } else {
+                handle.is_some()
+            };
         if retry {
             *retry_at = Some(now + Duration::from_secs(1));
         }
@@ -531,10 +730,7 @@ impl PrivacyCurtain {
                     }
                 }
                 CoverageAction::Warn => {
-                    s.launch.warnings.set(
-                        CODE,
-                        "Privacy curtain incomplete. Someone at the PC may see the screen.",
-                    );
+                    s.launch.warnings.set(CODE, INCOMPLETE);
                     crate::couch_menu::privacy_warning(h, &s);
                 }
                 CoverageAction::Clear => {
@@ -561,14 +757,41 @@ impl PrivacyCurtain {
     fn clone_handle(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
+            published: self.published.clone(),
             reconcile: Arc::clone(&self.reconcile),
             writer: Arc::clone(&self.writer),
+            painter: self.painter.clone(),
             backend: Arc::clone(&self.backend),
+            #[cfg(not(target_os = "macos"))]
+            shortcuts: self.shortcuts.clone(),
         }
     }
 
+    /// Only read a poster after the opaque windows are published. A delayed
+    /// decode cannot repaint a newer request or retain its windows.
+    fn paint(&self, key: Key, generation: u64) {
+        let inner = Arc::downgrade(&self.inner);
+        let backend = self.backend.clone();
+        self.painter.submit("curtain-paint", move || {
+            let image = (key.0 == PrivacyCurtainMode::Poster)
+                .then(|| backend.poster(key.1.as_deref()))
+                .flatten();
+            let Some(inner) = inner.upgrade() else { return };
+            let state = inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.generation == generation
+                && state
+                    .active_key
+                    .as_ref()
+                    .is_some_and(|active| active.0 == key.0 && active.1 == key.1)
+                && let Some(handle) = &state.handle
+            {
+                handle.repaint(key.0, image);
+            }
+        });
+    }
+
     fn apply_desired(&self, profile_dir: &Path) {
-        let (desired, key, raise_gen, old) = {
+        let (desired, key, raise_gen) = {
             let mut inner = self.lock();
             let latest = inner.state.desired();
             if !latest.active {
@@ -585,21 +808,26 @@ impl PrivacyCurtain {
                 latest.image_path.clone(),
                 latest.captured_output.clone(),
             );
-            if inner.active_key.as_ref() == Some(&latest_key)
-                && inner.handle.is_some()
-                && !matches!(&inner.handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry())
+            if let (Some(key), Some(handle)) = (&inner.active_key, &inner.handle)
+                && !handle.needs_retry()
+                && (key.2 == latest_key.2 || handle.retarget(latest_key.2.clone()))
             {
+                let repaint = key.0 != latest_key.0 || key.1 != latest_key.1;
+                let generation = inner.generation;
+                inner.active_key = Some(latest_key.clone());
+                drop(inner);
+                if repaint {
+                    self.paint(latest_key, generation);
+                }
+                persist(&self.inner, &self.writer, profile_dir);
                 return;
             }
+            // Linux and macOS need a new compositor connection/helper for
+            // different targets. Keep the old surfaces until the new ones map.
             inner.generation = inner.generation.wrapping_add(1);
             let raise_gen = inner.generation;
-            inner.active_key = None;
-            let old = inner.handle.take();
-            (latest, latest_key, raise_gen, old)
+            (latest, latest_key, raise_gen)
         };
-        // Drop previous window handle outside `self.inner` before spawning the replacement
-        // so the previous thread unregisters `Ctrl+Alt+Esc` before the new one registers it.
-        drop(old);
 
         let inner_weak = Arc::downgrade(&self.inner);
         let dismiss_dir = profile_dir.to_path_buf();
@@ -613,13 +841,19 @@ impl PrivacyCurtain {
                 let _ = inner.state.emergency_dismiss();
                 inner.generation = inner.generation.wrapping_add(1);
                 inner.active_key = None;
+                // The MCP thread may own this key. Signal without joining
+                // either listener from inside its own callback.
+                #[cfg(not(target_os = "macos"))]
+                if let Some(ActiveCurtain::Platform { handle, .. }) = &inner.handle {
+                    handle.signal_stop();
+                }
                 // Do not take/drop handle here — we are executing on the curtain thread itself.
                 drop(inner);
                 persist(&inner_arc, &writer, &dismiss_dir);
             }
         });
 
-        match self.backend.raise(&desired, on_emergency, &|| {
+        match self.backend.raise(self, &desired, on_emergency, &|| {
             self.lock().generation != raise_gen
         }) {
             Ok(handle) => {
@@ -632,9 +866,14 @@ impl PrivacyCurtain {
                     latest.captured_output.clone(),
                 );
                 if inner.generation == raise_gen && latest.active && latest_key == key {
-                    inner.active_key = Some(key);
-                    inner.handle = Some(handle);
+                    inner.active_key = Some(key.clone());
+                    let previous = inner.handle.replace(handle);
+                    self.published.notify_all();
                     drop(inner);
+                    drop(previous);
+                    if key.0 == PrivacyCurtainMode::Poster {
+                        self.paint(key, raise_gen);
+                    }
                     tracing::info!(
                         mode = ?desired.mode,
                         monitors_covered = covered,
@@ -662,6 +901,38 @@ pub struct StreamCurtainGuard {
 }
 
 impl StreamCurtainGuard {
+    /// Allow a 500 ms Windows desktop verification tick, without spending a full
+    /// second of the client's startup budget. Off peers never wait here.
+    fn first_cover(&self, cancelled: impl Fn() -> bool, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        loop {
+            let state = self.coordinator.lock();
+            if !state.state.requested(&self.session_id) {
+                return true;
+            }
+            if state.state.raised()
+                && state
+                    .handle
+                    .as_ref()
+                    .is_some_and(|h| h.coverage().complete())
+            {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || cancelled() {
+                return false;
+            }
+            // Wake immediately on publication. Recheck cancellation and any
+            // in-place repairs even when a worker has already published.
+            drop(
+                self.coordinator
+                    .published
+                    .wait_timeout(state, left.min(Duration::from_millis(40)))
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+        }
+    }
+
     pub(crate) fn watch(self, session: &Arc<crate::state::Session>, required: bool) -> Self {
         self.coordinator.lock().leases.insert(
             self.session_id.clone(),
@@ -698,6 +969,7 @@ mod tests {
     impl Backend for FakeBackend {
         fn raise(
             &self,
+            _coordinator: &PrivacyCurtain,
             _desired: &DesiredCurtain,
             on_emergency: Arc<dyn Fn() + Send + Sync>,
             _cancelled: &dyn Fn() -> bool,
@@ -812,19 +1084,23 @@ mod tests {
             read: Mutex<mpsc::Receiver<()>>,
         }
         impl Backend for SlowPoster {
+            fn poster(&self, _: Option<&str>) -> Option<PosterBitmap> {
+                self.entered.send(()).unwrap();
+                self.read
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                None
+            }
+
             fn raise(
                 &self,
-                desired: &DesiredCurtain,
+                _: &PrivacyCurtain,
+                _: &DesiredCurtain,
                 _: Arc<dyn Fn() + Send + Sync>,
                 _: &dyn Fn() -> bool,
             ) -> anyhow::Result<ActiveCurtain> {
-                if desired.mode == PrivacyCurtainMode::Poster {
-                    self.entered.send(())?;
-                    self.read
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(5))?;
-                }
                 Ok(ActiveCurtain::Fake(FakeCurtain {
                     monitors: 1,
                     total: 1,
@@ -842,6 +1118,8 @@ mod tests {
         let config = Config::parse("privacy_curtain_mode = poster\n").unwrap();
         let lease = curtain.begin_stream("s".into(), &config, None, dir.path());
         reading.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(lease.first_cover(|| false, Duration::ZERO));
+        assert!(curtain.snapshot(true).active);
         off_peer_joins_and_leaves(&curtain, dir.path());
 
         let (writing, started) = mpsc::channel();
@@ -885,6 +1163,104 @@ mod tests {
             (!cfg!(target_os = "macos")).then_some(PrivacyCurtainMode::Blank)
         );
         assert!(curtain.snapshot(true).active);
+    }
+
+    #[test]
+    fn application_waits_for_black_and_a_second_output_never_lifts_it() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Role;
+        use std::sync::mpsc;
+        let f = Fixture::new();
+        let s = f.session(f.client(0), Role::Stream);
+        let config =
+            Config::parse("privacy_curtain_mode = poster\nprivacy_curtain_required = true\n")
+                .unwrap();
+        let backend = Arc::new(FakeBackend {
+            raises: AtomicUsize::new(0),
+            monitors: 1,
+            last_emergency: Mutex::new(None),
+        });
+        let curtain = PrivacyCurtain::with_backend(backend.clone());
+        let (resume, wait) = mpsc::channel();
+        curtain.reconcile.submit("held-cover", move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+        });
+        std::thread::scope(|scope| {
+            let (launch, launched) = mpsc::channel();
+            let c = &curtain;
+            let host = &f.host;
+            let session = &s;
+            let cfg = &config;
+            scope.spawn(move || {
+                c.before_app(host, &session.launch, cfg).unwrap();
+                launch.send(c.snapshot(true).coverage_complete).unwrap();
+            });
+            assert!(launched.recv_timeout(Duration::from_millis(40)).is_err());
+            resume.send(()).unwrap();
+            assert!(launched.recv_timeout(Duration::from_secs(1)).unwrap());
+        });
+        let guard = curtain
+            .before_capture(&f.host, &s, &config, "A".into())
+            .unwrap();
+        settled(&curtain);
+        let dropped = Arc::new(AtomicUsize::new(0));
+        if let Some(ActiveCurtain::Fake(fake)) = curtain.lock().handle.as_mut() {
+            let dropped = dropped.clone();
+            fake.on_drop = Some(Box::new(move || {
+                dropped.fetch_add(1, Ordering::SeqCst);
+            }));
+        }
+        let peer = curtain.begin_stream(
+            "off".into(),
+            &Config::default(),
+            Some("B".into()),
+            &f.host.directory,
+        );
+        settled(&curtain);
+        assert!(curtain.snapshot(true).coverage_complete);
+        drop(peer);
+        settled(&curtain);
+        assert_eq!(backend.raises.load(Ordering::SeqCst), 1);
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        drop(guard);
+        settled(&curtain);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn incomplete_start_warns_or_rejects_before_app_launch() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Role;
+        let f = Fixture::new();
+        let curtain = PrivacyCurtain::with_backend(Arc::new(FakeBackend {
+            raises: AtomicUsize::new(0),
+            monitors: 0,
+            last_emergency: Mutex::new(None),
+        }));
+        for required in [false, true] {
+            let s = f.session(f.client(0), Role::Stream);
+            let config = Config::parse(&format!(
+                "privacy_curtain_mode = blank\nprivacy_curtain_required = {required}\n"
+            ))
+            .unwrap();
+            let result = curtain.before_app(&f.host, &s.launch, &config);
+            if required {
+                assert!(result.unwrap_err().to_string().contains("Privacy curtain"));
+                assert!(s.launch.curtain.lock().unwrap().is_none());
+            } else {
+                result.unwrap();
+                assert!(
+                    s.launch
+                        .warnings
+                        .snapshot()
+                        .iter()
+                        .any(|w| w.code == "privacy_curtain")
+                );
+            }
+            drop(s);
+            settled(&curtain);
+            assert!(!curtain.snapshot(true).active);
+        }
     }
 
     #[test]
@@ -1016,6 +1392,7 @@ mod tests {
         impl Backend for SerializingBackend {
             fn raise(
                 &self,
+                _coordinator: &PrivacyCurtain,
                 _desired: &DesiredCurtain,
                 on_emergency: Arc<dyn Fn() + Send + Sync>,
                 _cancelled: &dyn Fn() -> bool,

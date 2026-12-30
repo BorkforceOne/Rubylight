@@ -1,6 +1,6 @@
 //! One non-interactive layer surface per selected output. The compositor
 //! keeps a static buffer until a resize. There is no per-frame work.
-use super::{PosterBitmap, Ready, desktop, rows};
+use super::{Poster, Ready, desktop, rows};
 use anyhow::{Context, Result, ensure};
 use desktop::wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
@@ -33,7 +33,7 @@ struct Cover {
 }
 struct State {
     shm: WlShm,
-    poster: Option<PosterBitmap>,
+    poster: Option<Poster>,
     outputs: Vec<(WlOutput, String, u32)>,
     covers: Vec<Cover>,
     closed: bool,
@@ -120,7 +120,7 @@ fn buffer(
     q: &QueueHandle<State>,
     width: u32,
     height: u32,
-    poster: Option<&PosterBitmap>,
+    poster: Option<&Poster>,
 ) -> Result<WlBuffer> {
     ensure!(
         (1..=16384).contains(&width) && (1..=16384).contains(&height),
@@ -178,9 +178,10 @@ delegate_noop!(State: ignore ZwlrLayerShellV1);
 
 pub(super) fn run(
     connection: Connection,
-    poster: Option<PosterBitmap>,
+    poster: Option<Poster>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
+    stop: &super::Stop,
 ) -> Result<()> {
     let (globals, mut events) = registry_queue_init::<State>(&connection)?;
     let q = events.handle();
@@ -263,10 +264,23 @@ pub(super) fn run(
             break;
         }
         if let Some(read) = events.prepare_read() {
-            if !super::wait(&connection, cancel)? {
-                return Ok(());
+            match super::wait(&connection, cancel, stop)? {
+                super::Event::Stop => return Ok(()),
+                super::Event::Display => {
+                    read.read()?;
+                }
+                super::Event::Paint(poster) => {
+                    drop(read);
+                    state.poster = poster;
+                    for cover in &state.covers {
+                        let (width, height) = cover.size;
+                        let next = buffer(&state.shm, &q, width, height, state.poster.as_ref())?;
+                        cover.surface.attach(Some(&next), 0, 0);
+                        cover.surface.damage(0, 0, width as i32, height as i32);
+                        cover.surface.commit();
+                    }
+                }
             }
-            read.read()?;
         }
     }
     match state.failure {

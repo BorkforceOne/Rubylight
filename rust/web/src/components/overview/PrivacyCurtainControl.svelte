@@ -96,6 +96,15 @@
       {:else if shown.emergency_dismissed}
         <span class="curtain-meta">Dismissed</span>
       {/if}
+      {#if shown.mode !== 'off' && shown.dismiss_shortcut !== undefined}
+        <span class="curtain-meta">
+          {#if shown.dismiss_shortcut}
+            Dismiss curtain <kbd>{shown.dismiss_shortcut}</kbd>
+          {:else}
+            End the stream to dismiss the curtain.
+          {/if}
+        </span>
+      {/if}
     </span>
     <div class="curtain-pills">
       <div class="curtain-modes">

@@ -1461,7 +1461,9 @@
     "curtain_blank": "Noir",
     "curtain_poster": "Affiche",
     "curtain_warning": "Masquage incomplet. L’écran du PC peut être visible.",
-    "curtain_unknown": "Masquage non confirmé"
+    "curtain_unknown": "Masquage non confirmé",
+    "curtain_dismiss": "Retirer le rideau",
+    "curtain_end": "Terminez la diffusion pour retirer le rideau."
   },
   "support": {
     "bundle_desc": "Le paquet d’assistance contient les journaux et diagnostics de l’hôte pour le dépannage ; les adresses, les noms d’utilisateurs et d’appareils et les titres de jeux y sont remplacés par des marqueurs.",

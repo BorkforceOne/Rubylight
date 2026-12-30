@@ -387,6 +387,7 @@ pub fn build_launch(
             .and_then(|mode| mode.rsplit('x').next())
             .and_then(|rate| parse_launch_mode_rate(rate).ok())
             .map_or(0, |rate| rate.0),
+        curtain: Default::default(),
         audio_preparation: Default::default(),
         // A guest's id, PC-owned guest room options and whom a device came back for are the host's
         // to set, never the client's.
@@ -779,10 +780,6 @@ pub(super) fn prepare_launch_app(
     if resume && launch.role == Role::Stream && h.current_app.lock().unwrap().is_none() {
         bail!(NOTHING_TO_RESUME);
     }
-    // A stream of a paused game runs it again before its capture starts.
-    if launch.role == Role::Stream {
-        crate::quick_suspend::resume_for(h, "a stream of the game starts");
-    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {
         return fixture.prepare_app(h, app, launch);
@@ -796,6 +793,13 @@ pub(super) fn prepare_launch_app(
         let config = timed("app configuration", || {
             crate::stream::effective_config(h, launch)
         })?;
+        timed("privacy curtain", || {
+            h.privacy_curtain.before_app(h, launch, &config)
+        })?;
+        // A stream of a paused game runs it again before its capture starts.
+        if launch.role == Role::Stream {
+            crate::quick_suspend::resume_for(h, "a stream of the game starts");
+        }
         background = butterpollo_session::background::enabled(&config);
         steam_big_picture = config.steam_big_picture() && !crate::gamescope::held(launch);
         steam_account = config.get("steam_account", "").to_owned();

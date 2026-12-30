@@ -1,5 +1,5 @@
 //! Input-transparent X11 covers with a server-side backing pixmap.
-use super::{PosterBitmap, Ready, desktop, rows};
+use super::{Poster, Ready, desktop, rows};
 use anyhow::{Result, ensure};
 use desktop::x11rb::{
     connection::Connection,
@@ -18,9 +18,10 @@ use desktop::x11rb::{
 pub(super) fn run(
     connection: RustConnection,
     screen: usize,
-    poster: Option<PosterBitmap>,
+    poster: Option<Poster>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
+    stop: &super::Stop,
 ) -> Result<()> {
     let c = &connection;
     let screen = &c.setup().roots[screen];
@@ -34,6 +35,43 @@ pub(super) fn run(
     let outputs = desktop::x11::read(c, root)?;
     let names = outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>();
     let targets = ready.plan(&names)?;
+    let paint = |backing, gc, w, h, poster: Option<&Poster>| -> Result<()> {
+        c.poly_fill_rectangle(
+            backing,
+            gc,
+            &[Rectangle {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            }],
+        )?;
+        if let Some(image) = poster
+            && matches!(depth, 24 | 32)
+            && c.setup()
+                .pixmap_formats
+                .iter()
+                .any(|f| f.depth == depth && f.bits_per_pixel == 32)
+        {
+            rows(image, w.into(), h.into(), |y, row| {
+                c.put_image(
+                    ImageFormat::Z_PIXMAP,
+                    backing,
+                    gc,
+                    w,
+                    1,
+                    0,
+                    y as i16,
+                    0,
+                    depth,
+                    row,
+                )?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    };
+    let mut surfaces = Vec::new();
     for target in targets {
         ensure!(
             outputs.iter().any(|o| o.name == target.display_name
@@ -61,39 +99,7 @@ pub(super) fn run(
             &CreateGCAux::new().foreground(screen.black_pixel),
         )?
         .check()?;
-        c.poly_fill_rectangle(
-            backing,
-            gc,
-            &[Rectangle {
-                x: 0,
-                y: 0,
-                width: w,
-                height: h,
-            }],
-        )?;
-        if let Some(image) = &poster
-            && matches!(depth, 24 | 32)
-            && c.setup()
-                .pixmap_formats
-                .iter()
-                .any(|f| f.depth == depth && f.bits_per_pixel == 32)
-        {
-            rows(image, target.width, target.height, |y, row| {
-                c.put_image(
-                    ImageFormat::Z_PIXMAP,
-                    backing,
-                    gc,
-                    w,
-                    1,
-                    0,
-                    y as i16,
-                    0,
-                    depth,
-                    row,
-                )?;
-                Ok(())
-            })?;
-        }
+        surfaces.push((window, backing, gc, w, h));
         let attributes = CreateWindowAux::new()
             .override_redirect(1)
             .background_pixmap(backing)
@@ -122,8 +128,7 @@ pub(super) fn run(
             &[],
         )?
         .check()?;
-        c.free_gc(gc)?;
-        c.free_pixmap(backing)?;
+        paint(backing, gc, w, h, poster.as_ref())?;
         c.map_window(window)?.check()?;
         let rect = c.get_geometry(window)?.reply()?;
         anyhow::ensure!(
@@ -144,8 +149,16 @@ pub(super) fn run(
             if ready.sender.is_some() {
                 ready.mapped()?;
             }
-            if !super::wait(c.stream(), cancel)? {
-                return Ok(());
+            match super::wait(c.stream(), cancel, stop)? {
+                super::Event::Stop => return Ok(()),
+                super::Event::Display => {}
+                super::Event::Paint(poster) => {
+                    for &(window, backing, gc, w, h) in &surfaces {
+                        paint(backing, gc, w, h, poster.as_ref())?;
+                        c.clear_area(false, window, 0, 0, w, h)?;
+                    }
+                    c.flush()?;
+                }
             }
             continue;
         };

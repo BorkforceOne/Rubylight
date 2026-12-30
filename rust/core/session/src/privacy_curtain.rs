@@ -8,11 +8,79 @@
 
 use crate::state::{atomic_write, remove_if_there};
 pub use butterpollo_config::config::PrivacyCurtainMode;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
 };
+
+/// The two physical emergency chords tried in order on the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DismissKey {
+    Primary,
+    Alternate,
+}
+
+impl DismissKey {
+    pub fn choose(shared: bool, mut register: impl FnMut(Self) -> bool) -> Option<Self> {
+        if shared || register(Self::Primary) {
+            Some(Self::Primary)
+        } else {
+            register(Self::Alternate).then_some(Self::Alternate)
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Primary => "Ctrl+Alt+Esc",
+            Self::Alternate => "Ctrl+Alt+Shift+Esc",
+        }
+    }
+
+    pub fn hint(key: Option<Self>, (dismiss, end): (String, String)) -> String {
+        match key {
+            Some(key) => format!("{dismiss}   {}", key.label()),
+            None => end,
+        }
+    }
+
+    pub fn modifiers(self) -> u32 {
+        match self {
+            Self::Primary => 3,
+            Self::Alternate => 7,
+        }
+    }
+}
+
+/// Bottom strip for X11 and Wayland pixel buffers. The compositor owns
+/// the image after setup, so this is drawn only when the surface is sized.
+pub fn hint_strip(text: &str, width: u32, height: u32) -> Vec<u8> {
+    use butterpollo_input_policy::couch_menu::font::{Type, Weight};
+    let px = (height as f32 / 54.).clamp(16., 40.);
+    let rows = height.min((px * 2.4) as u32);
+    let font = Type::new(Weight::Semibold, px);
+    let text = font.fit(text, width.saturating_sub(12) as f32);
+    let mut buffer = vec![0; width as usize * rows as usize * 4];
+    let x = (width as f32 - font.width(&text)) / 2.;
+    font.draw(&text, [x, (rows as f32 + px * 0.7) / 2.], |x, y, alpha| {
+        if (x as u32) < width && (y as u32) < rows {
+            let at = (y as usize * width as usize + x as usize) * 4;
+            buffer[at..at + 3].fill((alpha * 255.) as u8);
+        }
+    });
+    buffer
+}
+
+#[test]
+fn poster_hint_names_only_the_registered_key() {
+    let labels = || ("Dismiss curtain".to_owned(), "End the stream".to_owned());
+    assert_eq!(DismissKey::hint(None, labels()), "End the stream");
+    let text = DismissKey::hint(Some(DismissKey::Alternate), labels());
+    assert_eq!(text, "Dismiss curtain   Ctrl+Alt+Shift+Esc");
+    let strip = hint_strip(&text, 1920, 1080);
+    assert!(strip.contains(&255) && strip.contains(&0));
+}
 
 /// Maximum poster image file size accepted (32 MiB).
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -428,6 +496,18 @@ impl CurtainState {
             self.override_mode = None;
         }
         self.desired()
+    }
+
+    /// RTSP can negotiate a different output after the game is launched.
+    /// Keep a device's explicit override and the local dismissal latch.
+    pub fn retarget(&mut self, session_id: &str, output: String) -> bool {
+        if let Some(stream) = self.sessions.get_mut(session_id)
+            && stream.captured_output.as_ref() != Some(&output)
+        {
+            stream.captured_output = Some(output);
+            return self.raised();
+        }
+        false
     }
 
     pub fn end_stream(&mut self, session_id: &str) -> DesiredCurtain {
