@@ -370,8 +370,9 @@ and MediaCodecVulkanHelper.java in the same Java package) and joemossjr16's Pyro
 path (jni/pyrowave-renderer/pyrowave_hdr_timing.cpp). These changes retain GPL-3.0.
 
 2026-12-30 — Nightjar updated keyframe requests during decoder stalls, bounded future
-surface timestamps and reported them during recovery in binding/video/MediaCodecRecovery.java,
-MediaCodecFramePresenter.java and MediaCodecOverlayReport.java (Moonlight Android,
+surface timestamps by refresh rate and decoder progress, and recorded the actual handoff in
+binding/video/MediaCodecRecovery.java, MediaCodecFramePresenter.java, MediaCodecVsyncPacer.java
+and MediaCodecOverlayReport.java (Moonlight Android,
 Cameron Gutman and contributors, GPL-3.0).
 
 Nightjar reprojection changes, 2026-12-28
