@@ -57,7 +57,11 @@ pub fn child_check(config: &Config) -> Result<Option<impl Drop>> {
     let amd = !software(config)
         && crate::capture::stream_gpu_vendor(config)
             .is_some_and(butterpollo_media_policy::encoder_gpu::is_amd);
-    amd::enter(if amd { "amf" } else { "" }, true)
+    if !amd {
+        return Ok(None);
+    }
+    let node = crate::capture::stream_node(config)?;
+    amd::enter("amf", node.to_str(), true)
 }
 
 /// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.
@@ -159,8 +163,8 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
     crate::device_loss::DeviceLost::check()?;
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
-    let _launch = amd::enter(backend, false)?;
     let node = device.render_node()?;
+    let _launch = amd::enter(backend, Some(node), false)?;
     if backend == "nvenc" {
         native::prepare_nvenc(Some(node))?;
         Ok(None)
@@ -214,7 +218,7 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
-    let mut launch = amd::enter(backend, false)?;
+    let mut launch = amd::enter(backend, settings.device.as_deref(), false)?;
     if let Some(launch) = &mut launch {
         launch.record("import", &settings)?;
     }
@@ -347,7 +351,7 @@ fn open(
     } else {
         Ok(())
     };
-    let mut lease = amd::enter(backend, image.is_none())?;
+    let mut lease = amd::enter(backend, settings.device.as_deref(), image.is_none())?;
     if let Some(lease) = &mut lease {
         lease.record(if image.is_none() { "check" } else { "stream" }, &settings)?;
     }
@@ -435,7 +439,10 @@ fn open(
         overlay: None,
         metadata: device.hdr_metadata(),
         worker: Worker::start(
-            amd::Active { encoder, lease },
+            amd::Active {
+                encoder,
+                lease: lease.map(Arc::new),
+            },
             settings,
             stream.clone(),
             on_gpu,
@@ -815,9 +822,16 @@ impl Encoder {
             "the encoder does not answer"
         );
     }
+    pub fn pause_amd(&self) {
+        if let Some(amd) = self.worker.amd() {
+            amd.pause();
+        }
+    }
     pub fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {
         if self.backend == "software" {
             None
+        } else if self.worker.amd().is_some_and(amd::Lease::paused) {
+            Some(crate::device_loss::DeviceLost::AMD_TIMEOUT)
         } else {
             crate::device_loss::DeviceLost::latched()
         }

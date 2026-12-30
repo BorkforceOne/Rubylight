@@ -80,12 +80,12 @@ pub(super) struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     patience: Duration,
-    hardware: bool,
+    amd: Option<Arc<super::amd::Lease>>,
     on_gpu: bool,
 }
 impl Worker {
     pub fn start(
-        active: super::amd::Active<'static, native::Encoder>,
+        active: super::amd::Active<native::Encoder>,
         settings: native::Settings,
         stream: Negotiated,
         on_gpu: bool,
@@ -99,7 +99,7 @@ impl Worker {
             .and_then(|lease| lease.recording.clone());
         let shared = Arc::new(shared);
         let state = shared.clone();
-        let hardware = settings.backend != native::Backend::Software;
+        let amd = active.lease.clone();
         let thread = std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
@@ -156,11 +156,11 @@ impl Worker {
                     state.drawing.store(false, Ordering::Release);
                     let result = drawn.and_then(|()| {
                         if let Some(record) = &state.recording {
-                            record.submitted(job.submitted);
+                            record.submitted(Instant::now());
                         }
                         let result = encoding.run(job, lost, &state, &mut finished);
                         if let Some(record) = &state.recording {
-                            record.finished(native::hardware_stopped());
+                            record.finished(result.is_err() && native::hardware_stopped());
                         }
                         result
                     });
@@ -208,7 +208,7 @@ impl Worker {
             shared,
             thread: Some(thread),
             patience: PATIENCE,
-            hardware,
+            amd,
             on_gpu,
         })
     }
@@ -247,6 +247,9 @@ impl Worker {
     pub fn backlog(&self) -> usize {
         self.shared.backlog.load(Ordering::Acquire)
     }
+    pub fn amd(&self) -> Option<&super::amd::Lease> {
+        self.amd.as_deref()
+    }
     pub fn drawing(&self) -> bool {
         self.shared.drawing.load(Ordering::Acquire)
     }
@@ -273,6 +276,9 @@ impl Worker {
         Ok(frames)
     }
     pub fn take_into(&self, frames: &mut Vec<Encoded>) -> Result<()> {
+        if self.amd().is_some_and(super::amd::Lease::paused) {
+            return Err(crate::device_loss::DeviceLost::AMD_TIMEOUT.into());
+        }
         if let Some(record) = &self.shared.recording {
             record.heartbeat(Instant::now());
         }
@@ -298,14 +304,21 @@ impl Worker {
             }
         }
         let timer = crate::timing::Timer::new()?;
-        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let mut last = Instant::now();
+        let mut until = last + Duration::from_secs(10);
         while self.backlog() > 0 {
-            if let Some(record) = &self.shared.recording {
-                record.heartbeat(Instant::now());
+            let at = Instant::now();
+            if at.duration_since(last) > Duration::from_millis(500) {
+                until = at + Duration::from_secs(10);
             }
-            if Instant::now() >= until {
-                if self.hardware {
-                    return Err(crate::device_loss::DeviceLost::latch().into());
+            last = at;
+            if let Some(record) = &self.shared.recording {
+                record.heartbeat(at);
+            }
+            if at >= until {
+                if let Some(amd) = &self.amd {
+                    amd.pause();
+                    return Err(crate::device_loss::DeviceLost::AMD_TIMEOUT.into());
                 }
                 anyhow::bail!("the encoder does not answer");
             }
@@ -339,6 +352,9 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(amd) = &self.amd {
+            amd.closing();
+        }
         let mut input = lock(&self.shared.input);
         input.stop = true;
         input.jobs.clear();
@@ -348,10 +364,8 @@ impl Drop for Worker {
             return;
         };
         if !join_within(thread, self.patience) {
-            // The short hand-off used when leaving a desktop is not a hang.
-            if self.hardware && self.patience == PATIENCE {
-                tracing::error!("{}", crate::device_loss::DeviceLost::latch());
-            }
+            // Closing a cold encoder or leaving a desktop does not prove a
+            // hang. Its lease still prevents another open until it closes.
             tracing::warn!("the graphics driver does not answer; its encoder is left behind");
         }
     }
@@ -453,7 +467,7 @@ struct Encoding {
     size: (u32, u32),
     focus: Option<Box<focus::Map>>,
     wave: Option<Box<Wave>>,
-    active: super::amd::Active<'static, native::Encoder>,
+    active: super::amd::Active<native::Encoder>,
     /// The compositor may recycle its DMA-BUF when the last Picture goes away.
     /// Keep it alive across the asynchronous Vulkan read until NVENC returns output.
     pending: Option<(Stamp, Arc<Picture>)>,
@@ -966,7 +980,7 @@ mod tests {
             shared: Arc::new(Shared::new(true).unwrap()),
             thread: None,
             patience: PATIENCE,
-            hardware: false,
+            amd: None,
             on_gpu: true,
         }
     }

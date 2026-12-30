@@ -227,28 +227,40 @@ fn open(profile: &Path) -> Result<Journal> {
 }
 
 /// Read the previous host's note before any startup checks or launches.
-pub fn initialize(directory: &Path) -> bool {
+pub fn initialize(directory: &Path, show: impl Fn(&'static str) + Send + Sync + 'static) {
+    let _ = NOTIFY.set(Box::new(show));
     match open(directory) {
-        Ok(journal) => HOST.get_or_init(|| journal).paused(),
-        Err(error) => {
-            tracing::error!(%error, "could not read AMD video recovery notes");
-            false
+        Ok(journal) => {
+            let _ = HOST.set(journal);
         }
+        Err(error) => tracing::warn!(%error, "AMD video continues without recovery notes"),
     }
 }
 
-pub(crate) fn paused() -> bool {
-    HOST.get().is_some_and(Journal::paused)
+pub(crate) fn reason(node: &str) -> Option<&'static str> {
+    if super::amd::paused(node) {
+        Some(messages::STOPPED)
+    } else {
+        HOST.get()?.reason(node)
+    }
 }
 
-/// This does not revoke a native failure latch in the running process.
-pub fn retry() -> Option<bool> {
-    HOST.get()?
-        .retry()
-        .map_err(|error| {
-            tracing::error!(%error, "could not clear the interrupted AMD encoder");
-        })
-        .ok()
+/// Do not open an adapter just to answer whether it is paused.
+pub fn selected(config: &butterpollo_config::config::Config) -> Option<&'static str> {
+    if super::software(config)
+        || !super::amd::any_paused() && !HOST.get().is_some_and(Journal::paused)
+    {
+        return None;
+    }
+    let node = crate::capture::stream_node(config).ok()?;
+    reason(node.to_str()?)
+}
+
+/// Retry requires every paused worker to have actually exited. The
+/// process-wide native EIO latch still requires a host restart.
+pub fn retry() -> Result<bool> {
+    let resumed = super::amd::retry()?;
+    Ok(HOST.get().map(Journal::retry).transpose()?.unwrap_or(false) || resumed)
 }
 
 pub(super) fn begin(

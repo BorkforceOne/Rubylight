@@ -5,13 +5,15 @@
 pub struct DeviceLost(pub i32);
 
 impl DeviceLost {
+    /// Set only by our AMD stall watch, independent of a native EIO.
+    pub const AMD_TIMEOUT: Self = Self(libc::ETIMEDOUT);
     /// An encoder I/O error can mean a video-ring reset. Never open another
     /// context on the affected process, unlike a disconnected render node.
     pub fn fatal(self) -> bool {
-        self.0 == libc::EIO
+        self.0 == libc::EIO || self == Self::AMD_TIMEOUT
     }
     pub fn fatal_latched() -> bool {
-        rubylight_linux_encode::hardware_stopped() || crate::encoder::interrupted::paused()
+        rubylight_linux_encode::hardware_stopped()
     }
     pub fn latched() -> Option<Self> {
         Self::fatal_latched().then_some(Self(libc::EIO))
@@ -53,6 +55,9 @@ impl DeviceLost {
 }
 impl std::fmt::Display for DeviceLost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if *self == Self::AMD_TIMEOUT {
+            return f.write_str(crate::encoder::interrupted::messages::STOPPED);
+        }
         if self.fatal() {
             return f.write_str(
                 "The graphics driver failed. GPU work stopped until the host restarts.",

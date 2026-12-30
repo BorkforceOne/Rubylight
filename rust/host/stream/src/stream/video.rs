@@ -373,9 +373,11 @@ pub(super) trait EncoderOutput {
     /// A Linux driver can abort the process on a video ring reset. Never
     /// start another hardware encoder beside one that has stopped answering.
     #[cfg(target_os = "linux")]
-    fn stop_on_timeout(&self) -> Option<fn()> {
-        None
+    fn amd_video(&self) -> bool {
+        false
     }
+    #[cfg(target_os = "linux")]
+    fn stop_on_timeout(&self) {}
     fn input_pending(&self) -> bool {
         false
     }
@@ -420,10 +422,12 @@ impl EncoderOutput for Encoder {
         self.log_stall();
     }
     #[cfg(target_os = "linux")]
-    fn stop_on_timeout(&self) -> Option<fn()> {
-        (self.backend() != "software").then_some(|| {
-            DeviceLost::latch();
-        })
+    fn amd_video(&self) -> bool {
+        self.backend() == "amf"
+    }
+    #[cfg(target_os = "linux")]
+    fn stop_on_timeout(&self) {
+        self.pause_amd();
     }
     fn input_pending(&self) -> bool {
         self.input_pending()
@@ -473,6 +477,8 @@ pub(super) struct EncoderRecovery {
     /// and fails again has two epochs even though `failing` never cleared.
     pub(super) failure_epoch: u64,
     pub(super) full_backlog: Option<encoder_backlog::StallTimer>,
+    #[cfg(target_os = "linux")]
+    pub(super) last_amd_poll: Option<Instant>,
     pub(super) recreations: u32,
     /// Encoding failed again before a picture came out: the next encoder waits its turn.
     pub(super) failed_again: bool,
@@ -784,6 +790,17 @@ impl EncoderRecovery {
             return Ok(None);
         };
         let at = now();
+        // A process pause says nothing about an encoder. Count only
+        // continuous polling, even across a suspend or debugger stop.
+        #[cfg(target_os = "linux")]
+        if active.amd_video()
+            && self
+                .last_amd_poll
+                .replace(at)
+                .is_some_and(|last| at.saturating_duration_since(last) > Duration::from_millis(500))
+        {
+            timer = encoder_backlog::StallTimer::new(at);
+        }
         // A removed device can never complete its conversion. Keep its
         // recovery ahead of any allowance for waiting on that fence.
         if timer.elapsed(at)
@@ -797,7 +814,7 @@ impl EncoderRecovery {
         }
         if timer.expired(at, self.recreations, || active.input_pending()) {
             #[cfg(target_os = "linux")]
-            if let Some(stop) = active.stop_on_timeout() {
+            if active.amd_video() {
                 // A cold shader can exceed the first recovery interval. Give
                 // the same encoder the full existing allowance, once.
                 if timer.elapsed(at)
@@ -806,9 +823,9 @@ impl EncoderRecovery {
                     self.full_backlog = Some(timer);
                     return Ok(Some(output));
                 }
-                stop();
+                active.stop_on_timeout();
                 active.log_stall();
-                let reason = crate::win_bridge::GPU_STOPPED;
+                let reason = butterpollo_win_graphics::encoder::interrupted::messages::STOPPED;
                 warnings.set("encoder_recovery", reason);
                 return Err(EncoderFailure(reason).into());
             }
