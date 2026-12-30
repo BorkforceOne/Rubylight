@@ -158,6 +158,8 @@ pub struct Sim {
     pub queue_log: Vec<(f64, f64)>,
     pub keyframe_requests: bool,
     pub client_pings: bool,
+    /// An older Wi-Fi client keeps the heartbeat but sends no frame number.
+    pub progress_pings: bool,
     /// The lowest bitrate the simulated encoder produces, however low it is
     /// asked (H.264 on AMD stops near 14 Mbps on noise).
     pub encoder_min_kbps: u32,
@@ -199,6 +201,7 @@ impl Sim {
             queue_log: Vec::new(),
             keyframe_requests: false,
             client_pings: true,
+            progress_pings: true,
             encoder_min_kbps: 0,
             pyrowave: false,
             fill: (0.5, 0.2),
@@ -388,7 +391,8 @@ impl Sim {
                 }
             }
         }
-        if !self.pyrowave
+        if self.progress_pings
+            && !self.pyrowave
             && let Some(first) = first_arrival
         {
             self.inbox

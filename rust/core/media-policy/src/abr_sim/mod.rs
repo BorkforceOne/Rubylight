@@ -116,6 +116,8 @@ struct StreamCfg {
     port_mbps: u32,
     /// `link_rate_adaptation` (on by default).
     link_rate: bool,
+    /// Older clients send the same heartbeat with no video progress.
+    progress_pings: bool,
     /// `congestion_control` with 0x5547 arrival feedback.
     congestion: bool,
     content: Vec<ContentPhase>,
@@ -158,6 +160,7 @@ impl Default for StreamCfg {
             away: false,
             port_mbps: 0,
             link_rate: true,
+            progress_pings: true,
             congestion: false,
             content: vec![ContentPhase::default()],
             size_jitter_pct: 20,

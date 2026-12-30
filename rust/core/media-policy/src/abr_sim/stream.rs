@@ -612,6 +612,7 @@ impl Stream {
                 // return trip ago. A later packet can overtake the first.
                 if us < s.first_receipt
                     && self.cfg.wireless
+                    && self.cfg.progress_pings
                     && self.cfg.link_rate
                     && !self.cfg.congestion
                     && self.cfg.reports
