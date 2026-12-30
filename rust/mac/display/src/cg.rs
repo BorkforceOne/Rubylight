@@ -565,6 +565,73 @@ pub(crate) fn query_displays(include_all: bool) -> Result<Vec<DisplayInfo>> {
     Ok(describe_displays(online, false))
 }
 
+/// A display that is on, with no more than it takes to recognise it: its product name and its mode
+/// cost several calls each.
+pub(crate) struct Shown {
+    pub primary: bool,
+    device_id: String,
+    path: String,
+    display_name: String,
+}
+
+impl Shown {
+    /// As `display::Monitor::matches`.
+    pub(crate) fn matches(&self, hint: &str) -> bool {
+        [&self.device_id, &self.path, &self.display_name]
+            .iter()
+            .any(|value| value.eq_ignore_ascii_case(hint))
+    }
+}
+
+/// The displays of [`query_displays`] without `include_all`.
+pub(crate) fn shown_displays() -> Result<Vec<Shown>> {
+    let known = |ids: Vec<CGDirectDisplayID>| -> Vec<_> {
+        ids.into_iter()
+            .filter_map(|id| Some((id, id_of(id)?)))
+            .collect()
+    };
+    let mut ids = known(display_ids(false)?);
+    if ids.is_empty() {
+        let mut online = display_ids(true)?;
+        // SAFETY: as in `query_displays`.
+        online.retain(|&id| unsafe { CGDisplayMirrorsDisplay(id) == 0 });
+        ids = known(online);
+    }
+    // SAFETY: `CGMainDisplayID` is a read-only CoreGraphics query.
+    let main = unsafe { CGMainDisplayID() };
+    let mut shown: Vec<Shown> = Vec::with_capacity(ids.len());
+    for (id, mut device_id) in ids {
+        if shown.iter().any(|other| other.device_id == device_id) {
+            device_id = format!("{device_id}:{id}");
+        }
+        shown.push(Shown {
+            primary: id == main,
+            device_id,
+            path: format!("cg:{id}"),
+            display_name: format!("display-{id}"),
+        });
+    }
+    Ok(shown)
+}
+
+/// The device id of `describe_displays`; `None` for a virtual display that is not this host's.
+fn id_of(id: CGDirectDisplayID) -> Option<String> {
+    // SAFETY: read-only CoreGraphics queries on a display id.
+    let (vendor, model, serial, unit) = unsafe {
+        (
+            CGDisplayVendorNumber(id),
+            CGDisplayModelNumber(id),
+            CGDisplaySerialNumber(id),
+            CGDisplayUnitNumber(id),
+        )
+    };
+    if vendor == crate::display::VIRTUAL_VENDOR {
+        crate::display::owned_device_id(id, serial)
+    } else {
+        Some(make_device_id(id, vendor, model, serial, unit))
+    }
+}
+
 fn describe_displays(ids: Vec<CGDirectDisplayID>, include_all: bool) -> Vec<DisplayInfo> {
     if ids.is_empty() {
         return Vec::new();

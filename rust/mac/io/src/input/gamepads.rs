@@ -524,6 +524,17 @@ impl Driver for Gamepads {
         signal.wake.notify_all();
         Ok(())
     }
+    /// As the threads that carry the keyboard and the pictures.
+    fn with_priority(run: impl FnOnce()) {
+        // SAFETY: changes only this thread, which the controllers have to themselves.
+        let status = unsafe {
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
+        };
+        if status != 0 {
+            tracing::debug!(status, "controllers keep the default priority");
+        }
+        run();
+    }
     fn sources(_signal: &Self::Signal) -> Vec<Self::Source> {
         Vec::new()
     }
