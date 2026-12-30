@@ -845,3 +845,28 @@ fn direct_conversion_is_saved_as_one_word_at_every_level() {
         }
     }
 }
+
+#[tokio::test]
+async fn microphone_check_requires_local_session_and_csrf_before_opening_audio() {
+    const ROUTE: &str = "/api/config/test-microphone";
+    let f = Fixture::new();
+    signed_up(&f);
+    assert!(!token_catalog().iter().any(|scope| scope.path == ROUTE));
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let session = ("Cookie", cookie.as_str());
+    for (headers, status) in [
+        (vec![], StatusCode::UNAUTHORIZED),
+        (
+            vec![session, ("Forwarded", "for=192.0.2.1")],
+            StatusCode::FORBIDDEN,
+        ),
+        (vec![session], StatusCode::BAD_REQUEST),
+    ] {
+        let response = console_request(&f, "POST", ROUTE, &headers, Some(json!({}))).await;
+        assert_eq!(response.status(), status);
+    }
+}

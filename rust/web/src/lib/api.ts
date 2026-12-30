@@ -428,6 +428,10 @@ export const api = {
     get<BrowseListing>(`/api/browse?path=${encodeURIComponent(path)}&type=${type}`, ACTION_TIMEOUT_MS),
   config: {
     get: () => get<Config>('/api/config'),
+    testMicrophone: () => post<{
+      endpoint: string | null; format: string | null; peak_db: number | null;
+      clipped: boolean; delay_ms: number | null; error: string | null;
+    }>('/api/config/test-microphone'),
     folderStatus: (paths: Record<string, string>) =>
       post<{ folders: Record<string, import('./shared-folders').FolderStatus> }>('/api/config/folder-status', paths),
     /** Merge keys; null or "" resets a key to its default. */

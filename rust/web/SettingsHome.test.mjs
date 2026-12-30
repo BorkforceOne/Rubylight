@@ -296,3 +296,14 @@ test('pages call the library by its navigation name, Games', async () => {
     assert.doesNotMatch(await source(name), /Games &(amp;)? apps/, name);
   }
 });
+
+test('the microphone check stays on the Windows host and sends no recording to the browser', async () => {
+  const row = await source('components/settings/SettingRow.svelte');
+  assert.match(row, /!linuxHost && setting.key === 'stream_mic'.*<MicrophoneCheck/);
+  const check = await source('components/settings/MicrophoneCheck.svelte');
+  assert.match(check, /api\.config\.testMicrophone\(\)/);
+  assert.doesNotMatch(check, /getUserMedia|MediaRecorder|AudioContext/);
+  for (const field of ['endpoint', 'format', 'peak_db', 'delay_ms', 'clipped', 'error']) {
+    assert.ok(check.includes(field), field);
+  }
+});

@@ -195,7 +195,10 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     }
     let fresh_password = path == "/api/password" && h.credentials.read().unwrap().is_none();
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
-    if path == "/api/private-networks" {
+    if matches!(
+        path,
+        "/api/private-networks" | "/api/config/test-microphone"
+    ) {
         if api_token
             || !request.extensions().get::<Connection>().is_some_and(|c| {
                 butterpollo_stream::network::browser_on_this_pc(c.peer, c.local, request.headers())
@@ -203,7 +206,11 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
         {
             return error(
                 StatusCode::FORBIDDEN,
-                "Manage networks in the console on this PC",
+                if path == "/api/config/test-microphone" {
+                    "Open the console on this PC to test the microphone."
+                } else {
+                    "Manage networks in the console on this PC"
+                },
             );
         }
         // Enrollment exposes sign-in links. Require a session for authenticated()
@@ -393,6 +400,15 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
+    #[cfg(windows)]
+    if method == Method::POST && path == "/api/config/test-microphone" {
+        return match tokio::task::spawn_blocking(butterpollo_win_io::audio_route::mic_check::run)
+            .await
+        {
+            Ok(report) => Json(report).into_response(),
+            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Microphone test failed."),
+        };
+    }
     let close_target = if method == Method::POST && path == "/api/apps/close" {
         butterpollo_stream::nvhttp::QuitTarget::capture(&h)
     } else {
