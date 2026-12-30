@@ -283,6 +283,21 @@ impl Control {
                     );
                 }
                 if wait == WAIT_TIMEOUT {
+                    // A hint only. The service verifies the device independently.
+                    use windows::Win32::System::Threading::{
+                        EVENT_MODIFY_STATE, OpenEventW, SetEvent,
+                    };
+                    // SAFETY: static name and one owned handle, closed after signalling.
+                    unsafe {
+                        if let Ok(event) = OpenEventW(
+                            EVENT_MODIFY_STATE,
+                            false,
+                            windows::core::w!(r"Global\RubylightDisplayTimeout"),
+                        ) {
+                            let _ = SetEvent(event);
+                            let _ = CloseHandle(event);
+                        }
+                    }
                     return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
                 }
                 return Err(windows::core::Error::from_thread().into());

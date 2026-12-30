@@ -51,11 +51,16 @@ pub fn virtual_display_installed() -> bool {
 }
 
 /// The service task needs a real handshake, independent of discovery's cache.
-pub fn installation_check() -> Result<()> {
+pub fn installation_check() -> std::result::Result<(), (bool, String)> {
     match Control::open() {
         Ok(_) => Ok(()),
         Err(_) if super::driver_recovery::disabled() => Ok(()),
-        Err(error) => Err(error),
+        Err(error) => {
+            let silent = error
+                .downcast_ref::<windows::core::Error>()
+                .is_some_and(|e| e.code() == ERROR_SEM_TIMEOUT.to_hresult());
+            Err((silent, driver_problem(&error)))
+        }
     }
 }
 /// Launch/resume may repair a confirmed failed devnode before choosing its display.
