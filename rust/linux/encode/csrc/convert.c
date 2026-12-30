@@ -78,8 +78,8 @@ struct rl_convert {
 	VkSampler sampler;
 	VkDescriptorSetLayout set_layout;
 	VkPipelineLayout layout;
-	VkPipeline pipelines[4];  /* Frame Warp's passes; otherwise the conversion, and the one that also shrinks */
-	int shrinks;
+	VkPipeline pipelines[5];  /* Frame Warp's four passes or the conversion variants in rgb.glsl */
+	unsigned reduction;
 	struct layers history, readback;
 	VkDescriptorPool sets;
 	VkCommandPool pool;
@@ -404,7 +404,8 @@ int rl_convert_close(struct rl_convert *c)
 	}
 	if (c->pool) c->DestroyCommandPool(c->vk, c->pool, c->alloc);
 	if (c->sets) c->DestroyDescriptorPool(c->vk, c->sets, c->alloc);
-	for (int i = 0; i < 4; i++) if (c->pipelines[i]) c->DestroyPipeline(c->vk, c->pipelines[i], c->alloc);
+	for (unsigned i = 0; i < sizeof(c->pipelines) / sizeof(*c->pipelines); i++)
+		if (c->pipelines[i]) c->DestroyPipeline(c->vk, c->pipelines[i], c->alloc);
 	free_layers(c, &c->history);
 	free_layers(c, &c->readback);
 	if (c->layout) c->DestroyPipelineLayout(c->vk, c->layout, c->alloc);
@@ -505,7 +506,7 @@ static void dispatch(struct rl_convert *c, const struct slot *slot, int across, 
 	/* A group is 8x8 of them. */
 	across *= 8;
 	down *= 8;
-	c->CmdBindPipeline(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipelines[c->shrinks]);
+	c->CmdBindPipeline(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipelines[c->reduction]);
 	c->CmdBindDescriptorSets(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->layout, 0, 1, &slot->set, 0, NULL);
 	c->CmdPushConstants(slot->commands, c->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c->parameters), &c->parameters);
 	c->CmdDispatch(slot->commands, (c->width + across - 1) / across, (c->height + down - 1) / down, 1);
@@ -673,10 +674,19 @@ static VkResult compose(struct rl_convert *c, const AVFrame *from, struct layers
 	const size_t menu = (size_t)v->menu.size[0] * v->menu.size[1] * 4;
 	const size_t cursor = (size_t)v->cursor.size[0] * v->cursor.size[1] * 4;
 	const size_t bytes = menu + cursor ? menu + cursor : (c->target == RL_BUFFER ? 0 : 4);
-	c->shrinks = (uint32_t)source->width > width || (uint32_t)source->height > height;
+	/* 0 keeps the native sampler, 1 uses the general area filter. At n:(n-1)
+	 * each pixel covers exactly four taps, cheap enough to decode before averaging. */
+	const uint32_t w = source->width, h = source->height;
+	c->reduction = w > width || h > height;
+	if (v->source_pq || c->transfer == 2 || c->transfer == 4) {
+		for (unsigned n = 2; n <= (v->source_pq ? 4 : 2); ++n) {
+			if (w * (n - 1) == width * n && h * (n - 1) == height * n)
+				c->reduction = n;
+		}
+	}
 	/* Built with the first picture that needs it: most streams have the desktop's size. */
-	if (!c->pipelines[c->shrinks]) {
-		VkResult r = build(c, c->shrinks);
+	if (!c->pipelines[c->reduction]) {
+		VkResult r = build(c, c->reduction);
 		if (r != VK_SUCCESS) return r;
 	}
 	if (bytes > l->capacity) {

@@ -127,3 +127,32 @@ fn hdr_text_chroma_averages_the_three_columns_in_light() {
         }
     }
 }
+
+#[test]
+fn pq_four_to_three_reduction_keeps_each_columns_share_of_light() {
+    // At 4:3 each output column gets 3:1, 2:2 then 1:3. A white,
+    // black, white, black sequence gives 758, 505 then 253 nits.
+    let stripes = [[192; 3], [0; 3]].repeat(SIZE / 2);
+    for buffer in [false, true] {
+        let raw = ffi::Settings {
+            ten_bit: 1,
+            matrix: 9,
+            transfer: 16,
+            ..target(24, 12, buffer)
+        };
+        let view = ffi::View {
+            source_pq: 1,
+            ..Default::default()
+        };
+        let Some(out) = converted_with(&raw, &stripes, WIDTH, view, 1) else {
+            return;
+        };
+        for (i, &pixel) in out[..24 * 12 * 2].as_chunks::<2>().0.iter().enumerate() {
+            let code = u16::from_le_bytes(pixel) >> 6;
+            assert!(
+                code.abs_diff([696, 658, 593][i % 3]) <= 1,
+                "pixel {i}, Y {code}"
+            );
+        }
+    }
+}

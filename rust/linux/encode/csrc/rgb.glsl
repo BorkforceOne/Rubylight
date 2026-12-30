@@ -5,7 +5,9 @@
 // limit HLG and wide SDR and keep BT.2020 light through HDR filtering as in color.hlsl.
 layout(binding = 2, std430) readonly buffer Layers { uint rgba[]; };
 // A shader of its own, so that a picture shown pixel for pixel pays nothing for this
-layout(constant_id = 3) const bool SHRINK = false;
+layout(constant_id = 3) const uint SCALE = 0u;
+const bool SHRINK = SCALE != 0u, HALF = SCALE == 2u, TWO_THIRDS = SCALE == 3u;
+const bool LINEAR = SCALE >= 2u;
 // Output transfer is fixed for the session. Keep the SDR filter free of HDR work.
 layout(constant_id = 4) const uint OUTPUT = 0u;
 layout(push_constant) uniform Parameters {
@@ -144,29 +146,23 @@ vec2 covered(vec4 part, vec2 at)
 {
 	return clamp(min(part.zw, at + 1.) - max(part.xy, at), 0., 1.);
 }
-// Hardware bilinear filtering would mix PQ codes before decoding them.
-vec3 meanLight(vec4 part, bool pqSource)
+// At 2:1 (HDR in either direction), 3:2 and 4:3 (PQ input), decode before
+// averaging. Other reductions keep the sampler's fast area filter.
+vec3 meanLight(vec4 part)
 {
-	ivec2 last = textureSize(source, 0) - 1;
-	// The common 2:1 reduction covers four whole pixels. Avoid the per-tap area arithmetic.
-	ivec2 first = ivec2(part.xy);
-	if (pqSource && all(equal(part, vec4(first, first + 2))) &&
-	    all(greaterThanEqual(first, ivec2(0))) && all(lessThan(first, last))) {
-		return (nits(texelFetch(source, first, 0).rgb) +
-		        nits(texelFetchOffset(source, first, 0, ivec2(1, 0)).rgb) +
-		        nits(texelFetchOffset(source, first, 0, ivec2(0, 1)).rgb) +
-		        nits(texelFetchOffset(source, first, 0, ivec2(1, 1)).rgb)) * .25;
+	ivec2 first = clamp(ivec2(part.xy), ivec2(0), textureSize(source, 0) - 2);
+	vec3 a = texelFetch(source, first, 0).rgb;
+	vec3 b = texelFetchOffset(source, first, 0, ivec2(1, 0)).rgb;
+	vec3 c = texelFetchOffset(source, first, 0, ivec2(0, 1)).rgb;
+	vec3 d = texelFetchOffset(source, first, 0, ivec2(1, 1)).rgb;
+	if (HALF) {
+		if ((p.flags & PQ_IN) != 0u) return (nits(a) + nits(b) + nits(c) + nits(d)) * .25;
+		return (linear709(a) + linear709(b) + linear709(c) + linear709(d)) * .25;
 	}
-	vec3 sum = vec3(0.);
-	for (int y = int(floor(part.y)); y < part.w; ++y) {
-		for (int x = int(floor(part.x)); x < part.z; ++x) {
-			vec2 share = covered(part, vec2(x, y));
-			vec3 v = texelFetch(source, clamp(ivec2(x, y), ivec2(0), last), 0).rgb;
-			vec3 light = pqSource ? nits(v) : to2020(linear709(v)) * p.white;
-			sum += light * (share.x * share.y);
-		}
-	}
-	return sum / ((part.z - part.x) * (part.w - part.y));
+	// At 3:2 the second tap gets one or two thirds of the weight.
+	// At 4:3 the second tap gets one, two or three quarters.
+	vec2 t = TWO_THIRDS ? (1. + 2. * fract(part.xy)) / 3. : (1. + round(3. * fract(part.xy))) * .25;
+	return mix(mix(nits(a), nits(b), t.x), mix(nits(c), nits(d), t.x), t.y);
 }
 vec3 mean(vec4 part)
 {
@@ -203,7 +199,7 @@ vec4 meanPointer(vec4 part)
 	return sum.a > 0. ? vec4(sum.rgb / sum.a, sum.a / ((part.z - part.x) * (part.w - part.y))) : vec4(0.);
 }
 // Return the pixel code for luma and the value to filter for chroma. In SDR these coincide.
-vec3 pixelAndChroma(vec2 at, out vec3 chroma)
+vec3 pixelAndChroma(vec2 at, vec3 reduced, out vec3 chroma)
 {
 	vec2 uv = (at - p.origin) * p.texel;
 	vec4 part = SHRINK ? shownBy(uv) : vec4(0.);
@@ -212,17 +208,19 @@ vec3 pixelAndChroma(vec2 at, out vec3 chroma)
 		return chroma;
 	}
 	bool hdr = (p.flags & PQ_IN) != 0u;
-	bool linear = SHRINK && (hdr || HDR);
+	bool linear = LINEAR;
 	vec3 v;
-	if (linear) v = meanLight(part, hdr);
-	else v = SHRINK ? mean(part) : textureLod(source, uv, 0.).rgb;
+	if (linear) {
+		v = TWO_THIRDS ? reduced : meanLight(part);
+		if (!hdr) v = to2020(v) * p.white;
+	} else v = SHRINK ? mean(part) : textureLod(source, uv, 0.).rgb;
 	if (SHRINK && OUTPUT == 0u && p.flags == 0u) {
 		chroma = v;
 		return v;
 	}
 	if (HDR && p.flags == (PQ_IN | OUTPUT)) {
-		chroma = SHRINK ? v : nits(v);
-		if (!SHRINK && OUTPUT == PQ_OUT) return v;
+		chroma = linear ? v : nits(v);
+		if (!linear && OUTPUT == PQ_OUT) return v;
 		return encodeLight(chroma);
 	}
 	if ((p.flags & BARS) != 0u && (any(lessThan(uv, vec2(0.))) || any(greaterThanEqual(uv, vec2(1.)))))
@@ -248,11 +246,16 @@ vec3 pixelAndChroma(vec2 at, out vec3 chroma)
 	if (HDR) {
 		chroma = light;
 		// Native PQ can keep the exact source code for luma.
-		if (!SHRINK && hdr && OUTPUT == PQ_OUT && arrow.a == 0.) return v;
+		if (!linear && hdr && OUTPUT == PQ_OUT && arrow.a == 0.) return v;
 		return encodeLight(light);
 	}
 	chroma = hdr && (p.flags & TONE_MAP) != 0u ? methodB(light) : encodeLight(light);
 	return chroma;
+}
+vec3 pixelAndChroma(vec2 at, out vec3 chroma)
+{
+	vec3 light = TWO_THIRDS ? meanLight(shownBy((at - p.origin) * p.texel)) : vec3(0.);
+	return pixelAndChroma(at, light, chroma);
 }
 vec3 rgb(vec2 at)
 {

@@ -1,1 +1,1 @@
-- **Clearer HDR from Linux.** When Vulkan converts the picture on the graphics card, small bright details stay bright as the desktop shrinks to fit the stream. HDR text has less colour fringing in 4:2:0. Shrinking an HDR picture can take more GPU time.
+- **Clearer HDR from Linux.** With Vulkan conversion on the graphics card, small highlights stay bright when a 4K HDR desktop shrinks to 1440p or 1080p, or a 1440p HDR desktop shrinks to 1080p. HDR text has less colour fringing in 4:2:0. These changes can take more GPU time.
