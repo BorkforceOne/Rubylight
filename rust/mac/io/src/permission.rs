@@ -46,6 +46,11 @@ pub fn request_post_events() {
 }
 /// Off the caller's thread: a launch must not wait for somebody to answer on the Mac.
 fn ask(name: &str, request: fn() -> bool, asked: &'static Once) {
+    // A remote stream must never raise a dialog on an unattended Mac.
+    // The menu app requests both permissions from a local button instead.
+    if crate::tray::bundled() {
+        return;
+    }
     asked.call_once(|| {
         if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(request) {
             tracing::warn!(%error, "macOS could not be asked for a permission");

@@ -28,30 +28,8 @@ pub use package::install_as_root;
 #[cfg(windows)]
 use setup as platform;
 #[cfg(target_os = "macos")]
-mod platform {
-    //! macOS builds are run directly, with no update packages.
-    use super::*;
-
-    pub(super) const UNSUPPORTED: &str = MACOS_UNAVAILABLE;
-
-    pub(super) fn supported(_: &Shared) -> bool {
-        false
-    }
-
-    pub(super) fn installed_by(_: &Shared) -> Option<(&'static str, &'static str)> {
-        None
-    }
-
-    pub(super) fn download_folder(_: &Shared) -> Result<PathBuf> {
-        bail!(UNSUPPORTED)
-    }
-
-    pub(super) fn start(_: &Shared, _: &Path, _: &str, _: bool) -> Result<()> {
-        bail!(UNSUPPORTED)
-    }
-}
-
-pub const MACOS_UNAVAILABLE: &str = "Updates aren't available on macOS yet.";
+#[path = "updater/macos.rs"]
+mod platform;
 
 #[cfg(all(test, not(target_os = "macos")))]
 use release::MAX_INSTALLER;
@@ -98,15 +76,6 @@ pub fn install_supported(h: &Shared) -> bool {
 }
 
 pub fn status(h: &Shared) -> Value {
-    if cfg!(target_os = "macos") {
-        return json!({
-            "current_version": env!("CARGO_PKG_VERSION"),
-            "phase": "idle", "checking": false, "update_available": false, "releases": [],
-            "install_supported": false, "installed_by": null, "updates": "off",
-            "auto_update": false, "update_check_interval": 0, "next_check_at": null,
-            "error": MACOS_UNAVAILABLE,
-        });
-    }
     let mut state = h.updates.lock().unwrap().clone();
     state["install_supported"] = json!(platform::supported(h));
     // The console names the command.
@@ -195,9 +164,6 @@ pub fn next_check_at(interval: i64, checked_at: u64, failures: u64, now: u64) ->
 }
 
 fn next_check(h: &Shared) -> Option<u64> {
-    if cfg!(target_os = "macos") {
-        return None;
-    }
     let schedule = {
         let config = h.config.read().unwrap();
         schedule::Schedule {
@@ -266,18 +232,12 @@ pub fn next_deadline(h: &Shared) -> Option<Instant> {
 /// the install report, each on its own cadence. The maintenance loop starts
 /// a task for it only then, so a resting host spawns none.
 pub fn housekeeping_due() -> bool {
-    if cfg!(target_os = "macos") {
-        return false;
-    }
     let now = now();
     NEXT_TIDY.load(Ordering::Relaxed) <= now || NEXT_REPORT.load(Ordering::Relaxed) <= now
 }
 
 /// When [`housekeeping_due`] next turns true, for the idle loop's sleep.
 pub fn housekeeping_at() -> Instant {
-    if cfg!(target_os = "macos") {
-        return Instant::now() + Duration::from_secs(86_400);
-    }
     let now = now();
     let due = NEXT_TIDY
         .load(Ordering::Relaxed)
@@ -424,9 +384,7 @@ pub fn cancel(h: &Shared) -> Result<()> {
 /// Called by maintenance. All admission checks and the final handoff share the
 /// Moonlight launch lock, so a connection cannot slip between the check and setup.
 pub fn poll(h: &Shared) {
-    if !cfg!(target_os = "macos") {
-        poll_reporting(h, &NEXT_REPORT);
-    }
+    poll_reporting(h, &NEXT_REPORT);
 }
 /// [`poll`] with the time of the next report, which a test keeps for itself.
 fn poll_reporting(h: &Shared, next_report: &AtomicU64) {

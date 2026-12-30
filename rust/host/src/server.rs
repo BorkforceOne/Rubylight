@@ -677,9 +677,9 @@ async fn run_logged(
     let port_forward = network::port_forward(h.clone(), bind);
     let internet_play = internet_play::start(h.clone(), bind);
     let invite_sweep = invites::start(h.clone());
-    let (tray, actions) = if cfg!(target_os = "macos")
-        || args.no_tray
-        || !h.config.read().unwrap().boolean("system_tray", true)
+    let (tray, actions) = if args.no_tray
+        || (!cfg!(target_os = "macos") && !h.config.read().unwrap().boolean("system_tray", true))
+        || (cfg!(target_os = "macos") && std::env::var_os("RUBYLIGHT_MENU").is_none())
     {
         (None, None)
     } else {
@@ -1188,6 +1188,10 @@ async fn run_logged(
         return Ok(ExitAction::Exit(code as i32));
     }
     if h.restart.load(Ordering::Acquire) {
+        #[cfg(target_os = "macos")]
+        if butterpollo_win_io::tray::bundled() {
+            return Ok(ExitAction::Exit(75));
+        }
         let exit_code = if supervised {
             butterpollo_win_io::service::RESTART_EXIT_CODE
         } else {
