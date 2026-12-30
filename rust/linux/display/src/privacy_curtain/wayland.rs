@@ -181,6 +181,7 @@ pub(super) fn run(
     poster: Option<Poster>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
+    stop: &super::Stop,
 ) -> Result<()> {
     let (globals, mut events) = registry_queue_init::<State>(&connection)?;
     let q = events.handle();
@@ -263,10 +264,23 @@ pub(super) fn run(
             break;
         }
         if let Some(read) = events.prepare_read() {
-            if !super::wait(&connection, cancel)? {
-                return Ok(());
+            match super::wait(&connection, cancel, stop)? {
+                super::Event::Stop => return Ok(()),
+                super::Event::Display => {
+                    read.read()?;
+                }
+                super::Event::Paint(poster) => {
+                    drop(read);
+                    state.poster = poster;
+                    for cover in &state.covers {
+                        let (width, height) = cover.size;
+                        let next = buffer(&state.shm, &q, width, height, state.poster.as_ref())?;
+                        cover.surface.attach(Some(&next), 0, 0);
+                        cover.surface.damage(0, 0, width as i32, height as i32);
+                        cover.surface.commit();
+                    }
+                }
             }
-            read.read()?;
         }
     }
     match state.failure {

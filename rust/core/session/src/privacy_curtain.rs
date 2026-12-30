@@ -498,6 +498,18 @@ impl CurtainState {
         self.desired()
     }
 
+    /// RTSP can negotiate a different output after the game is launched.
+    /// Keep a device's explicit override and the local dismissal latch.
+    pub fn retarget(&mut self, session_id: &str, output: String) -> bool {
+        if let Some(stream) = self.sessions.get_mut(session_id)
+            && stream.captured_output.as_ref() != Some(&output)
+        {
+            stream.captured_output = Some(output);
+            return self.raised();
+        }
+        false
+    }
+
     pub fn end_stream(&mut self, session_id: &str) -> DesiredCurtain {
         self.sessions.remove(session_id);
         if self.sessions.is_empty() {

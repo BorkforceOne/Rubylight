@@ -39,8 +39,8 @@ use windows::{
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateSolidBrush, DIB_RGB_COLORS,
             DT_CENTER, DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, HALFTONE, HBRUSH,
-            PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits,
-            TRANSPARENT, UpdateWindow,
+            InvalidateRect, PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor,
+            StretchDIBits, TRANSPARENT, UpdateWindow,
         },
         System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
         UI::{
@@ -138,7 +138,7 @@ pub struct CurtainSpec {
     pub poster: Option<PosterBitmap>,
 }
 
-/// Shared immutable paint state read by every curtain window on the curtain thread.
+/// Shared thread-local paint state read by every curtain window on the curtain thread.
 struct PaintState {
     hint: String,
     mode: PrivacyCurtainMode,
@@ -156,6 +156,8 @@ pub struct CurtainHandle {
 
 #[derive(Default)]
 struct Observation {
+    outputs: Option<Option<String>>,
+    paint: Option<(PrivacyCurtainMode, Option<PosterBitmap>)>,
     shortcut: Option<DismissKey>,
     registered: Arc<AtomicBool>,
     sample: Coverage,
@@ -180,6 +182,16 @@ pub(crate) fn desktop_is_switched(start: Option<&str>, current: Option<&str>) ->
 }
 
 impl CurtainHandle {
+    /// The HWND owner applies updates between message batches. Never close a
+    /// popup just because a peer started capturing another output.
+    pub fn set_outputs(&self, outputs: Option<String>) {
+        self.coverage.lock().unwrap().outputs = Some(outputs);
+    }
+
+    pub fn repaint(&self, mode: PrivacyCurtainMode, image: Option<PosterBitmap>) {
+        self.coverage.lock().unwrap().paint = Some((mode, image));
+    }
+
     pub fn coverage(&self) -> Coverage {
         let mut sample = self.coverage.lock().unwrap().sample;
         if self.needs_retry() {
@@ -548,20 +560,21 @@ fn run_curtain_thread(
         let hotkey_ok = !shared && shortcut.is_some();
         let registered = Arc::new(AtomicBool::new(hotkey_ok));
         let hint = DismissKey::hint(shortcut, hints);
-        let captured_output = spec.captured_output;
-        let paint_state = Arc::new(PaintState {
+        let captured_output = std::cell::RefCell::new(spec.captured_output);
+        let paint_state = Box::new(std::cell::RefCell::new(PaintState {
             mode: spec.mode,
             poster: spec.poster,
             hint,
-        });
+        }));
 
         // `WS_EX_LAYERED` + `WS_EX_TRANSPARENT` makes the topmost popup truly click-through
         // across processes so mouse clicks always reach the real desktop/game underneath.
         let ex_style =
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
-        let state_ptr = Arc::as_ptr(&paint_state) as isize;
+        let state_ptr = std::ptr::from_ref(&*paint_state) as isize;
         let exclude = supports_exclude_from_capture(crate::display::windows_build());
-        let targets = select_target_monitors(&monitors, captured_output.as_deref(), exclude);
+        let targets =
+            select_target_monitors(&monitors, captured_output.borrow().as_deref(), exclude);
         let mut windows: Vec<(HWND, MonitorRect)> = Vec::with_capacity(targets.len());
 
         let create = |monitor: &MonitorRect| {
@@ -597,6 +610,7 @@ fn run_curtain_thread(
             // Exclude from WGC / Desktop Duplication BEFORE showing the window.
             if let Err(error) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
                 let definitely_uncaptured = captured_output
+                    .borrow()
                     .as_deref()
                     .is_some_and(|out| !out.trim().is_empty() && !monitor.matches_output(out));
                 if !definitely_uncaptured {
@@ -655,6 +669,8 @@ fn run_curtain_thread(
                 .count() as u32
         };
         let count = Arc::new(Mutex::new(Observation {
+            outputs: None,
+            paint: None,
             shortcut,
             registered: registered.clone(),
             lost: false,
@@ -703,12 +719,45 @@ fn run_curtain_thread(
                     continue;
                 }
                 windows.retain(|(hwnd, _)| ours(*hwnd));
+                let (outputs, paint) = {
+                    let mut state = count.lock().unwrap();
+                    (state.outputs.take(), state.paint.take())
+                };
+                if let Some(outputs) = outputs {
+                    captured_output.replace(outputs);
+                    // A previously uncaptured panel may now be captured. A
+                    // popup whose exclusion failed must not black out a peer.
+                    windows.retain(|(hwnd, monitor)| {
+                        if exclude
+                            && captured_output
+                                .borrow()
+                                .as_deref()
+                                .is_none_or(|out| monitor.matches_output(out))
+                            && SetWindowDisplayAffinity(*hwnd, WDA_EXCLUDEFROMCAPTURE).is_err()
+                        {
+                            close(*hwnd);
+                            return false;
+                        }
+                        true
+                    });
+                }
+                if let Some((mode, image)) = paint {
+                    {
+                        let mut state = paint_state.borrow_mut();
+                        state.mode = mode;
+                        state.poster = image;
+                    }
+                    for (hwnd, _) in &windows {
+                        let _ = InvalidateRect(Some(*hwnd), None, false);
+                        let _ = UpdateWindow(*hwnd);
+                    }
+                }
                 let Ok(monitors) = read_layout(Duration::from_millis(100)) else {
                     count.lock().unwrap().sample.covered = 0;
                     continue;
                 };
                 let targets =
-                    select_target_monitors(&monitors, captured_output.as_deref(), exclude);
+                    select_target_monitors(&monitors, captured_output.borrow().as_deref(), exclude);
                 let total = Coverage::physical(&monitors);
                 let before = verified(&windows);
                 let lost = count.lock().unwrap().sample.complete()
@@ -793,8 +842,10 @@ unsafe extern "system" fn curtain_wnd_proc(
                 let mut rect = RECT::default();
                 let sized =
                     GetClientRect(hwnd, &mut rect).is_ok() && rect.right > 0 && rect.bottom > 0;
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const PaintState;
-                let state = ptr.as_ref();
+                let ptr =
+                    GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const std::cell::RefCell<PaintState>;
+                let borrowed = ptr.as_ref().map(|state| state.borrow());
+                let state = borrowed.as_deref();
                 let bg_color = match state.map(|s| s.mode) {
                     Some(PrivacyCurtainMode::Poster) => COLORREF(0x0014_0F0C),
                     _ => COLORREF(0x0000_0000),

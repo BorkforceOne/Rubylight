@@ -738,6 +738,7 @@ fn launch_back_half(
             );
             let instances = crate::stream::instance_routes(h, &config, on_pc);
             let size = launch_size(args, &config)?;
+            h.privacy_curtain.before_app(h, &launch, &config)?;
             let seat = h.nucleus.admit(crate::nucleus::Admission {
                 launch: &id,
                 client: &launch.client,

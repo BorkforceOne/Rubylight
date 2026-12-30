@@ -37,6 +37,7 @@ fn pending_idr_is_served_within_the_short_poll_instead_of_a_stream_period() -> R
             host_audio: false,
             requested_rate: 0,
             options: Default::default(),
+            curtain: Default::default(),
             audio_preparation: Default::default(),
             preparing: Default::default(),
             transport: Default::default(),

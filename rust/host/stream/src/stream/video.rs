@@ -1083,14 +1083,15 @@ impl Media {
                     let Some(display) = taken? else {
                         return Ok(());
                     };
-                    leases.privacy_curtain = Some(timeline.step("curtain", || {
-                        h.privacy_curtain.begin_stream(
-                            s.launch.id.clone(),
-                            &config.c,
-                            Some(display.output.clone()),
-                            &h.directory,
-                        ).watch(&s, config.c.privacy_curtain_required())
-                    }));
+                    let Some(curtain) = timeline.step("curtain", || {
+                        h.privacy_curtain.before_capture(&h, &s, &config.c, display.output.clone())
+                    }) else {
+                        return Ok(());
+                    };
+                    leases.privacy_curtain = Some(curtain);
+                    if s.stopping() || h.stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
                     leases.app_window = timeline.step("app window", || {
                         session.start_app_window(&config.c, &display.prepared)
                     })?;

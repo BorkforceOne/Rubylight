@@ -830,6 +830,7 @@ mod whole_payload_fec_tests {
             host_audio: false,
             requested_rate: 0,
             options: Default::default(),
+            curtain: Default::default(),
             audio_preparation: Default::default(),
             preparing: Default::default(),
             transport: Default::default(),

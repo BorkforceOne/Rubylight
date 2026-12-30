@@ -59,6 +59,9 @@ pub struct Launch<P = (), A = ()> {
     pub host_audio: bool,
     pub requested_rate: u32,
     pub options: BTreeMap<String, String>,
+    /// Host-owned privacy guard between application launch and capture.
+    /// Pending launch expiry or rejection must drop it even without RTSP.
+    pub curtain: Arc<std::sync::Mutex<Option<Box<dyn std::any::Any + Send>>>>,
     pub audio_preparation: Arc<std::sync::Mutex<Option<Box<dyn AudioPreparation<A>>>>>,
     /// While the host still prepares the launch (displays, audio, the app's
     /// own commands, which can take minutes), it does not expire: the client
@@ -116,6 +119,7 @@ impl<P, A> Clone for Launch<P, A> {
             host_audio: self.host_audio,
             requested_rate: self.requested_rate,
             options: self.options.clone(),
+            curtain: self.curtain.clone(),
             audio_preparation: self.audio_preparation.clone(),
             preparing: self.preparing.clone(),
             transport: self.transport,
@@ -214,6 +218,7 @@ impl<P, A> Launch<P, A> {
     pub(super) fn rtsp_snapshot(&self) -> Self {
         let mut snapshot = self.clone();
         snapshot.preparation = Default::default();
+        snapshot.curtain = Default::default();
         snapshot.audio_preparation = Default::default();
         snapshot.held = None;
         snapshot
