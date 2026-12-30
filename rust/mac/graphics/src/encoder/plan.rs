@@ -9,6 +9,7 @@ use butterpollo_media_policy::{encoder_policy, rtsp::Negotiated};
 pub(super) enum Codec {
     H264,
     Hevc,
+    Av1,
 }
 
 impl Codec {
@@ -16,13 +17,14 @@ impl Codec {
         match self {
             Self::H264 => "H.264",
             Self::Hevc => "HEVC",
+            Self::Av1 => "AV1",
         }
     }
     /// The largest picture of the codec's highest level that Apple's encoders take.
     fn largest(self) -> (u32, u32) {
         match self {
             Self::H264 => (4096, 4096),
-            Self::Hevc => (8192, 8192),
+            Self::Hevc | Self::Av1 => (8192, 8192),
         }
     }
 }
@@ -85,11 +87,7 @@ impl Plan {
         let codec = match stream.codec {
             0 => Codec::H264,
             1 => Codec::Hevc,
-            2 => {
-                return refuse(
-                    "AV1 encoding isn't available on macOS. Choose HEVC or H.264 on the device.",
-                );
-            }
+            2 => Codec::Av1,
             _ => {
                 return refuse(
                     "PyroWave isn't available on macOS. Choose HEVC or H.264 on the device.",
@@ -106,7 +104,7 @@ impl Plan {
         if stream.chroma_packing != 0 {
             return refuse("Choose native 4:4:4 instead of packed colour on the device.");
         }
-        if codec == Codec::H264 && (stream.ten_bit() || stream.yuv444) {
+        if codec != Codec::Hevc && (stream.ten_bit() || stream.yuv444) {
             return refuse("Choose HEVC for 10-bit or 4:4:4 video on a Mac.");
         }
         if stream.hlg() {
@@ -149,7 +147,8 @@ impl Plan {
             // With one picture in flight the M5 misses 1080p120 deadlines.
             // At low rates the same control discards up to three pictures
             // after each keyframe, even when submitted on time.
-            control: if !stream.ten_bit()
+            control: if codec != Codec::Av1
+                && !stream.ten_bit()
                 && !stream.yuv444
                 && pixels <= BOUNDED_PIXELS_PER_SECOND
                 && !(rate_millihz > 60_000

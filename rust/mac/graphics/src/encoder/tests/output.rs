@@ -220,7 +220,7 @@ fn formats_the_mac_has_no_encoder_for_are_refused_in_words() {
     };
     assert!(plan(|_| {}).is_ok());
     for change in [
-        (|c| c.codec = 2) as fn(&mut Negotiated),
+        (|c| (c.codec, c.yuv444) = (2, true)) as fn(&mut Negotiated),
         |c| c.codec = 3,
         |c| (c.codec, c.hdr) = (0, true),
         |c| (c.codec, c.sdr_10bit) = (0, true),
@@ -372,5 +372,21 @@ fn hevc_profiles_round_trip_colour_and_signal_the_requested_depth() {
                 }
             }
         }
+    }
+}
+
+#[test]
+#[allow(clippy::print_stdout)]
+fn av1_requires_hardware_and_a_streamable_keyframe() {
+    let _alone = alone();
+    let config = stream(2, 640, 480);
+    assert_eq!(
+        Plan::new(&config, &Config::default()).unwrap().control,
+        Control::Streaming
+    );
+    let image = bars(640, 480);
+    match Encoder::new(&config, "").and_then(|mut encoder| encoder.encode(&image, true, 0)) {
+        Ok(out) => assert!(out.first().is_some_and(|p| p.idr && !p.bytes.is_empty())),
+        Err(error) => println!("AV1 unavailable: {error:#}"),
     }
 }

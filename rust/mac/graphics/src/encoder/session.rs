@@ -89,6 +89,7 @@ impl Session {
                 match plan.codec {
                     Codec::H264 => kCMVideoCodecType_H264,
                     Codec::Hevc => kCMVideoCodecType_HEVC,
+                    Codec::Av1 => objc2_core_media::kCMVideoCodecType_AV1,
                 },
                 Some(specification.as_opaque()),
                 None,
@@ -140,23 +141,28 @@ impl Session {
                 CFBoolean::new(false),
             )?;
             // The real-time encoder publishes these profile names at runtime.
-            let profile;
-            self.set(
-                kVTCompressionPropertyKey_ProfileLevel,
-                match plan.codec {
-                    Codec::H264 => kVTProfileLevel_H264_High_AutoLevel,
-                    Codec::Hevc if plan.yuv444 => {
-                        profile = CFString::from_str(if plan.ten_bit {
-                            "HEVC_Main44410_AutoLevel"
-                        } else {
-                            "HEVC_Main444_AutoLevel"
-                        });
-                        &profile
-                    }
-                    Codec::Hevc if plan.ten_bit => kVTProfileLevel_HEVC_Main10_AutoLevel,
-                    Codec::Hevc => kVTProfileLevel_HEVC_Main_AutoLevel,
-                },
-            )?;
+            // For AV1, let the hardware select a profile and verify the actual
+            // sequence header before returning any bytes to the codec probe.
+            if plan.codec != Codec::Av1 {
+                let profile;
+                self.set(
+                    kVTCompressionPropertyKey_ProfileLevel,
+                    match plan.codec {
+                        Codec::H264 => kVTProfileLevel_H264_High_AutoLevel,
+                        Codec::Hevc if plan.yuv444 => {
+                            profile = CFString::from_str(if plan.ten_bit {
+                                "HEVC_Main44410_AutoLevel"
+                            } else {
+                                "HEVC_Main444_AutoLevel"
+                            });
+                            &profile
+                        }
+                        Codec::Hevc if plan.ten_bit => kVTProfileLevel_HEVC_Main10_AutoLevel,
+                        Codec::Hevc => kVTProfileLevel_HEVC_Main_AutoLevel,
+                        Codec::Av1 => unreachable!(),
+                    },
+                )?;
+            }
             self.set(kVTCompressionPropertyKey_ExpectedFrameRate, &rate)?;
             // Keyframes come only when the client needs one.
             self.set(
