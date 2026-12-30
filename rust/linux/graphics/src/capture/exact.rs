@@ -226,6 +226,12 @@ impl<'a> ExactWindow<'a> {
     pub fn next_gpu_between_checks(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {
         let mut trouble = None;
         let image = self.checked(|feed, capture| {
+            // A clean failure of the first DMA-BUF encode only changes
+            // capture. Keep the selected GPU to encode the uploaded image.
+            if capture.on_card() && route::import(feed.gpu.key(), Maker::Capture) == Import::Refused
+            {
+                capture.leave_card();
+            }
             let taken = match capture.take_dirty() {
                 // Without the window or the X server, the way through memory fails too.
                 Err(error) if capture.on_card() => {

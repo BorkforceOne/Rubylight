@@ -65,6 +65,7 @@ struct Shared {
     /// The oldest picture is not drawn yet: its compositor is late, not the encoder.
     drawing: AtomicBool,
     recording: Option<Arc<super::interrupted::Recording>>,
+    amd_warnings: Option<Arc<dyn WarningSink>>,
     /// Slices are put together into whole pictures.
     joined: AtomicBool,
     /// Last completed rate request and the corresponding encoder rate.
@@ -97,6 +98,9 @@ impl Worker {
             .lease
             .as_ref()
             .and_then(|lease| lease.recording.clone());
+        if on_gpu && active.lease.is_some() {
+            shared.amd_warnings = Some(warnings.clone());
+        }
         let shared = Arc::new(shared);
         let state = shared.clone();
         let amd = active.lease.clone();
@@ -392,9 +396,24 @@ impl Shared {
             backlog: AtomicUsize::new(0),
             drawing: AtomicBool::new(false),
             recording: None,
+            amd_warnings: None,
             joined: AtomicBool::new(whole_frames),
             rate: AtomicU64::default(),
         })
+    }
+
+    /// A clean refusal before the first packet changes the capture
+    /// route. A second attempt uses the same AMD codec and render node.
+    fn retry_in_memory(&self, gpu: usize, maker: Option<route::Maker>) -> bool {
+        let Some(warnings) = &self.amd_warnings else {
+            return false;
+        };
+        if maker != Some(route::Maker::Capture) {
+            return false;
+        }
+        route::learn(gpu, route::Maker::Capture, false);
+        warnings.set("encoder_memory", super::interrupted::messages::MEMORY);
+        true
     }
 
     /// Return `None` for a drain request, idle tail or shutdown.
@@ -885,7 +904,15 @@ impl Encoding {
                 self.active.encoder.refused_buffer(),
             );
             if let Err(error) = result {
+                let maker = job.image.texture.maker();
                 retire_failed_input(job.image.texture, || self.active.encoder.wait_for_inputs());
+                if !native::hardware_stopped()
+                    && !*finished
+                    && self.spent.pictures == 0
+                    && shared.retry_in_memory(job.image.gpu.key(), maker)
+                {
+                    tracing::warn!(%error, "first AMD encode failed; retrying the same encoder through system memory");
+                }
                 return Err(error.into());
             }
             if prior.is_none() && *finished {
@@ -973,6 +1000,25 @@ mod tests {
         let start = Instant::now();
         assert!(state.next(true).is_none());
         assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn first_amd_refusal_moves_only_capture_to_memory_and_tells_the_player() -> Result<()> {
+        let mut state = Shared::new(true)?;
+        let gpu = usize::MAX - 140;
+        let maker = route::Maker::Capture;
+        route::learn(gpu, maker, true);
+        assert!(!state.retry_in_memory(gpu, Some(maker)));
+        let warnings = butterpollo_media_policy::recorded_warnings();
+        state.amd_warnings = Some(warnings.clone());
+        assert!(!state.retry_in_memory(gpu, None));
+        assert!(!state.retry_in_memory(gpu, Some(route::Maker::Display)));
+        assert_eq!(route::import(gpu, maker), Import::Works);
+        assert!(state.retry_in_memory(gpu, Some(maker)));
+        assert_eq!(route::import(gpu, maker), Import::Refused);
+        assert_eq!(route::import(gpu, route::Maker::Display), Import::Untried);
+        assert_eq!(warnings.snapshot()[0].code, "encoder_memory");
+        Ok(())
     }
 
     fn test_worker() -> Worker {

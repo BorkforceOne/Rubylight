@@ -383,6 +383,7 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	log_line[0] = 0;
 	e->s = *s;
 	e->codec_name = av_strdup(s->codec);
+	e->s.codec = e->codec_name;
 	e->device_name = s->device ? av_strdup(s->device) : NULL;
 	e->preset = s->preset ? av_strdup(s->preset) : NULL;
 	e->options = s->options && s->options[0] ? av_strdup(s->options) : NULL;
@@ -445,6 +446,12 @@ fail:
 }
 
 static const struct rl_codec_io codec_io = { avcodec_send_frame, avcodec_receive_packet };
+
+int rl_av_supports(struct rl_av *e)
+{
+	if (e->kind != VAAPI || !e->device || rl_gpu_stopped()) return -1;
+	return rl_vaapi_supports(e->device, &e->s);
+}
 
 int rl_av_pipeline(struct rl_av *e)
 {

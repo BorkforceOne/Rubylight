@@ -1308,3 +1308,12 @@ fn vaapi_import_check_rejects_bad_formats_and_modifiers_before_encoding() {
     // SAFETY: the fixture owns its descriptors and opens no device.
     assert_eq!(unsafe { rl_test_check_import() }, 1);
 }
+
+#[test]
+fn vaapi_query_requires_an_encode_profile_entrypoint_and_coded_size() {
+    unsafe extern "C" {
+        fn rl_test_vaapi_supports() -> i32;
+    }
+    // SAFETY: only the fake attribute query is reached.
+    assert_eq!(unsafe { rl_test_vaapi_supports() }, 1);
+}

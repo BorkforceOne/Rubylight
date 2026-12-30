@@ -588,6 +588,20 @@ impl Encoder {
         Err(Error("two-picture encoding requires unopened NVENC".into()))
     }
 
+    /// Ask about the actual coded dimensions and codec without creating
+    /// an encode context. None means the driver could not answer.
+    pub fn vaapi_supports(&self) -> Option<bool> {
+        let Inner::Av(e) = self.inner else {
+            return None;
+        };
+        // SAFETY: the encoder holds the VA display for this call.
+        match unsafe { ffi::rl_av_supports(e.as_ptr()) } {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     /// After an error, wait for any queued Vulkan reads before recycling capture buffers.
     /// If this fails, hardware is stopped and the caller must keep the source alive.
     pub fn wait_for_inputs(&mut self) -> bool {

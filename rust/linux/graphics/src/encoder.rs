@@ -390,6 +390,12 @@ fn open(
             _ => check::amf_failed(error, &device.display.adapter),
         }
     })?;
+    if backend == "amf" && encoder.vaapi_supports() == Some(false) {
+        return Err(NotOnThisGpu(format!(
+            "AMD VA-API cannot encode {} at {width}x{height} in {} bits. Choose another codec or a smaller resolution.",
+            settings.encoder_name(), if settings.ten_bit { 10 } else { 8 }
+        )).into());
+    }
     let pipeline = pipeline_enabled(
         backend,
         on_gpu,
