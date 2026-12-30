@@ -1,1 +1,0 @@
-- When you upgrade, the Lowest Latency preset keeps NVENC two-pass encoding off even if your old profile enabled High refresh.

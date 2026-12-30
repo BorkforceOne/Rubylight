@@ -1,1 +1,0 @@
-- Windows gives a new stream priority over background encoder checks.

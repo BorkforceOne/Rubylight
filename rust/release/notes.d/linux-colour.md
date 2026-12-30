@@ -1,1 +1,0 @@
-- **More accurate colour on Linux.** When Vulkan converts the picture on the graphics card, bright highlights keep their colour in HLG and wide-gamut SDR. PyroWave 4:2:0 also lines up colour with edges and small text on this path.

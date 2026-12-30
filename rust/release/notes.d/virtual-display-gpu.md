@@ -1,1 +1,0 @@
-- On PCs with two graphics chips, the host now checks video formats and chooses driver controls for the card that streams the virtual display. If a device uses a different screen, the host can warn you before playback when that card cannot start the requested codec.

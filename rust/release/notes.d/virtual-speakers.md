@@ -1,1 +1,0 @@
-- To help games that start silent in surround sound, Rubylight refreshes its idle virtual speakers once after it starts. It skips the refresh on reconnect. Thanks to **VirtualGIT20** ([#226](https://github.com/RamazanKara/Rubylight/issues/226)).

@@ -1,1 +1,0 @@
-- The Linux installer explains how to pair your first device and where to finish setup after a restart. If a browser cannot open, the launcher gives you the local console address.

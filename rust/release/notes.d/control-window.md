@@ -1,1 +1,0 @@
-- Copying an image or loading a large mouse pointer leaves room for controller feedback and mouse mode changes.

@@ -1,1 +1,0 @@
-- **AV1 on NVIDIA keeps to your bitrate.** On Windows, pictures with fine grain could send about twice the bitrate you chose, which could make the stream stutter on a tight connection. AV1 now skips the encoder pass that caused it. H.264 and HEVC are unchanged.

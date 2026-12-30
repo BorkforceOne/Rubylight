@@ -1,1 +1,0 @@
-- **Maximum bitrate.** A new limit now takes effect in the running stream. Removing it gives the full picture quality back.

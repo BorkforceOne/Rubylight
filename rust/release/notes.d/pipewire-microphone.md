@@ -1,1 +1,0 @@
-- **Clearer microphone audio on Linux.** Fixed regular gaps in voice chat when PipeWire uses large audio blocks.

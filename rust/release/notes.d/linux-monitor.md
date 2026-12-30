@@ -1,1 +1,0 @@
-- **Linux monitors that start off.** When a preparation command turns on your chosen monitor, Rubylight waits for its picture and refresh rate before starting the game, privacy curtain and frame limit. Reconnecting to the running game keeps that layout.

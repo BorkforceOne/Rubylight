@@ -1,1 +1,0 @@
-- **Smoother gradients with AV1 on NVIDIA.** On Windows and Linux, 10-bit SDR now keeps the extra shades of skies and shadows all the way to the encoder. This uses twice as much memory for the encoder’s input pictures.

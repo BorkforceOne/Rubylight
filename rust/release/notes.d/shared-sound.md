@@ -1,1 +1,0 @@
-- **Linux sound.** A second viewer hears the game even if their PC speaker setting differs. Joining with surround sound keeps the first player’s sound running.

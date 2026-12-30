@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/wordmark-dark.png">
-    <img src="docs/media/readme/wordmark-light.png" width="320" alt="Rubylight 8.2">
+    <img src="docs/media/readme/wordmark-light.png" width="320" alt="Rubylight 8.3">
   </picture>
 </h1>
 <p align="center">
@@ -121,10 +121,10 @@ Then the timing. Nightjar has three ways to make the picture move the way the ga
 <details>
 <summary>Installer and portable package names</summary>
 
-Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.2.1) page becomes available on publication.
+Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.3.0) page becomes available on publication.
 
-- `rubylight-setup-8.2.1.exe` installs the Windows service and virtual display / gamepad drivers.
-- `rubylight-8.2.1-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
+- `rubylight-setup-8.3.0.exe` installs the Windows service and virtual display / gamepad drivers.
+- `rubylight-8.3.0-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
 
 </details>
 

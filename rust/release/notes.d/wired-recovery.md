@@ -1,1 +1,0 @@
-- After brief congestion on a wired connection, large pictures can reach you sooner again during a long session. The host checks for more room less often if the link stays slow.

@@ -1,1 +1,0 @@
-- **Pause and play.** The second game gets a display, HDR and a frame rate limit of its own instead of the first one’s. If you start it at the PC, its sound plays there. Back in the first game, its window is on the stream again. If the second game can’t start, the first one gets its display and sound back.

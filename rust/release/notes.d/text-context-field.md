@@ -1,1 +1,0 @@
-- **Text suggestions show text from around the field.** With **Send text context for suggestions** on, Chrome could add words from the page around the text field. Only the field's own text is sent now. Thanks to **cliwen21** (@cliwen21, #478).

@@ -743,6 +743,18 @@ export const features: Feature[] = [
     guide: 'nightjar/controls/#on-screen-controls',
   },
   {
+    id: 'controls-below',
+    area: 'controls',
+    name: { en: 'Buttons below the picture', de: 'Tasten unter dem Bild' },
+    text: {
+      en: 'The picture moves up and the touch controls sit below it, with a layout of their own. Nothing covers the game, on a foldable, a phone or a tablet.',
+      de: 'Das Bild rückt nach oben, die Bildschirmtasten liegen mit eigenem Layout darunter. So verdeckt nichts das Spiel, auf Foldable, Handy oder Tablet.',
+    },
+    on: mobile,
+    guide: 'nightjar/controls/#on-screen-controls',
+    since: '8.3',
+  },
+  {
     id: 'touch-zones',
     area: 'controls',
     name: { en: 'Touch zones for shooters', de: 'Touch-Zonen für Shooter' },
@@ -1041,6 +1053,19 @@ export const features: Feature[] = [
     text: { en: 'Open Nightjar and press once. If the PC is asleep, it wakes up first.', de: 'Öffne Nightjar und drück einmal. Schläft der PC, wacht er vorher auf.' },
     on: 'nightjar',
     guide: 'nightjar/console/#home',
+  },
+  {
+    id: 'playnite',
+    area: 'games',
+    name: { en: 'Playnite on the big screen', de: 'Playnite auf dem großen Bildschirm' },
+    text: {
+      en: 'Playnite Fullscreen appears in your library by itself. Pick a game with your controller, and when you quit it, you’re back in Playnite.',
+      de: 'Playnite Fullscreen steht von selbst in deiner Bibliothek. Wähl ein Spiel mit dem Controller, und wenn du es beendest, bist du zurück in Playnite.',
+    },
+    on: 'any',
+    pc: 'windows',
+    guide: 'configuration/#when-a-playnite-game-closes',
+    since: '8.3',
   },
   {
     id: 'all-pcs',

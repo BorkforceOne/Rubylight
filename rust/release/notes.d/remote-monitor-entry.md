@@ -1,2 +1,0 @@
-# Remote Monitor app entry
-- **Turn Remote Monitor off.** Turn off **Settings → Picture → Remote monitors → Remote Monitor app entry** to remove Remote Monitor from every device's app list and refuse new Remote Monitor sessions. A device that still has a remote monitor can resume or disconnect it. The switch is on by default. Thanks to **Jason** (@jtsorlinis, [#469](https://github.com/RamazanKara/Rubylight/pull/469)).

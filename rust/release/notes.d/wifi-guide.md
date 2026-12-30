@@ -1,1 +1,0 @@
-- The guide now explains how fast Rubylight sends video over Wi-Fi and how that differs from the starting speed when it adapts to the link. Thanks to **Zayr64** and **9SpeedRoll** ([#32](https://github.com/RamazanKara/Rubylight/issues/32)).

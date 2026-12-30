@@ -1,1 +1,0 @@
-- Updates and game covers now work with certificates trusted by the operating system and the signed-in Windows user’s manual proxy.

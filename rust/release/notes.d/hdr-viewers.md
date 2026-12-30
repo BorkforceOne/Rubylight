@@ -1,1 +1,0 @@
-- HDR and SDR viewers can share the same virtual display without starting a second capture or losing the separate mouse pointer.

@@ -1,1 +1,0 @@
-- Quitting the host while it downloads game covers no longer ends in a crash.

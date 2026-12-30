@@ -1,1 +1,0 @@
-- If your graphics driver is still starting, Rubylight checks again when the PC is idle so you can use RTX video features, sharper coloured text and higher frame rates on Mac without restarting the host.

@@ -1,1 +1,0 @@
-- **Your packet pacing setting counts again.** On devices with a small receive buffer, such as some TV boxes, large pictures could leave at half the rate you had set and arrive too late. Now only repair pictures are still sent more gently, and Off no longer slows any picture for the buffer ([#476](https://github.com/RamazanKara/Rubylight/issues/476)).

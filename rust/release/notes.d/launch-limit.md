@@ -1,1 +1,0 @@
-- With the RTSS frame limiter, Rubylight gets the picture and sound ready while it sets your frame limit. Games still wait for the limit before they start.

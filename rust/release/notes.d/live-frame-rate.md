@@ -1,1 +1,0 @@
-- Turn **Constant frame rate** on or off during a stream. Even on a still desktop, the change takes effect without reconnecting.

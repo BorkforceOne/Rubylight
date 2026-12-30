@@ -1,1 +1,0 @@
-- Rubylight retries a failed video format while the PC is idle. Nightjar can still use HEVC HDR when only the 8-bit check fails.

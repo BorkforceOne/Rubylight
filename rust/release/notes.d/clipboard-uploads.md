@@ -1,1 +1,0 @@
-- **Files and pictures copied on a device.** They now reach the PC over slow connections too. A copy stops only when the device goes quiet, disconnects, loses its permission or copies something else.

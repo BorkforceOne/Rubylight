@@ -1,1 +1,0 @@
-- Rubylight wakes the processor less often while nobody is streaming.

@@ -1,1 +1,0 @@
-- Nightjar can check your home connection while you choose a game. If the requested quality would overwhelm it, video starts at a lower bitrate and rises as the network allows.

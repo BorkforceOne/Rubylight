@@ -1,1 +1,0 @@
-- Windows skips a sound device check when the stream leaves your monitors on. Exclusive mode still remembers your HDMI speakers.

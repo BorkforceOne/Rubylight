@@ -1,1 +1,0 @@
-- On your home network, the stream keeps its Wi-Fi pacing when only the network port changes. Over the internet, the host checks the new connection afresh.
