@@ -59,6 +59,11 @@ pub fn for_device(app: &App, device: &str) -> App {
             }
             // The app's value under an earlier name of the key gives way too.
             let name = config::current_name(key);
+            // The game can still carry a force switch from before 8.2.
+            // It must not turn a device-specific Off back on during migration.
+            if name == config::VIRTUAL_DISPLAY_MODE {
+                overrides.remove(config::DD_ACTIVATE_VIRTUAL_DISPLAY);
+            }
             overrides.retain(|other, _| config::current_name(other) != name);
             overrides.insert(name.to_owned(), value.clone());
         }
@@ -288,6 +293,23 @@ mod tests {
         assert_eq!(
             for_device(&bare, "tv").extra[CONFIG],
             json!({"max_bitrate": 20000})
+        );
+    }
+
+    #[test]
+    fn device_off_replaces_an_older_game_force_switch() {
+        let game = app(json!({
+            "config-overrides": {"dd_activate_virtual_display": true},
+            "device-overrides": {"tv": {"config-overrides": {"virtual_display_mode": "disabled"}}}
+        }));
+        let merged = for_device(&game, "tv");
+        assert_eq!(
+            merged.extra[CONFIG],
+            json!({"virtual_display_mode": "disabled"})
+        );
+        assert_eq!(
+            for_device(&game, "other").extra[CONFIG]["dd_activate_virtual_display"],
+            true
         );
     }
 
