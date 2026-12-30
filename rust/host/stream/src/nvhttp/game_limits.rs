@@ -161,7 +161,7 @@ mod tests {
             game(2, "steam", ""),
         ];
         let project =
-            || remote::project("tv", remote::Owner::None, None, true, list(&apps)).entries;
+            || remote::project("tv", remote::Owner::None, None, true, true, list(&apps)).entries;
         let mut entries = project();
         // Preserve the host projection, including its existing Virtual Display policy.
         let expected: Vec<_> = entries.iter().filter(|e| e.id != 2).map(|e| e.id).collect();

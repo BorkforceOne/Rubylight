@@ -79,7 +79,7 @@ const FOR_CLIENTS = new RegExp(`^(${[
   /Playnite game ID and cover key are required|(Workstations|AI troubleshooting) requires a signed-in console\.|Sign in to the console to open this PC to guests\./,
   /Authenticate or pair first|This connection is already authenticated|Cannot authenticate while a pairing request is pending/,
   /Pairing over the unencrypted WebSocket needs .*|Reconnect and pair again: .*/,
-  /This will close the active stream but leave .*|This device already has a Remote Input or Remote Monitor session\. .*|Remote Input is off on this PC\. .*/,
+  /This will close the active stream but leave .*|This device already has a Remote Input or Remote Monitor session\. .*|Remote (?:Input|Monitor) is off on this PC\. .*/,
   /Remote Input or Remote Monitor is running\. .*|An app is already running\. .*|The previous stream is still closing\. .*/,
 ].map((part) => part.source).join('|')})$`);
 /** Only Windows shows it, in its list of what keeps the PC awake. */

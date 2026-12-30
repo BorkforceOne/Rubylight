@@ -352,6 +352,7 @@ keys = [
   "dd_config_revert_delay",
   "dd_snapshot_exclude_devices",
   "dd_snapshot_restore_hotkey",
+  "enable_remote_monitor",
   "remote_monitor_mute_audio",
   "remove_remote_monitor",
   "frame_pacing",
@@ -3871,6 +3872,20 @@ label = "Emergency restore hotkey"
 description = "Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck."
 details = "Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable."
 control = { kind = "text", placeholder = "Off (e.g. Ctrl+Alt+Shift+F9)", mono = true }
+
+[[setting]]
+key = "enable_remote_monitor"
+search = ["extra display", "view only"]
+part = "display_screen"
+type = "bool"
+default = true
+category = "display"
+group = "Remote monitors"
+label = "Remote Monitor app entry"
+description = "Show Remote Monitor in the app list so a device can act as an extra, view-only display. Turn it off to remove the entry and refuse new Remote Monitor sessions."
+details = "A device that still has a remote monitor can resume or disconnect it."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "enable_remote_monitor", doc = "Whether devices are offered Remote Monitor and may start one (`enable_remote_monitor`, on by default)." }
 
 [[setting]]
 key = "remote_monitor_mute_audio"

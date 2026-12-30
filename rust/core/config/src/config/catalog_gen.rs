@@ -988,6 +988,10 @@ impl Config {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
     }
+    /// Whether devices are offered Remote Monitor and may start one (`enable_remote_monitor`, on by default).
+    pub fn enable_remote_monitor(&self) -> bool {
+        self.boolean("enable_remote_monitor", true)
+    }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {
         let value = self.get("remove_remote_monitor", "never");

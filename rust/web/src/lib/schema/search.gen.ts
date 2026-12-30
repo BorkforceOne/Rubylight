@@ -119,6 +119,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   dd_refresh_rate_option: ['120 fps', '120 hz', '60 hz', '144 hz'],
   dd_disconnect_behavior: ['resolution not restored', 'monitor stays off'],
   dd_snapshot_restore_hotkey: ['monitor stays off', 'resolution not restored', 'reset displays'],
+  enable_remote_monitor: ['extra display', 'view only'],
   frame_limiter_enable: ['fps cap', 'limit fps', 'rivatuner'],
   virtual_display_refresh: ['120 fps', '144 hz', 'vrr'],
   dd_hdr_option: ['turn on hdr', 'washed out colors', 'auto hdr'],

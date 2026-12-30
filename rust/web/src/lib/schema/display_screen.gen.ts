@@ -184,6 +184,16 @@ export const settings: Setting[] = [
     default: '',
   },
   {
+    key: 'enable_remote_monitor',
+    label: 'Remote Monitor app entry',
+    description: 'Show Remote Monitor in the app list so a device can act as an extra, view-only display. Turn it off to remove the entry and refuse new Remote Monitor sessions.',
+    details: 'A device that still has a remote monitor can resume or disconnect it.',
+    category: 'display',
+    group: 'Remote monitors',
+    control: { kind: 'toggle' },
+    default: true,
+  },
+  {
     key: 'remote_monitor_mute_audio',
     label: 'Mute remote monitors',
     description: 'Send video and input without audio when a device connects as an extra remote monitor.',
