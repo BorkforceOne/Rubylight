@@ -63,10 +63,7 @@ fn variable(name: &str) -> Option<String> {
         let file = runtime()?.join("gamescope-environment");
         noted(&std::fs::read_to_string(file).ok()?, name)
     };
-    std::env::var(name)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .or_else(noted)
+    noted().or_else(|| std::env::var(name).ok().filter(|value| !value.is_empty()))
 }
 fn noted(file: &str, name: &str) -> Option<String> {
     file.lines()
@@ -78,16 +75,33 @@ fn runtime() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
 }
 
-pub(crate) fn socket() -> Option<PathBuf> {
-    let name = variable("GAMESCOPE_WAYLAND_DISPLAY").unwrap_or_else(|| "gamescope-0".into());
-    let path = runtime()?.join(name);
-    path.exists().then_some(path)
+/// Game Mode publishes its new socket in the session file. Never scan
+/// for another Gamescope instance: it could be a private game.
+pub(crate) fn socket(suffix: &str) -> Option<std::os::unix::net::UnixStream> {
+    let inherited = std::env::var("GAMESCOPE_WAYLAND_DISPLAY")
+        .ok()
+        .filter(|value| !value.is_empty());
+    session_socket(&runtime()?, inherited.as_deref(), suffix)
 }
-/// Where it takes keyboard and mouse.
-pub fn input_socket() -> Option<PathBuf> {
-    let mut path = socket()?.into_os_string();
-    path.push("-ei");
-    Some(path.into())
+
+pub(super) fn session_socket(
+    runtime: &std::path::Path,
+    inherited: Option<&str>,
+    suffix: &str,
+) -> Option<std::os::unix::net::UnixStream> {
+    let key = "GAMESCOPE_WAYLAND_DISPLAY";
+    let recorded = std::fs::read_to_string(runtime.join("gamescope-environment"))
+        .ok()
+        .and_then(|file| noted(&file, key));
+    let main = recorded.as_deref().or(inherited).unwrap_or("gamescope-0");
+    let path = |name: &str| runtime.join(format!("{name}{suffix}"));
+    crate::sockets::resolve(Some(&path(main)), || {
+        inherited.map(path).into_iter().collect()
+    })
+}
+/// Where Game Mode takes keyboard and mouse.
+pub fn input_socket() -> Option<std::os::unix::net::UnixStream> {
+    socket("-ei")
 }
 
 /// The X display for the games the host starts. Call it before the process has threads.
@@ -347,6 +361,7 @@ impl Still {
             .spawn(move || {
                 let mut front = front.ok();
                 let mut pace = Pace::default();
+                let mut retry = Instant::now();
                 for tick in (0..3).cycle() {
                     let Some(pictures) = watched.upgrade() else {
                         break;
@@ -357,8 +372,9 @@ impl Still {
                         (tick != 0 || front.place().is_ok()) && (!asks || front.redraw().is_ok())
                     });
                     // A game that ends takes its window or its display along.
-                    if !seen {
+                    if !seen && Instant::now() >= retry {
                         front = Front::connect().ok();
+                        retry = Instant::now() + Duration::from_millis(500);
                     }
                     std::thread::sleep(Pace::TICK);
                 }

@@ -8,8 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
-    os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -173,21 +172,15 @@ fn read() -> Result<Vec<Window>> {
     x11(X11::windows)
 }
 
-fn connect(path: &PathBuf) -> Result<UnixStream> {
-    let socket = UnixStream::connect(path).with_context(|| format!("{}", path.display()))?;
-    socket.set_read_timeout(Some(PATIENCE))?;
-    socket.set_write_timeout(Some(PATIENCE))?;
-    Ok(socket)
-}
 fn i3_socket() -> Option<PathBuf> {
     ["SWAYSOCK", "I3SOCK"]
         .iter()
         .find_map(std::env::var_os)
         .map(PathBuf::from)
 }
-fn i3(path: &PathBuf, kind: u32, body: &str) -> Result<Value> {
+fn i3(path: &Path, kind: u32, body: &str) -> Result<Value> {
     const MAGIC: &[u8] = b"i3-ipc";
-    let mut socket = connect(path)?;
+    let mut socket = crate::compositor_ipc(path, PATIENCE)?;
     let mut message = MAGIC.to_vec();
     message.extend((body.len() as u32).to_ne_bytes());
     message.extend(kind.to_ne_bytes());
@@ -279,8 +272,8 @@ fn hyprland_socket() -> Option<PathBuf> {
             .join(".socket.sock"),
     )
 }
-fn hyprland(path: &PathBuf, command: &str) -> Result<String> {
-    let mut socket = connect(path)?;
+fn hyprland(path: &Path, command: &str) -> Result<String> {
+    let mut socket = crate::compositor_ipc(path, PATIENCE)?;
     socket.write_all(command.as_bytes())?;
     let mut reply = String::new();
     socket.read_to_string(&mut reply)?;

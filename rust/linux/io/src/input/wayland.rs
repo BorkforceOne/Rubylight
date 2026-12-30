@@ -134,6 +134,11 @@ impl Virtual {
             .flush()
             .context("the compositor's connection for input ended")
     }
+    pub(super) fn disconnected(&self) -> bool {
+        // A full outgoing queue can also fail flush. Only a terminal
+        // connection error is remembered by the Wayland backend.
+        self.connection.backend().last_error().is_some()
+    }
     pub(super) fn caps(&self) -> bool {
         self.held
             .lock()
