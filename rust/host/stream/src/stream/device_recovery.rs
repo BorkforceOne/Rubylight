@@ -24,6 +24,32 @@ enum Phase {
 }
 
 impl DeviceRecovery {
+    pub fn warning(loss: DeviceLost) -> String {
+        #[cfg(target_os = "linux")]
+        if loss == DeviceLost::SLEEP {
+            return loss.to_string();
+        }
+        let message = format!(
+            "{loss}. Rebuilding capture and encoder. The picture may freeze for up to 30 seconds."
+        );
+        #[cfg(windows)]
+        let message = format!(
+            "{message} If the adapter remains unavailable (Code 31), reboot Windows before reconnecting."
+        );
+        message
+    }
+    pub fn woke(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self
+            .incident
+            .as_ref()
+            .is_some_and(|incident| incident.loss == DeviceLost::SLEEP)
+        {
+            return true;
+        }
+        false
+    }
+
     pub fn active(&self) -> bool {
         self.incident.is_some()
     }
@@ -71,7 +97,11 @@ impl DeviceRecovery {
         if let Some(Incident { loss, since, .. }) = &self.incident
             && now.duration_since(*since) >= TIMEOUT
         {
-            return Err(anyhow::Error::new(*loss).context("The GPU did not recover within 30 seconds; the stream has ended. Check Device Manager; if the adapter remains unavailable (Code 31), reboot Windows before reconnecting. The host console and /serverinfo remain available."));
+            #[cfg(windows)]
+            let reason = "The GPU did not recover within 30 seconds. The stream has ended. Check Device Manager. If the adapter remains unavailable (Code 31), reboot Windows before reconnecting. The host console and /serverinfo remain available.";
+            #[cfg(not(windows))]
+            let reason = "The picture did not return within 30 seconds. The stream has ended. Reconnect once your PC is awake and its display is ready.";
+            return Err(anyhow::Error::new(*loss).context(reason));
         }
         Ok(())
     }
@@ -92,6 +122,25 @@ mod tests {
     use super::*;
 
     const LOSS: DeviceLost = DeviceLost(0x887a0005_u32 as i32);
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ordinary_resume_never_recommends_windows_repairs() {
+        let mut recovery = DeviceRecovery::default();
+        let now = Instant::now();
+        assert!(recovery.lost(DeviceLost::SLEEP, now));
+        assert!(recovery.woke());
+        let advice = DeviceRecovery::warning(DeviceLost::SLEEP);
+        assert!(advice.contains("asleep"));
+        assert!(!advice.contains("driver") && !advice.contains("Windows"));
+        assert!(
+            !recovery
+                .check(now + TIMEOUT)
+                .unwrap_err()
+                .to_string()
+                .contains("Windows")
+        );
+    }
 
     #[test]
     fn normal_frames_leave_recovery_idle() {
@@ -126,7 +175,7 @@ mod tests {
         assert!(!recovery.output_ready(now + TIMEOUT));
         let error = recovery.check(now + TIMEOUT).unwrap_err();
         assert_eq!(DeviceLost::from_error(&error), Some(LOSS));
-        assert!(error.to_string().contains("Code 31"));
+        assert_eq!(error.to_string().contains("Code 31"), cfg!(windows));
         Ok(())
     }
 

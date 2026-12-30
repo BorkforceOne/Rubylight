@@ -328,7 +328,7 @@ unsafe extern "C" fn emit(context: *mut c_void, piece: *const ffi::Piece) {
 
 /// A native I/O failure is terminal for this render node until restart.
 /// The index is resolved once, before the worker starts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Card(u32);
 
 impl Default for Card {
@@ -337,7 +337,28 @@ impl Default for Card {
     }
 }
 
+/// Retains the shared device through rebuilds, even when no encoder is open.
+pub struct VideoSession(Card);
+impl Drop for VideoSession {
+    fn drop(&mut self) {
+        // SAFETY: exactly one matching start per session.
+        unsafe { ffi::rl_gpu_session(self.0.0, 0) }
+    }
+}
+
 impl Card {
+    pub fn set_idle(self, enable: bool) {
+        // SAFETY: this is a token from the native parser.
+        unsafe { ffi::rl_gpu_set_idle(self.0, enable.into()) }
+    }
+    pub fn follow(self, owner: &mut Option<VideoSession>) {
+        if owner.as_ref().is_some_and(|session| session.0 == self) {
+            return;
+        }
+        // SAFETY: the matching end is owned by VideoSession.
+        unsafe { ffi::rl_gpu_session(self.0, 1) }
+        *owner = Some(VideoSession(self));
+    }
     pub fn new(node: Option<&str>) -> Self {
         let path = node.and_then(|path| CString::new(path).ok());
         // SAFETY: the name remains valid while the native parser reads it.
@@ -366,17 +387,8 @@ impl Card {
     }
 }
 
-/// Keep the selected Vulkan device warm until the encoder has its own reference.
-pub struct Vulkan(ptr::NonNull<ffi::Av>);
-// SAFETY: this is a unique idle owner. FFmpeg device references may move across threads.
-unsafe impl Send for Vulkan {}
-impl Drop for Vulkan {
-    fn drop(&mut self) {
-        // SAFETY: the idle preparation handle is closed exactly once.
-        unsafe { ffi::rl_av_close(self.0.as_ptr()) };
-    }
-}
-pub fn prepare_nvenc(device: Option<&str>) -> Result<Vulkan, Error> {
+/// Prepare conversion before the first picture. Idle devices stay warm for quick reconnects.
+pub fn prepare_vulkan(device: Option<&str>) -> Result<(), Error> {
     let device = device
         .map(CString::new)
         .transpose()
@@ -384,10 +396,10 @@ pub fn prepare_nvenc(device: Option<&str>) -> Result<Vulkan, Error> {
     let mut error = [0; ROOM];
     let pointer = device.as_ref().map_or(ptr::null(), |t| t.as_ptr());
     // SAFETY: the string lives through the call, which copies what it keeps.
-    let prepared = unsafe { ffi::rl_av_prepare(pointer, error.as_mut_ptr(), ROOM) };
-    ptr::NonNull::new(prepared)
-        .map(Vulkan)
-        .ok_or_else(|| text(&error))
+    match unsafe { ffi::rl_av_prepare(pointer, error.as_mut_ptr(), ROOM) } {
+        0.. => Ok(()),
+        _ => Err(text(&error)),
+    }
 }
 
 /// A pre-opened VA display on a single render node. The encoder takes its own FFmpeg

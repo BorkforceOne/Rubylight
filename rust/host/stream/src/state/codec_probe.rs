@@ -761,6 +761,10 @@ impl Host {
         self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
         let busy = || yield_to_streams && self.launching_or_streaming();
+        #[cfg(target_os = "linux")]
+        let slept = butterpollo_win_graphics::device_loss::DeviceLost::interrupted_by_sleep();
+        #[cfg(target_os = "linux")]
+        let busy = || busy() || slept();
         // Until this pass publishes its result, keep advertising what the
         // separate PyroWave probe found last time.
         let pyrowave = self.codecs.load(std::sync::atomic::Ordering::Acquire) & PYROWAVE_CODECS;

@@ -369,6 +369,10 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
         return Err(loss.into());
     }
+    #[cfg(target_os = "linux")]
+    let slept = crate::device_loss::DeviceLost::interrupted_by_sleep();
+    #[cfg(target_os = "linux")]
+    let stop = &|| stop() || slept();
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
@@ -396,7 +400,15 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
         )
         .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
     let mut dispatched = false;
-    let result = exchange(request, stop, &*worker, &*pipe, &mut dispatched);
+    let result = exchange(
+        request,
+        stop,
+        &*worker,
+        &*pipe,
+        &mut dispatched,
+        #[cfg(target_os = "linux")]
+        lease.as_ref(),
+    );
     #[cfg(target_os = "linux")]
     if let Some(lease) = lease {
         return result.map_err(|error| {
@@ -418,6 +430,7 @@ fn exchange(
     worker: &dyn UserChild,
     pipe: &dyn crate::user_helper::HelperPipe,
     dispatched: &mut bool,
+    #[cfg(target_os = "linux")] lease: Option<&crate::encoder::ChildCheck>,
 ) -> Result<Reply> {
     let pid = worker.pid();
     let deadline = Instant::now() + TIMEOUT;
@@ -437,6 +450,10 @@ fn exchange(
     }
     #[cfg(target_os = "linux")]
     let latch = crate::device_loss::DeviceLost::watch_probe();
+    #[cfg(target_os = "linux")]
+    if stop() {
+        return Err(Interrupted.into());
+    }
     pipe.send_json(request)
         .map_err(|error| ended(worker, error))?;
     *dispatched = true;
@@ -452,6 +469,11 @@ fn exchange(
     // then crashes or the pipe closes during shutdown.
     #[cfg(target_os = "linux")]
     if matches!(reply, Reply::Lost { fatal: true, .. }) {
+        // Preserve a real AMD failure even when sleep has retired the old
+        // native latch and the pipe closes before the acknowledgement.
+        if let Some(lease) = lease {
+            lease.pause();
+        }
         let node = capture::stream_node(&request.selection()).ok();
         latch(node.as_deref().and_then(std::path::Path::to_str));
     }

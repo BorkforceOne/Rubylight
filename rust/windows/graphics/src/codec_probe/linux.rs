@@ -31,6 +31,12 @@ fn failed(dispatched: bool, error: &Error, code: Option<u32>) -> bool {
             || !error.is::<Interrupted>() && code.is_some_and(|c| c != 0))
 }
 
+// Inspect the exit code before sending terminate. A child already dead on
+// wake was not killed by our cancellation.
+fn crashed_on_wake(dispatched: bool, retired: bool, code: Option<u32>) -> bool {
+    dispatched && retired && code.is_some_and(|status| status != 0)
+}
+
 pub(super) fn finish(
     lease: ChildCheck,
     worker: Box<dyn UserChild>,
@@ -39,7 +45,7 @@ pub(super) fn finish(
 ) {
     // Before the request reaches the helper no driver call is at fault.
     let code = worker.exit_code().ok().flatten();
-    if failed(dispatched, error, code) {
+    if failed(dispatched, error, code) || crashed_on_wake(dispatched, lease.retired(), code) {
         lease.pause();
     }
     if code.is_some() {
@@ -113,6 +119,15 @@ mod tests {
             lease.recv_timeout(Duration::from_secs(1)),
             Err(RecvTimeoutError::Disconnected)
         );
+    }
+
+    #[test]
+    fn a_dispatched_child_dead_before_sleep_cancellation_blocks_the_next_mode() {
+        assert!(crashed_on_wake(true, true, Some(134)));
+        assert!(!crashed_on_wake(true, true, None));
+        assert!(!crashed_on_wake(true, true, Some(0)));
+        assert!(!crashed_on_wake(false, true, Some(134)));
+        assert!(!crashed_on_wake(true, false, Some(134)));
     }
 
     #[test]

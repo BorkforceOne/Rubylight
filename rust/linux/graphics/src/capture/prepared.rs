@@ -9,16 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Ready {
-    generation: u64,
-    vaapi: Option<Vaapi>,
-    release_vulkan: Option<mpsc::Sender<()>>,
-}
-static READY: Mutex<Ready> = Mutex::new(Ready {
-    generation: 0,
-    vaapi: None,
-    release_vulkan: None,
-});
+static READY: Mutex<(u64, Option<Vaapi>)> = Mutex::new((0, None));
 
 pub struct Preparing(mpsc::Receiver<()>);
 impl Preparing {
@@ -55,28 +46,13 @@ pub fn prepare(
             .spawn(move || {
                 let began = Instant::now();
                 match encoder::prepare(&adapter, &pnp_id, &setting) {
-                    Ok(encoder::Prepared::Vaapi(device)) => {
+                    Ok(Some(device)) => {
                         let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
-                        if state.generation == generation {
-                            state.vaapi = Some(device);
+                        if state.0 == generation {
+                            state.1 = Some(device);
                         }
                     }
-                    Ok(encoder::Prepared::Vulkan(device)) => {
-                        // An abandoned handshake may have no video worker to
-                        // release the device. Bound the warmup to the launch.
-                        let (release, idle) = mpsc::channel();
-                        let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
-                        if state.generation != generation {
-                            return;
-                        }
-                        state.release_vulkan = Some(release);
-                        drop(state);
-                        done(began, began.elapsed());
-                        drop(making);
-                        let _ = idle.recv_timeout(Duration::from_secs(30));
-                        drop(device);
-                        return;
-                    }
+                    Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(error = %format!("{error:#}"), "GPU not prepared")
                     }
@@ -91,14 +67,23 @@ pub fn prepare(
     Preparing(ready)
 }
 
-fn advance() -> u64 {
+fn retire() -> (u64, Option<Vaapi>) {
     let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
-    state.generation = state.generation.wrapping_add(1);
-    let old = (state.vaapi.take(), state.release_vulkan.take());
-    let generation = state.generation;
+    state.0 = state.0.wrapping_add(1);
+    let old = state.1.take();
+    let generation = state.0;
     drop(state);
-    drop(old);
-    generation
+    (generation, old)
+}
+fn advance() -> u64 {
+    retire().0
+}
+
+/// Never hold up logind's wake signal inside a driver's destructor.
+pub(crate) fn power_change() {
+    if let (_, Some(old)) = retire() {
+        std::thread::spawn(move || drop(old));
+    }
 }
 
 pub fn release() {
@@ -107,5 +92,5 @@ pub fn release() {
 
 pub(crate) fn take(node: &str) -> Option<Vaapi> {
     let mut state = READY.lock().unwrap_or_else(|e| e.into_inner());
-    state.vaapi.take_if(|device| device.node() == node)
+    state.1.take_if(|device| device.node() == node)
 }

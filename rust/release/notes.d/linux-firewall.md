@@ -1,1 +1,1 @@
-- On Linux, the console tells you when it cannot read ufw rules or confirm that every streaming port is open. It shows the command for your ports and the firewalld zones that need attention.
+- On Linux, the console checks every streaming port at startup. If a port is closed, it shows the command to open the ports in ufw or the affected firewalld zones.

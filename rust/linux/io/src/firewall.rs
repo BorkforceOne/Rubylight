@@ -112,14 +112,29 @@ fn policies<'a>(active: &'a str, zone: &str) -> Vec<&'a str> {
         .collect()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Access {
+    Open,
+    Closed,
+    Unknown,
+}
+
 /// Only unconditional openings count. A rich rule may apply to another address.
 fn zone_lets_in(
     zone: &str,
     ports: &Ports,
     service: impl Fn(&str) -> Result<String>,
-) -> Result<bool> {
+) -> Result<Access> {
+    if zone
+        .lines()
+        .any(|line| line.trim_start().starts_with("rule "))
+        || words(zone, "rich rules").next().is_some()
+        || words(zone, "target").next().is_none()
+    {
+        return Ok(Access::Unknown);
+    }
     if words(zone, "target").any(|target| target == "ACCEPT") {
-        return Ok(true);
+        return Ok(Access::Open);
     }
     let mut open: Vec<String> = words(zone, "ports").map(str::to_owned).collect();
     let mut protocols: Vec<String> = words(zone, "protocols").map(str::to_owned).collect();
@@ -139,7 +154,11 @@ fn zone_lets_in(
     for protocol in protocols {
         open.push(format!("1-65535/{protocol}"));
     }
-    Ok(lets_in(&open, ports))
+    Ok(if lets_in(&open, ports) {
+        Access::Open
+    } else {
+        Access::Closed
+    })
 }
 
 fn check_zones(
@@ -148,8 +167,12 @@ fn check_zones(
     query: impl Fn(&[&str]) -> Result<String>,
 ) -> Result<Option<String>> {
     let default = query(&["--get-default-zone"])?;
-    let [own, _ranges] = zones(&query(&["--get-active-zones"])?, default.trim(), interfaces);
-    let active = query(&["--get-active-policies"]);
+    let [own, ranges] = zones(&query(&["--get-active-zones"])?, default.trim(), interfaces);
+    // Source zones take precedence. We don't yet know the client's address.
+    if !ranges.is_empty() {
+        return Ok(None);
+    }
+    let active = query(&["--get-active-policies"])?;
     let mut missing = Vec::new();
     for zone in own {
         // Never put arbitrary command output in a suggested shell command.
@@ -160,19 +183,16 @@ fn check_zones(
                     .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)),
             "unknown zone"
         );
-        let check = || -> Result<bool> {
+        let check = || -> Result<Access> {
             let mut rules = query(&[&format!("--zone={zone}"), "--list-all"])?;
             let services = |name: &str| query(&[&format!("--info-service={name}")]);
-            let policies = policies(active.as_deref().unwrap_or_default(), &zone);
-            for policy in policies {
-                if let Ok(policy) = query(&[&format!("--info-policy={policy}")]) {
-                    rules.push('\n');
-                    rules.push_str(&policy);
-                }
+            for policy in policies(&active, &zone) {
+                rules.push('\n');
+                rules.push_str(&query(&[&format!("--info-policy={policy}")])?);
             }
             zone_lets_in(&rules, ports, services)
         };
-        if !matches!(check(), Ok(true)) && !missing.contains(&zone) {
+        if matches!(check(), Ok(Access::Closed)) && !missing.contains(&zone) {
             missing.push(zone);
         }
     }
@@ -207,22 +227,13 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
 }
 
 fn firewalld_message(zones: &[String], ports: &Ports) -> String {
-    let (why, commands) = if zones.is_empty() {
-        ("Rubylight cannot read firewalld's active zones. Use sudo firewall-cmd --get-active-zones to find your network, then replace ZONE with its name".to_owned(), firewalld_command("ZONE", ports))
-    } else {
-        (
-            format!(
-                "Rubylight could not confirm all streaming ports are open in firewalld ({})",
-                zones.join(", ")
-            ),
-            zones
-                .iter()
-                .map(|zone| firewalld_command(zone, ports))
-                .collect(),
-        )
-    };
+    let commands: String = zones
+        .iter()
+        .map(|zone| firewalld_command(zone, ports))
+        .collect();
     format!(
-        "{why}. If you trust the selected networks, run\n{commands}sudo firewall-cmd --reload\nThen try connecting again"
+        "Some streaming ports are closed in firewalld ({}). If you trust these networks, run\n{commands}sudo firewall-cmd --reload\nThen try connecting again",
+        zones.join(", ")
     )
 }
 
@@ -235,27 +246,37 @@ fn firewalld_command(zone: &str, ports: &Ports) -> String {
 
 /// ufw's user.rules stores one tuple per rule. Lists and ranges can span
 /// multiple lines, and the same base port can change every required port.
-fn ufw_lets_in(rules: &str, ports: &Ports) -> bool {
+fn ufw_access(rules: &str, ports: &Ports) -> Access {
     let mut entries = Vec::new();
     for line in rules
         .lines()
         .filter_map(|line| line.strip_prefix("### tuple ### "))
     {
-        let mut fields = line.split_whitespace();
-        let (Some(action), Some(protocol), Some(open)) =
-            (fields.next(), fields.next(), fields.next())
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [
+            action,
+            protocol,
+            open,
+            destination,
+            source_port,
+            source,
+            direction,
+        ] = fields.as_slice()
         else {
-            continue;
+            // Profile rules can grant access without spelling out their ports.
+            return Access::Unknown;
         };
-        // An outbound or source-restricted rule cannot establish general access.
         if !matches!(action.split('_').next(), Some("allow" | "limit"))
-            || !matches!(fields.nth(2), Some("0.0.0.0/0" | "any"))
-            || fields.next() != Some("in")
+            || direction.starts_with("out")
         {
             continue;
         }
+        let any = |address: &str| matches!(address, "0.0.0.0/0" | "any");
+        if !any(source) || !any(destination) || *source_port != "any" || *direction != "in" {
+            return Access::Unknown;
+        }
         for transport in ["tcp", "udp"] {
-            if protocol == transport || protocol == "any" {
+            if *protocol == transport || *protocol == "any" {
                 for range in open.split(',') {
                     let range = if range == "any" {
                         "1-65535".into()
@@ -267,7 +288,11 @@ fn ufw_lets_in(rules: &str, ports: &Ports) -> bool {
             }
         }
     }
-    lets_in(&entries, ports)
+    if lets_in(&entries, ports) {
+        Access::Open
+    } else {
+        Access::Closed
+    }
 }
 
 fn ufw_problem(ports: &Ports, read: impl Fn(&str) -> std::io::Result<String>) -> Option<String> {
@@ -275,35 +300,29 @@ fn ufw_problem(ports: &Ports, read: impl Fn(&str) -> std::io::Result<String>) ->
         text.lines()
             .any(|l| l.trim().replace('"', "").eq_ignore_ascii_case(line))
     };
-    let reason = match read("/etc/ufw/ufw.conf") {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => "Rubylight cannot read whether ufw is enabled",
-        Ok(config) if !set(&config, "ENABLED=yes") => return None,
-        Ok(_) => {
-            if read("/etc/default/ufw").is_ok_and(|text| set(&text, "DEFAULT_INPUT_POLICY=ACCEPT"))
-            {
-                return None;
-            }
-            match read("/etc/ufw/user.rules") {
-                Ok(text) if ufw_lets_in(&text, ports) => return None,
-                Ok(_) => "Rubylight could not confirm all streaming ports are open in ufw",
-                Err(_) => "Rubylight cannot read ufw's rules. The ports may already be open",
-            }
-        }
-    };
-    Some(format!(
-        "{reason}. If you trust this network and need to open the ports, run\nsudo ufw allow {},{},{}/tcp && sudo ufw allow {}:{}/udp\nThen try connecting again",
+    if !set(&read("/etc/ufw/ufw.conf").ok()?, "ENABLED=yes") {
+        return None;
+    }
+    let defaults = read("/etc/default/ufw").ok()?;
+    if !["DEFAULT_INPUT_POLICY=DROP", "DEFAULT_INPUT_POLICY=REJECT"]
+        .iter()
+        .any(|policy| set(&defaults, policy))
+    {
+        return None;
+    }
+    let rules = read("/etc/ufw/user.rules").ok()?;
+    (ufw_access(&rules, ports) == Access::Closed).then(|| format!(
+        "Some streaming ports are closed in ufw. If you trust this network, run\nsudo ufw allow {},{},{}/tcp && sudo ufw allow {}:{}/udp\nThen try connecting again",
         ports.https, ports.http, ports.rtsp, ports.video, ports.audio
     ))
 }
 
-/// Keep checking the other firewall when one cannot be read. An unknown
-/// result needs a visible advisory too, without any privilege escalation.
+/// An unreadable or conditional rule may already allow this client.
 pub fn problems(_program: &Path, base_port: u16) -> Result<Vec<String>> {
     let ports = &Ports::from_base(base_port);
     let firewalld = firewalld_problem(ports).unwrap_or_else(|error| {
         tracing::debug!(%error, "firewalld information unavailable");
-        Some(firewalld_message(&[], ports))
+        None
     });
     let ufw = ufw_problem(ports, |file| std::fs::read_to_string(file));
     Ok(firewalld.into_iter().chain(ufw).collect())

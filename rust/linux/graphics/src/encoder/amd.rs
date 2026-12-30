@@ -5,7 +5,7 @@ use super::interrupted::{self, messages};
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::sync::{
-    Arc, Condvar, LazyLock, Mutex,
+    Arc, Condvar, LazyLock, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
@@ -48,7 +48,7 @@ impl Lease {
     }
 
     pub(super) fn pause(&self) {
-        if !self.stale() && !self.gate.paused.swap(true, Ordering::AcqRel) {
+        if !self.gate.paused.swap(true, Ordering::AcqRel) {
             interrupted::notify();
         }
     }
@@ -136,6 +136,36 @@ impl Drop for Lease {
 
 static CARDS: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Mutex::default);
 
+// A worker can be stuck in the driver while the video thread has already
+// requested a rebuild. A weak watch never extends its ownership of the card.
+static WORKERS: Mutex<Vec<Weak<Lease>>> = Mutex::new(Vec::new());
+pub(super) fn track(lease: &Arc<Lease>) {
+    let mut workers = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+    workers.retain(|worker| worker.strong_count() != 0);
+    workers.push(Arc::downgrade(lease));
+}
+
+pub(super) fn after_wake() {
+    let old: Vec<_> = WORKERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|worker| worker.upgrade().is_some_and(|lease| lease.stale()))
+        .cloned()
+        .collect();
+    if !old.is_empty() {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            pause_unclosed(&old);
+        });
+    }
+}
+fn pause_unclosed(workers: &[Weak<Lease>]) {
+    for lease in workers.iter().filter_map(Weak::upgrade) {
+        lease.pause();
+    }
+}
+
 pub(super) fn any_paused() -> bool {
     CARDS
         .lock()
@@ -195,6 +225,52 @@ pub(super) fn enter(backend: &str, node: Option<&str>, check: bool) -> Result<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_deadline_pauses_only_the_encoder_that_never_closed() {
+        use crate::device_loss::DeviceLost;
+        // A simulated sleep changes the whole process's device generation.
+        if std::env::var_os("RUBYLIGHT_FAKE_AMD_WAKE").is_none() {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("RUBYLIGHT_FAKE_AMD_WAKE", "1")
+                .arg("wake_deadline_pauses_only")
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+                "{run:?}"
+            );
+            return;
+        }
+        let fake = |node, check| enter("amf", Some(node), check).unwrap().unwrap();
+        let worker = Arc::new(fake("renderD231", false));
+        let healthy = Arc::new(fake("renderD232", false));
+        track(&worker);
+        track(&healthy);
+        let child = super::super::ChildCheck(fake("renderD233", true));
+        DeviceLost::power_changed(true);
+        assert!(child.retired());
+        DeviceLost::power_changed(false);
+        drop(healthy);
+        // Mesa has already ended the dispatched child. This is a genuine
+        // failure even though the helper was open before the sleep.
+        child.pause();
+        drop(child);
+        assert!(enter("amf", Some("renderD233"), true).is_err());
+        assert_eq!(interrupted::reason("renderD233"), Some(messages::STOPPED));
+        assert!(!worker.paused());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !worker.paused() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(interrupted::reason("renderD231"), Some(messages::STOPPED));
+        assert!(enter("amf", Some("renderD231"), true).is_err());
+        assert!(enter("amf", Some("renderD232"), true).is_ok());
+        assert!(retry().is_err());
+        drop(worker);
+        assert!(retry().unwrap());
+    }
 
     #[test]
     fn checks_leave_no_picture_or_device_in_the_next_stream() {

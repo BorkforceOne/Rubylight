@@ -325,7 +325,14 @@ impl SessionThread<'_> {
             };
         }
 
+        // The session keeps the device while a mode change replaces its encoder.
+        #[cfg(target_os = "linux")]
+        let mut video_device = None;
         while !s.stopping() && !h.stop.load(Ordering::Acquire) {
+            #[cfg(target_os = "linux")]
+            if let Some(active) = encoder.as_ref() {
+                active.keep_device(&mut video_device);
+            }
             progress.mark(crate::stall_watch::Phase::Loop);
             if let Some(sender) = inline_sender.video_sender.get() {
                 sender.backlog()?;

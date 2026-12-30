@@ -4,10 +4,40 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceLost(pub i32);
 
+// A missing second logind signal must not leave the host asleep forever.
+// Serialise the fallback against a real wake and the next suspend.
+static SLEEP: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+fn change_power(preparing: bool, expected: Option<u64>) -> Option<u64> {
+    let mut sequence = SLEEP.lock().unwrap_or_else(|e| e.into_inner());
+    if expected.is_some_and(|ticket| ticket != *sequence) {
+        return None;
+    }
+    *sequence = sequence.wrapping_add(1);
+    rubylight_linux_encode::Card::power_changed(preparing);
+    crate::capture::prepared::power_change();
+    if !preparing {
+        crate::encoder::after_wake();
+    }
+    Some(*sequence)
+}
+
 impl DeviceLost {
+    /// Distinct from a real driver cancellation.
+    pub const SLEEP: Self = Self(-libc::ECANCELED);
     pub fn power_changed(preparing: bool) {
-        rubylight_linux_encode::Card::power_changed(preparing);
-        crate::capture::prepared::release();
+        let ticket = change_power(preparing, None);
+        if preparing {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                change_power(false, ticket);
+            });
+        }
+    }
+
+    pub fn interrupted_by_sleep() -> impl Fn() -> bool {
+        let cycle = rubylight_linux_encode::Card::default();
+        move || cycle.stale()
     }
 
     /// Set only by our AMD stall watch, independent of a native EIO.
@@ -79,6 +109,9 @@ impl DeviceLost {
 }
 impl std::fmt::Display for DeviceLost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if *self == Self::SLEEP {
+            return f.write_str("The PC was asleep. The picture will return in a moment.");
+        }
         if *self == Self::AMD_TIMEOUT {
             return f.write_str(crate::encoder::interrupted::messages::STOPPED);
         }
@@ -117,8 +150,17 @@ mod tests {
         }
         let node = Some("renderD239");
         let before = DeviceLost::watch_probe();
-        DeviceLost::power_changed(true);
+        let cancelled = DeviceLost::interrupted_by_sleep();
+        let first = change_power(true, None);
+        assert!(cancelled());
         DeviceLost::power_changed(false);
+        let fresh = DeviceLost::interrupted_by_sleep();
+        assert!(change_power(false, first).is_none());
+        assert!(!fresh());
+        let second = change_power(true, None);
+        assert!(DeviceLost::interrupted_by_sleep()());
+        assert!(change_power(false, second).is_some());
+        assert!(!DeviceLost::interrupted_by_sleep()());
         before(node);
         assert!(DeviceLost::latched(node).is_none());
         DeviceLost::watch_probe()(node);

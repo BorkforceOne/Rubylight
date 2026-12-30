@@ -25,7 +25,7 @@ fn service(name: &str) -> Result<String> {
 }
 
 fn zone_open(text: &str) -> bool {
-    zone_lets_in(text, &Ports::from_base(PORT), service).unwrap()
+    zone_lets_in(text, &Ports::from_base(PORT), service).unwrap() == Access::Open
 }
 
 #[test]
@@ -55,12 +55,15 @@ fn a_range_of_open_ports_is_not_a_blocked_one() {
 fn a_host_on_other_ports_needs_those() {
     let ports = Ports::from_base(48989);
     let usual = zone("sunshine", "");
-    assert!(!zone_lets_in(&usual, &ports, service).unwrap());
+    assert_eq!(
+        zone_lets_in(&usual, &ports, service).unwrap(),
+        Access::Closed
+    );
     let own = zone(
         "",
         "48984/tcp 48989/tcp 49010/tcp 48998/udp 48999/udp 49000/udp",
     );
-    assert!(zone_lets_in(&own, &ports, service).unwrap());
+    assert_eq!(zone_lets_in(&own, &ports, service).unwrap(), Access::Open);
     assert!(!zone_open(&own));
 }
 
@@ -135,19 +138,30 @@ fn the_zones_of_the_network_count() {
 }
 
 #[test]
-fn only_missing_interface_zones_are_named_even_with_an_open_source_zone() {
+fn only_the_closed_interface_zone_is_named() {
     let inspect = |policy: &str| {
-        check_zones(&Ports::from_base(PORT), &["eth0".into(), "wlan0".into()], |args| Ok(match args {
-            ["--get-default-zone"] => "public\n".into(),
-            ["--get-active-zones"] => "trusted\n  sources: 10.1.0.0/16\nhome\n  interfaces: wlan0\npublic\n  interfaces: eth0\n".into(),
-            ["--get-active-policies"] => "local\n  ingress-zones: ANY\n  egress-zones: HOST\n".into(),
-            ["--info-policy=local"] => policy.into(),
-            ["--zone=public", "--list-all"] => zone("", "47989/tcp"),
-            ["--zone=home", "--list-all"] => zone("sunshine", ""),
-            ["--zone=trusted", "--list-all"] => "target: ACCEPT".into(),
-            ["--info-service=sunshine"] => service("sunshine")?,
-            _ => panic!("{args:?}"),
-        })).unwrap()
+        check_zones(
+            &Ports::from_base(PORT),
+            &["eth0".into(), "wlan0".into()],
+            |args| {
+                Ok(match args {
+                    ["--get-default-zone"] => "public\n".into(),
+                    ["--get-active-zones"] => {
+                        "home\n  interfaces: wlan0\npublic\n  interfaces: eth0\n".into()
+                    }
+                    ["--get-active-policies"] => {
+                        "local\n  ingress-zones: ANY\n  egress-zones: HOST\n".into()
+                    }
+                    ["--info-policy=local"] => policy.into(),
+                    ["--zone=public", "--list-all"] => zone("", "47989/tcp"),
+                    ["--zone=home", "--list-all"] => zone("sunshine", ""),
+                    ["--zone=trusted", "--list-all"] => "target: ACCEPT".into(),
+                    ["--info-service=sunshine"] => service("sunshine")?,
+                    _ => panic!("{args:?}"),
+                })
+            },
+        )
+        .unwrap()
     };
     let result = inspect("ports: 22/tcp").unwrap();
     assert!(result.contains("sudo firewall-cmd --permanent --zone=public --add-port=47984/tcp --add-port=47989/tcp --add-port=48010/tcp --add-port=47998-48000/udp && sudo firewall-cmd --reload"));
@@ -166,18 +180,32 @@ fn the_advice_opens_every_zone_of_the_network() {
 }
 
 #[test]
-fn unreadable_ufw_rules_are_uncertain_and_the_command_uses_the_configured_ports() {
-    let problem = |enabled, accept| {
+fn cachyos_ufw_advice_requires_a_known_closed_port() {
+    let problem = |rules: Option<&str>, policy: &str| {
         ufw_problem(&Ports::from_base(48989), |file| match file {
-            "/etc/ufw/ufw.conf" => Ok(if enabled { "ENABLED=yes" } else { "ENABLED=no" }.into()),
-            "/etc/default/ufw" if accept => Ok("DEFAULT_INPUT_POLICY=ACCEPT".into()),
-            _ => Err(std::io::ErrorKind::PermissionDenied.into()),
+            "/etc/ufw/ufw.conf" => Ok("ENABLED=yes".into()),
+            "/etc/default/ufw" => Ok(format!("DEFAULT_INPUT_POLICY=\"{policy}\"")),
+            _ => rules
+                .map(str::to_owned)
+                .ok_or(std::io::ErrorKind::PermissionDenied.into()),
         })
     };
-    assert!(problem(false, false).is_none());
-    assert!(problem(true, true).is_none());
-    let advice = problem(true, false).unwrap();
-    assert!(advice.contains("cannot read ufw's rules"));
+    assert!(problem(None, "DROP").is_none());
+    assert!(problem(Some("*filter"), "ACCEPT").is_none());
+    for tail in [
+        "192.168.1.0/24 in",
+        "0.0.0.0/0 KDE%20Connect - in",
+        "0.0.0.0/0 in_eth0",
+    ] {
+        let rule = format!("### tuple ### allow any any 0.0.0.0/0 any {tail}");
+        assert_eq!(ufw_access(&rule, &Ports::from_base(48989)), Access::Unknown);
+        assert!(problem(Some(&rule), "DROP").is_none());
+    }
+    let advice = problem(
+        Some("### tuple ### allow tcp 48989 0.0.0.0/0 any 0.0.0.0/0 in"),
+        "DROP",
+    )
+    .unwrap();
     assert!(
         advice.contains("sudo ufw allow 48984,48989,49010/tcp && sudo ufw allow 48998:49000/udp")
     );
@@ -186,6 +214,7 @@ fn unreadable_ufw_rules_are_uncertain_and_the_command_uses_the_configured_ports(
 #[test]
 fn ufw_rules_name_ports_in_lists_and_ranges() {
     let ports = Ports::from_base(PORT);
+    let ufw_lets_in = |rules: &str, ports| ufw_access(rules, ports) == Access::Open;
     let rule = |allow: &str| format!("### tuple ### {allow} 0.0.0.0/0 any 0.0.0.0/0 in\n");
     let tcp = rule("allow tcp 47984,47989,47990,48010");
     let udp = rule("allow udp 47998:48000");
@@ -220,17 +249,42 @@ fn ufw_rules_name_ports_in_lists_and_ranges() {
 #[test]
 fn unknown_firewalld_zone_never_guesses_or_copies_a_command_from_the_rules() {
     let ports = Ports::from_base(48989);
-    let unknown = firewalld_message(&[], &ports);
-    assert!(unknown.contains("--get-active-zones"));
-    assert!(unknown.contains("--zone=ZONE --add-port=48984/tcp"));
     assert!(check_zones(&ports, &[], |_| Ok("unexpected;zone".into())).is_err());
-    let partial = check_zones(&ports, &[], |args| match args {
-        ["--get-default-zone"] => Ok("lan".into()),
-        ["--get-active-zones"] => Ok(String::new()),
-        _ => bail!("not authorized"),
-    })
-    .unwrap()
-    .unwrap();
-    assert!(partial.contains("--zone=lan "));
-    assert!(!partial.contains("--zone=ZONE"));
+    assert!(
+        check_zones(&ports, &[], |args| match args {
+            ["--get-default-zone"] => Ok("lan".into()),
+            ["--get-active-zones"] | ["--get-active-policies"] => Ok(String::new()),
+            _ => bail!("not authorized"),
+        })
+        .unwrap()
+        .is_none()
+    );
+}
+
+#[test]
+fn fedora_and_bazzite_only_warn_for_a_known_closed_network() {
+    let inspect = |sources: &str, rules: &str| {
+        check_zones(&Ports::from_base(PORT), &["eth0".into()], |args| {
+            Ok(match args {
+                ["--get-default-zone"] => "public".into(),
+                ["--get-active-zones"] => format!("public\n  interfaces: eth0\n{sources}"),
+                ["--get-active-policies"] => String::new(),
+                ["--zone=public", "--list-all"] => rules.into(),
+                ["--info-service=ssh"] => service("ssh")?,
+                _ => panic!("{args:?}"),
+            })
+        })
+        .unwrap()
+    };
+    let public = zone("ssh", "");
+    assert!(inspect("", &public).is_some());
+    assert!(inspect("", &zone("ssh", "1025-65535/udp 1025-65535/tcp")).is_none());
+    assert!(inspect("trusted\n  sources: 10.1.0.0/16\n", &public).is_none());
+    assert!(
+        inspect(
+            "",
+            &(public + "  rule family=\"ipv4\" source address=\"192.168.0.0/16\" accept\n")
+        )
+        .is_none()
+    );
 }

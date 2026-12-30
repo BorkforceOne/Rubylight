@@ -123,7 +123,8 @@ sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm tr
   firewall warning. On a trusted network with the default ports, the streaming ports
   are TCP 47984, 47989 and 48010 and UDP 47998–48000. The admin console can stay local.
   For ufw use `sudo ufw allow 47984,47989,48010/tcp && sudo ufw allow 47998:48000/udp`.
-  If Rubylight cannot read ufw rules, check `sudo ufw status` before adding them.
+  Check `sudo ufw status` first. Rubylight checks once at startup and skips warnings
+  for rules it cannot read or that apply only to certain networks.
   For firewalld, match the zone in the console to the interface on your home network
   with `firewall-cmd --get-active-zones`. Leave unrelated networks closed.
 - **No screen** — accept the local screen-sharing question if one appears. On a standalone
