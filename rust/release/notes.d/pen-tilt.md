@@ -1,0 +1,1 @@
+- On Linux, tilting your pen shades in the direction you lean it.

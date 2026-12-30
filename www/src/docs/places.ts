@@ -113,6 +113,7 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
     'everyday-use': [
       ['client/docs/console.md', 'Home and the session menu'],
       ['client/docs/sharing.md', 'Clipboard, files and USB'],
+      ['client/plugins/README.md', 'Design your own look', 'plugins'],
       ['client/docs/FRONTENDS.md', 'Your own launcher', 'launchers'],
       ['client/docs/json-interface.md', 'JSON for other programs'],
     ],
@@ -182,6 +183,7 @@ export const descriptions: Readonly<Record<string, string>> = {
   'client/docs/devices.md': 'How fast Android devices decode video: the results so far, and how to measure your own device with Nightjar.',
   'client/docs/faq.md': 'Short answers about Nightjar: what you need, whether it works without Rubylight, which codec to choose, and how to play away from home.',
   'client/docs/mouse-pace.md': 'How Nightjar on Windows and Linux sends mouse motion, keys and clicks right away, even while a picture waits for the screen.',
+  'client/plugins/README.md': 'How to make a look for Nightjar from one small text file: copy an example, change colors, shapes and rows, and send it in on GitHub.',
   'client/docs/TROUBLESHOOTING.md': 'Fixes for common problems with Nightjar: a PC that isn’t found, pairing, picture, sound, delay, controllers and installation.',
   'client/docs/protocol/client-roaming.md': 'A protocol extension that keeps a stream going when the device’s address changes, for example when a phone leaves Wi-Fi for mobile data.',
   'client/docs/protocol/cursor-shape.md': 'A protocol extension: the PC sends the shape of its mouse pointer and the device draws it, so that the pointer moves without a round trip.',

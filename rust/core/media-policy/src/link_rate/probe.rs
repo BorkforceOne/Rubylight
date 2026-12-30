@@ -47,11 +47,20 @@ impl LinkRate {
         Some(self.encoder_kbps(fec, period))
     }
 
-    /// A single uncovered loss invalidates the tentative floor without
-    /// establishing a bottleneck. Retain the evidence for the normal cuts.
-    pub(super) fn abort_verification(&mut self, now: Instant, fec: usize, period: Duration) {
+    /// One uncovered loss invalidates a tentative floor. During a measured
+    /// start a half-second rise is enough to withdraw the last proposal,
+    /// not to learn a permanent bottleneck from one burst of Wi-Fi jitter.
+    /// Keep the standing queue watch and loss evidence for ordinary cuts.
+    pub(super) fn withdraw_step(&mut self, now: Instant, fec: usize, period: Duration) {
         let from_kbps = self.encoder_kbps(fec, period);
-        self.current = self.good;
+        let reason = if self.measured_start_only() {
+            self.current = self.pending[0].map_or(self.good, |step| step.before);
+            self.next_probe = Some(now + self.fence_wait());
+            "queue"
+        } else {
+            self.current = self.good;
+            "verification_loss"
+        };
         self.pending[0] = None;
         self.flat_rtt = None;
         self.reset_confirmation();
@@ -61,7 +70,7 @@ impl LinkRate {
             now,
             Change {
                 kind: ChangeKind::ProbeFailed,
-                reason: "verification_loss",
+                reason,
                 from_kbps,
                 to_kbps,
                 delivered_kbps: (self.delivered_bps / 1000) as u32,
@@ -70,15 +79,108 @@ impl LinkRate {
         );
     }
 
+    /// One keyframe cannot prove the path. Require video alone (including
+    /// parity) above the measured rate in both halves of a full second.
+    fn carried_above(&self, edge: u64, end: Instant) -> bool {
+        let mut bits = [0u64; 2];
+        for sent in &self.ring {
+            let Some(age) = sent.at.and_then(|at| end.checked_duration_since(at)) else {
+                continue;
+            };
+            if age < PROBE_EVERY * 2 {
+                let packets = sent.packets.max(1);
+                bits[usize::from(age >= PROBE_EVERY)] +=
+                    u64::from(sent.bytes) * 8 * u64::from(packets.saturating_sub(sent.missing))
+                        / u64::from(packets);
+            }
+        }
+        bits.into_iter()
+            .all(|n| n * 1000 > edge * PROBE_EVERY.as_millis() as u64)
+    }
+
+    /// Keep a single trial outstanding until feedback covers at least
+    /// half a second at the applied rate. Ordinary Wi-Fi jitter and FEC
+    /// repairs need not stop the climb, but they cannot prove the path
+    /// can carry more than we measured.
+    fn measured_trial(&mut self, now: Instant, ceiling: u64) -> Option<u64> {
+        let fresh = self.ping_fresh(now) && !self.rtt.is_zero();
+        let held = !fresh || self.host_limited(now) || self.has_loss();
+        let elevated = self.rtt_elevated();
+        let quiet = self.clean_for_verification(now)
+            && self.queue_excess_now() <= super::signal::FLAT_MARGIN;
+        let Some(step) = &mut self.pending[0] else {
+            return (!held).then_some(NEAR_STEP_DIVISOR);
+        };
+        if held {
+            step.clean_since = None;
+            return None;
+        }
+        step.flat = quiet && (step.flat || step.clean_since.is_none());
+        let since = *step.clean_since.get_or_insert(now);
+        let end = self.last_ping?.checked_sub(self.rtt)?;
+        let age = end.saturating_duration_since(since);
+        if elevated || age < step.confirm {
+            return None;
+        }
+        let Some(edge) = self.bad else {
+            return Some(PROBE_STEP_DIVISOR);
+        };
+        let (flat, before) = (step.flat, step.before);
+        let above = self.carried_above(edge, end);
+        if above {
+            // Even with ordinary jitter the previous step carried video.
+            // A later failure need only go back that far. Keep the check
+            // until the stricter confirmation below succeeds.
+            self.good = self.good.max(before);
+            if flat {
+                return Some(PROBE_STEP_DIVISOR);
+            }
+        }
+        // An underfilled picture (e.g. 60 fps in a 120 fps stream)
+        // cannot confirm this step. Retain the rollback rate and only
+        // try another small step. Beyond the wire allowance needed for
+        // a full picture, wait longer. Keep the 60 s escape.
+        let expired = self
+            .near_bad
+            .is_some_and(|at| now.saturating_duration_since(at) >= FORGET_BAD_AFTER);
+        if !expired
+            && (self.current >= ceiling
+                || (!above && self.current * 100 > edge * 135 && age < CONFIRM_AFTER))
+        {
+            return None;
+        }
+        self.pending[0] = None;
+        if expired {
+            self.bad = None;
+        }
+        // Only a trial that carried the traffic can take a normal step.
+        Some(if above {
+            PROBE_STEP_DIVISOR
+        } else {
+            NEAR_STEP_DIVISOR
+        })
+    }
+
     /// No evidence this round: confirm earlier probe steps, then probe or
     /// return to `Full`.
     pub(super) fn advance(&mut self, now: Instant, probe_load: bool, fec: usize, period: Duration) {
-        // A still picture or a lower applied bitrate cannot test a step.
-        // Do not bank confirmation time or stack more probes behind a cap.
-        if !probe_load || !self.events.uncovered_requests.is_empty() {
+        let measured = self.measured_start_only() && self.failed_at.is_none();
+        // A pacing change hides in-flight loss. Require a new half-second
+        // of visible feedback after that fence, even without an open step.
+        let fenced = measured && self.fence.is_some_and(|f| now < f.at + PROBE_EVERY);
+        if !probe_load || fenced || !self.events.uncovered_requests.is_empty() {
             self.reset_confirmation();
             return;
         }
+        let ceiling = self.ceiling_total(fec, period);
+        let near_step = if measured {
+            let Some(divisor) = self.measured_trial(now, ceiling) else {
+                return;
+            };
+            divisor
+        } else {
+            NEAR_STEP_DIVISOR
+        };
         let host_limited = self.host_limited(now);
         let ping_fresh = self.ping_fresh(now);
         // On a path that has shown a queue, a step whose RTT has risen is
@@ -153,7 +255,6 @@ impl LinkRate {
         if host_limited {
             return;
         }
-        let ceiling = self.ceiling_total(fec, period);
         let unconfirmed = self.pending.iter().any(Option::is_some);
         if self.current >= ceiling {
             let since = *self.at_ceiling.get_or_insert(now);
@@ -195,7 +296,7 @@ impl LinkRate {
             if unconfirmed {
                 return;
             }
-            divisor = NEAR_STEP_DIVISOR;
+            divisor = near_step;
         }
         // The packet count per frame quantizes the encoder bitrate; a step that
         // changes nothing is no probe.
@@ -236,14 +337,21 @@ impl LinkRate {
             }
         };
         let from_kbps = self.encoder_kbps(fec, period);
-        let confirm = self.confirm_window(self.current, next);
-        self.probe_from = Some(self.current);
+        let confirm = if measured {
+            PROBE_EVERY
+        } else {
+            self.confirm_window(self.current, next)
+        };
+        let before = self.current;
+        self.probe_from = Some(before);
         self.current = next;
         self.next_probe = Some(now + wait);
         if let Some(slot) = self.pending.iter_mut().find(|s| s.is_none()) {
             *slot = Some(Step {
                 rate: next,
-                clean_since: Some(now),
+                before,
+                clean_since: (!measured).then_some(now),
+                flat: true,
                 confirm,
                 rtt: self.rtt,
                 verify_floor,

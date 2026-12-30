@@ -348,6 +348,17 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
             .init();
     }
     let h = state::Host::load(directory, assets, args.port)?;
+    #[cfg(target_os = "linux")]
+    {
+        use butterpollo_win_graphics::encoder::interrupted;
+        let host = std::sync::Arc::downgrade(&h);
+        interrupted::initialize(&h.directory, move || {
+            if let Some(host) = host.upgrade() {
+                host.refresh_card_warning();
+            }
+        });
+        h.refresh_card_warning();
+    }
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the
     // reporter process is blocked.

@@ -1,6 +1,12 @@
 # Third-party code
 
-On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated USB receiver detection, display reports, decoder timing and rotation in Nightjar, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated heat handling in the Nightjar streaming activity and video paths based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors and [joemossjr16's PyroWave renderer](https://github.com/joemossjr16/artemis-android-pyrowave), both GPL-3.0. [NOTICE](../NOTICE) lists the files.
+
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated camera input in Nightjar's `GameOnscreenControls.java`, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0).
+
+On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated USB receiver detection, display reports, decoder timing, stall recovery and rotation in Nightjar, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
+
+On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) corrected display timing in Nightjar’s video path based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) connected rear touch controls to Nightjar's stream and gamepad handling based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
 
@@ -17,6 +23,8 @@ Rubylight is GPL-3.0-only. Its administration console is a Svelte application se
 On 2026-12-28 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated the Nightjar video paths based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, [MoreOrLessSoftware's Vulkan renderer](https://github.com/MoreOrLessSoftware/moonlight-android) and [joemossjr16's PyroWave renderer](https://github.com/joemossjr16/artemis-android-pyrowave) (GPL-3.0). The SGSR shader retains Qualcomm Innovation Center's BSD-3-Clause license. See `NOTICE` for the affected files.
 
 [Nonary's Sunshine Playnite Connector](https://github.com/Nonary/Vibepollo/releases/tag/2.0.0) (GPL-3.0) ships as source with Rubylight. On 2026-12-26 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) added a file play action flag to SunshinePlaynite.psm1 and updated extension.yaml through rust/release/playnite_action.py. On 2026-12-27 the same script added rust/release/playnite_started.ps1 to the module to report the selected action on game start and reconnect and updated extension.yaml. On 2026-12-28 Rubylight added the store game ID to library snapshots in SunshinePlaynite.psm1 through the same script.
+
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) extended Nightjar's desktop quick wheel, based on [Moonlight V+](https://github.com/qiin2333/moonlight-vplus) by qiin2333 and contributors (GPL-3.0), to the Steam Controller (2026). See [NOTICE](../NOTICE) for files and HID credits.
 
 On 2026-12-26 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted Jonathan LoBue's Steam Controller (2026) settings and disconnection handling from [jlobue10/moonlight-android](https://github.com/jlobue10/moonlight-android) and [jlobue10/moonlight-qt](https://github.com/jlobue10/moonlight-qt) (both GPL-3.0) for Nightjar. The latter also supplied the Linux wired interface rule. The wired descriptor fixture in `client/protocol/desktop-media/src/steam_controller_2026/tests.rs` comes from [Nonary/libvirtualgamepad](https://github.com/Nonary/libvirtualgamepad) (`captures/sc26-report-descriptor-1.hex`, MIT, Copyright (c) 2026 Chase Payne). See `NOTICE` for the affected files.
 
@@ -62,6 +70,8 @@ Per-app stream-menu commands (`rust/core/input-policy/src/menu_commands.rs`, the
 Forcing NVIDIA's global Vertical sync on while a stream shows the virtual display (`nvidia_virtual_display_vsync`, `rust/host/stream/src/radeon_session/release.rs`) follows [AlkaidLab/foundation-sunshine PR #1155](https://github.com/AlkaidLab/foundation-sunshine/pull/1155), commit 04d9188, its `nvenc_vdd_force_vsync` (GPL-3.0, the Foundation Sunshine authors); it runs on Rubylight's own driver-settings journal and restore.
 
 The statistical video FEC (`rust/core/media-policy/src/statistical_fec.rs`) is ported from [AlkaidLab/foundation-sunshine](https://github.com/AlkaidLab/foundation-sunshine) commit 880f1ef, `src/streaming/fec.cpp` and `docs/dynamic-fec.zh-CN.md`; the encoder/FEC budget split in `Session::encoder_bitrate` follows its `src/video.cpp`. Both are GPL-3.0 and remain so here. Its native YUV 4:4:4 path for NVENC (commit `79423092eda6ccd011e58d04236c8f16e02765c5`, `src/nvenc/common_impl/` and the `convert_yuv444_*` shaders) was compared with LizardByte Sunshine's, where that path originates and from which Rubylight's is ported (next paragraph).
+
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) corrected pen tilt in `rust/linux/io/src/input/touch_pen.rs` following [Sunshine's Linux pen axes](https://github.com/LizardByte/Sunshine/blob/a991a9622cd01f06217d32e1a129b6601b8683e6/src/platform/linux/input/inputtino_pen.cpp) (LizardByte and contributors, GPL-3.0).
 
 The `dscp_tagging` switch (`rust/core/media-policy/src/stream_policy.rs`, default on) follows [LizardByte/Sunshine#6067](https://github.com/LizardByte/Sunshine/pull/6067) (GPL-3.0, LizardByte and the Sunshine contributors).
 

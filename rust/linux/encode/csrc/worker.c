@@ -101,7 +101,7 @@ struct rl_worker *rl_worker_start(const struct rl_settings *s, const char *node)
 	return w;
 }
 
-int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, size_t budget,
+int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, int acquired, size_t budget,
 		    size_t boundary, size_t *bytes, size_t *count)
 {
 	struct rl_worker *w = *worker;
@@ -123,11 +123,14 @@ int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, si
 		}
 		w->ready = 1;
 	}
-	/* The compositor may still be drawing it: that wait is not the worker's, whose answer has a short limit. */
-	struct pollfd drawn = { image->fds[0], POLLIN, 0 };
-	int polled;
-	while ((polled = poll(&drawn, 1, RL_DRAWN_MS)) < 0 && errno == EINTR) {}
-	if (polled != 1 || !(drawn.revents & POLLIN)) return 0;
+	/* Standalone callers can supply an unacquired DMA-BUF. The graphics
+	 * worker has already acquired its explicit or implicit fence. */
+	if (!acquired) {
+		struct pollfd drawn = { image->fds[0], POLLIN, 0 };
+		int polled;
+		while ((polled = poll(&drawn, 1, RL_DRAWN_MS)) < 0 && errno == EINTR) {}
+		if (polled != 1 || !(drawn.revents & POLLIN)) return 0;
+	}
 	struct rl_job job = { *image, budget, boundary };
 	size_t cursor = layer_bytes(&image->view.cursor), menu = layer_bytes(&image->view.menu);
 	if (cursor > RL_MAX_BYTES || menu > RL_MAX_BYTES - cursor) return 0;

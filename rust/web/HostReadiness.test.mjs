@@ -237,6 +237,15 @@ test('what is left out after a driver crash can be tried again and not hidden', 
   const [found] = problems(left);
   assert.deepEqual(found.fix, { kind: 'retry', label: 'Try again', code: codec.code });
   assert.equal(found.headline, 'A codec is left out');
+  const amd = { code: 'encoder_crash_amd', message: 'Video paused' };
+  const [pause] = problems({ ...ready, warnings: [amd] });
+  assert.equal(pause.headline, 'AMD video is paused');
+  const stopped = { ...ready, warnings: [amd, { ...amd, code: 'video_encoder' }] };
+  const failed = problems(stopped);
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].blocking, true);
+  assert.deepEqual(failed[0].fix, pause.fix);
+  assert.deepEqual(pause.fix, { kind: 'retry', label: 'Try again', code: amd.code });
   const shown = render(HostReadiness, { props: { metadata: left, power: null, error: null, checking: false, onrecheck() {} } }).body;
   assert.match(shown, /Try again/);
   assert.doesNotMatch(shown, /Dismiss/);

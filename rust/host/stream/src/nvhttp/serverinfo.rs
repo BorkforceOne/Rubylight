@@ -509,6 +509,9 @@ pub fn serverinfo_response(
             & crate::state::packed_modes_allowed(offered_config))
         .to_string(),
     ));
+    if paired && offered_config.link_rate_adaptation() {
+        fields.push(("AutoRateCheckVersion", "1".into()));
+    }
     fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
     let mut response = xml(200, &fields, None);

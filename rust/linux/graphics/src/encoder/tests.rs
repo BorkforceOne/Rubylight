@@ -316,6 +316,7 @@ fn x264_focus_measures_the_encoded_bitstream() {
         None,
         &software_settings(),
         &recorded_warnings(),
+        encoding_threads(),
     )
     .unwrap();
     let measured = encoder.probe_focus().unwrap();
@@ -340,6 +341,7 @@ fn x264_focus_tracks_mixed_motion_and_switches_live_without_a_keyframe() {
             None,
             &software_settings(),
             &recorded_warnings(),
+            encoding_threads(),
         )
         .unwrap();
         let mut image = Image {
@@ -460,4 +462,143 @@ fn finish_collects_all_queued_pictures() {
     output.extend(encoder.finish().unwrap());
     assert_eq!(output.len(), 3);
     assert_eq!(encoder.backlog(), 0);
+}
+
+#[test]
+fn repeated_pixels_match_fresh_conversions_through_cursor_menu_and_rate_changes() {
+    fn run(codec: u8, repeat: bool) -> Vec<Vec<u8>> {
+        let device = Device::none();
+        let mut image = picture(&device, 1);
+        // A sliced x264 encoder can spend a different number of bits on
+        // identical pixels depending on which slice finishes first.
+        let mut enc = open(
+            &stream(codec),
+            &device,
+            Some(&image),
+            &software_settings(),
+            &recorded_warnings(),
+            1,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        for n in 0..18 {
+            match n {
+                2 => {
+                    image.cursor = Some(crate::cursor::Cursor {
+                        width: 16,
+                        height: 16,
+                        position: [10, 10],
+                        hotspot: [0; 2],
+                        sdr_white_nits: None,
+                        pixels: vec![255; 16 * 16 * 4].into(),
+                    })
+                }
+                4 => image.cursor.as_mut().unwrap().position[0] += 50,
+                6 | 8 => enc.set_overlay(Some(Overlay::new(
+                    n,
+                    [0; 2],
+                    [64; 2],
+                    1,
+                    vec![n as u8 * 30; 64 * 64 * 4].into(),
+                ))),
+                10 => enc.set_overlay(None),
+                14 => image = picture(&device, 2),
+                _ => {}
+            }
+            enc.set_repeat(repeat && n > 0);
+            let mut pieces = enc
+                .encode_gpu(&image, n == 16, if n == 12 { 7000 } else { 0 })
+                .unwrap();
+            pieces.extend(enc.finish().unwrap());
+            assert_eq!(pieces.len(), 1);
+            if n == 16 {
+                assert!(pieces[0].idr);
+            }
+            out.push(pieces[0].bytes.to_vec());
+        }
+        out
+    }
+    for codec in [0, 1] {
+        let fresh = run(codec, false);
+        for (index, (bytes, reference)) in run(codec, true).iter().zip(fresh).enumerate() {
+            assert!(bytes == &reference, "codec {codec}, picture {index}");
+        }
+    }
+}
+
+#[test]
+fn hevc_rollover_uses_the_first_eligible_repeat_in_a_long_stream() {
+    let device = Device::none();
+    let mut config = stream(1);
+    config.width = 96;
+    config.height = 96;
+    let image = GpuImage::upload(
+        &device,
+        &Image {
+            width: 96,
+            height: 96,
+            stride: 96 * 4,
+            bytes: vec![127; 96 * 96 * 4],
+            captured: Instant::now(),
+            pixel: Pixel::Bgra8,
+        },
+    )
+    .unwrap();
+    let mut enc = Encoder::new_gpu_options(&config, &image, &software_settings()).unwrap();
+    let mut keys = Vec::new();
+    for index in 0..=30_000 {
+        enc.set_repeat(index >= 29_399);
+        let mut out = enc.encode_gpu(&image, false, 0).unwrap();
+        out.extend(enc.finish().unwrap());
+        assert_eq!(out.len(), 1);
+        if out[0].idr {
+            // A real IDR (types 19/20) resets the decoder's signed picture counter.
+            assert!(
+                out[0]
+                    .bytes
+                    .windows(4)
+                    .any(|unit| unit[..3] == [0, 0, 1] && matches!((unit[3] >> 1) & 63, 19 | 20))
+            );
+            keys.push(index);
+        }
+    }
+    assert_eq!(keys, [0, 29_400]);
+}
+
+#[test]
+fn amd_checks_the_import_without_starting_a_small_encoder() {
+    for backend in ["amf", "nvenc", "qsv"] {
+        let mut actions = Vec::new();
+        check_import(
+            backend,
+            &mut actions,
+            |log| {
+                log.push("convert");
+                Ok(())
+            },
+            |log| {
+                log.push("encode");
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            actions,
+            [if backend == "amf" {
+                "convert"
+            } else {
+                "encode"
+            }]
+        );
+    }
+    for reason in ["format", "modifier", "import", "conversion", "fence"] {
+        let err = check_import(
+            "amf",
+            &mut (),
+            |_| anyhow::bail!("{reason}"),
+            |_| panic!("unexpected encode"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), reason);
+    }
 }

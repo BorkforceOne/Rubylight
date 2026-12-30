@@ -1,0 +1,1 @@
+- **Private networks.** When Rubylight only listens on the PC itself, the page says so. It used to ask for another restart, which didn’t help.

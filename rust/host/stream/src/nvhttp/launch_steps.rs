@@ -150,14 +150,51 @@ pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
 pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.";
 /// Refuses a launch that would put new work on a graphics card that answers nothing, before it
 /// ends or prepares anything. The open query of a stream that was on it says so; its answer, or one
-/// on a new device, lets the next launch through. On a PC with several cards any of them refuses:
-/// a launch learns which one it streams on only with its display, further down.
+/// on a new device, lets the next launch through. Linux already knows the card
+/// from the settings. Other hosts learn it later, with the display.
 pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
+    check_card(h, role, || {
+        #[cfg(target_os = "linux")]
+        {
+            let config = h.config.read().unwrap();
+            butterpollo_win_graphics::capture::stream_gpu(
+                config.get("output_name", ""),
+                config.get("adapter_name", ""),
+                config.get("adapter_pnp_id", ""),
+            )
+            .ok()
+            .map(|(_, gpu)| gpu)
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    })?;
     #[cfg(target_os = "linux")]
-    if role != Role::InputOnly && crate::win_bridge::encoder_stopped(&h.config.read().unwrap()) {
-        return Err(LaunchFailure(503, crate::win_bridge::GPU_STOPPED).into());
+    if role != Role::InputOnly {
+        h.resume_packed_probe();
     }
-    if role == Role::InputOnly || !h.cards.answers_nothing() {
+    Ok(())
+}
+
+fn check_card(h: &Shared, role: Role, selected: impl FnOnce() -> Option<(u32, i32)>) -> Result<()> {
+    if role == Role::InputOnly {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let config = h.config.read().unwrap();
+        if let Some(reason) = crate::win_bridge::encoder_stop_reason(&config) {
+            return Err(LaunchFailure(503, reason).into());
+        }
+        if config.get("encoder", "auto") == "software" {
+            return Ok(());
+        }
+    }
+    // Avoid enumerating adapters on the common path.
+    if !h.cards.hung() {
+        return Ok(());
+    }
+    let gpu = selected();
+    if (cfg!(target_os = "linux") && gpu.is_none()) || !h.cards.answers_nothing_on(gpu) {
         return Ok(());
     }
     *h.retry_until.lock().unwrap() = Some(Instant::now() + RETRY_WITHIN);
@@ -396,7 +433,8 @@ pub fn build_launch(
             .filter(|(k, _)| {
                 !matches!(
                     k.as_str(),
-                    butterpollo_session::multiclient::LAUNCH_OPTION
+                    "rlAutoRateTicket"
+                        | butterpollo_session::multiclient::LAUNCH_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION
                         | butterpollo_session::session::RETURNED_FOR_OPTION
@@ -767,12 +805,14 @@ pub(super) fn prepare_launch_display(
     }
     crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
 }
+#[cfg_attr(target_os = "linux", allow(clippy::too_many_arguments))]
 pub(super) fn prepare_launch_app(
     h: &Shared,
     args: &Args,
     app: Option<&App>,
     launch: &Launch,
     resume: bool,
+    #[cfg(target_os = "linux")] command_output: Option<&str>,
     pre_display_audio: Option<&butterpollo_win_io::audio_route::PreDisplayDefaults>,
     prepared_vhf_xbox: u32,
 ) -> Result<Option<crate::process::RunningApp>> {
@@ -784,6 +824,8 @@ pub(super) fn prepare_launch_app(
     if let Some(fixture) = h.reconnect_fixture() {
         return fixture.prepare_app(h, app, launch);
     }
+    #[cfg(not(target_os = "linux"))]
+    let command_output: Option<&str> = None;
     let mut background = false;
     let mut steam_big_picture = false;
     let mut sdl_gamepad = false;
@@ -793,9 +835,11 @@ pub(super) fn prepare_launch_app(
         let config = timed("app configuration", || {
             crate::stream::effective_config(h, launch)
         })?;
-        timed("privacy curtain", || {
-            h.privacy_curtain.before_app(h, launch, &config)
-        })?;
+        if command_output.is_none() {
+            timed("privacy curtain", || {
+                h.privacy_curtain.before_app(h, launch, &config)
+            })?;
+        }
         // A stream of a paused game runs it again before its capture starts.
         if launch.role == Role::Stream {
             crate::quick_suspend::resume_for(h, "a stream of the game starts");
@@ -936,6 +980,7 @@ pub(super) fn prepare_launch_app(
         // Without RTSS the graphics driver holds it, and games read its settings as they start.
         butterpollo_win_io::limiter::settle_driver(DRIVER_LIMIT_WAIT);
         process_args.remove(crate::game_files::FRAME_LIMIT_ARG);
+        #[cfg(not(target_os = "linux"))]
         if let Some(rate) = butterpollo_win_io::limiter::active_rate() {
             process_args.insert(
                 crate::game_files::FRAME_LIMIT_ARG.into(),
@@ -951,31 +996,34 @@ pub(super) fn prepare_launch_app(
             let app =
                 app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?;
             #[cfg(target_os = "linux")]
-            if launch.preparation.lock().unwrap().is_none()
-                && let Some(output) = crate::display_session::command_output(h, launch, app)?
-            {
-                return crate::process::launch_after_prep(h, app, &process_args, || {
+            if let Some(output) = command_output {
+                let mut running = crate::process::launch_after_prep(h, app, &process_args, || {
                     let config = crate::stream::effective_config(h, launch)?;
                     let activate = matches!(
                         config.get("dd_configuration_option", "verify_only"),
                         "ensure_active" | "ensure_primary" | "ensure_only_display"
                     );
                     if !butterpollo_win_display::display::after_display_commands(
-                        &output,
+                        output,
                         activate,
                         || h.launch_stopped(),
                     )? {
                         let message = "The desktop did not confirm the display layout after the preparation commands. Rubylight uses the displays it finds when the stream starts.";
                         tracing::warn!(output, message);
                         launch.warnings.set("display_layout", message);
-                        return Ok(());
+                    } else {
+                        let prepared = timed("display preparation", || {
+                            prepare_launch_display(h, args, launch)
+                        })?;
+                        *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
                     }
-                    let prepared = timed("display preparation", || {
-                        prepare_launch_display(h, args, launch)
-                    })?;
-                    *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
-                    Ok(())
-                });
+                    crate::session_return::allowed(h, launch)?;
+                    timed("privacy curtain", || {
+                        h.privacy_curtain.before_app(h, launch, &config)
+                    })
+                })?;
+                running.command_monitor = Some(output.to_owned());
+                return Ok(running);
             }
             crate::process::launch(h, app, &process_args)
         })?;
@@ -1074,6 +1122,7 @@ pub(super) fn launch_warning(
 pub struct Started {
     key: String,
     url: String,
+    pub(super) auto_rate: Option<String>,
     warning: Option<(String, String)>,
     target: Option<String>,
 }
@@ -1110,6 +1159,7 @@ pub fn started(
     };
     Started {
         key: reply.into(),
+        auto_rate: None,
         url,
         warning: launch_warning(launch, control),
         target,
@@ -1127,6 +1177,7 @@ pub fn launch_response(
             key,
             url,
             warning,
+            auto_rate,
             target,
         }) => {
             let mut fields = vec![
@@ -1135,6 +1186,9 @@ pub fn launch_response(
                 ("VirtualDisplayDriverReady", driver_ready.to_string()),
             ];
             // Additive: clients that do not know these tags ignore them.
+            if let Some(offer) = auto_rate {
+                fields.push(("autoRateCheck", offer));
+            }
             if let Some(game) = target {
                 fields.push(("GameQuitTarget", game));
             }
@@ -1320,10 +1374,23 @@ mod launch_failure_text_tests {
 
 #[cfg(test)]
 mod hung_card_tests {
+    #[cfg(target_os = "linux")]
+    use super::check_card;
     use super::{CARD_HUNG, LaunchFailure, card_answers};
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
     use std::time::Duration;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_silent_card_does_not_block_a_launch_on_another_gpu() {
+        let f = Fixture::new();
+        let host = &f.host;
+        let _hung = host.cards.silent_card(Duration::from_secs(2));
+        assert!(check_card(host, Role::Stream, || Some((1, 0))).is_ok());
+        assert!(host.retry_until.lock().unwrap().is_none());
+        assert!(check_card(host, Role::Stream, || Some((0, 0))).is_err());
+    }
 
     #[test]
     fn a_hung_card_refuses_every_start_that_needs_it_and_no_other() {
@@ -1336,6 +1403,9 @@ mod hung_card_tests {
         assert!(host.retry_until.lock().unwrap().is_none());
         let hung = host.cards.silent_card(Duration::from_secs(2));
         for role in streams {
+            #[cfg(target_os = "linux")]
+            let refused = check_card(host, role, || Some((0, 0))).unwrap_err();
+            #[cfg(not(target_os = "linux"))]
             let refused = card_answers(host, role).unwrap_err();
             let LaunchFailure(status, words) = refused.downcast_ref().unwrap();
             assert_eq!((*status, *words), (503, CARD_HUNG));
@@ -1396,6 +1466,8 @@ mod launch_mode_rate_tests {
                 Some(&app),
                 &launch,
                 false,
+                #[cfg(target_os = "linux")]
+                None,
                 None,
                 attached,
             )
