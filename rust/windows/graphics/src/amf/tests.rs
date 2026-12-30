@@ -2,6 +2,43 @@
 
 use super::*;
 
+#[test]
+fn amf_opening_timeout_bounds_a_hung_rehearsal() {
+    let gate = Opening::default();
+    let held = gate.enter().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let start = Instant::now();
+            let limit = Duration::from_millis(25);
+            let error = gate.enter_for(limit).err().unwrap();
+            assert!(error.is::<OpeningBusy>());
+            assert!(start.elapsed() >= limit && start.elapsed() < Duration::from_secs(2));
+        });
+    });
+    drop(held);
+    assert!(gate.enter().is_ok());
+}
+
+#[test]
+fn amf_opening_distinguishes_unsupported_codec_from_device_loss() {
+    let unsupported = create::check_encoder(AMF_RESULT_AMF_CODEC_NOT_SUPPORTED).unwrap_err();
+    assert!(unsupported.is::<crate::encoder::NotOnThisGpu>());
+    let transient = create::check_encoder(AMF_RESULT_AMF_NO_DEVICE).unwrap_err();
+    assert!(!transient.is::<crate::encoder::NotOnThisGpu>());
+}
+
+#[test]
+fn amf_opening_waits_for_a_cancelled_probe_across_retries() {
+    let gate = Opening::default();
+    let (exit, worker) = std::sync::mpsc::channel();
+    *gate.enter().unwrap() = Some(Box::new(move || worker.try_recv().map_err(Into::into)));
+    assert!(gate.enter().err().unwrap().is::<OpeningBusy>());
+    assert!(gate.enter().err().unwrap().is::<OpeningBusy>());
+    exit.send(()).unwrap();
+    assert!(gate.enter().unwrap().is_none());
+    assert!(gate.enter().unwrap().is_none());
+}
+
 /// How long an external tool (ffprobe, ffmpeg) may take before the test
 /// fails. An ffprobe once sat on one AV1 frame for 40 minutes while the
 /// test held the GPU.

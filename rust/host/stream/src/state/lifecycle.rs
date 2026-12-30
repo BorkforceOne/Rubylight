@@ -946,6 +946,8 @@ impl Host {
             pyrowave_crashes: Default::default(),
             packed_reprobing: std::sync::atomic::AtomicBool::new(false),
             optional_probe: Mutex::new(()),
+            #[cfg(windows)]
+            display_codecs: Default::default(),
             focus_support: Mutex::new(std::array::from_fn(|_| {
                 butterpollo_media_policy::encoder_focus::Support::NotProbed
             })),

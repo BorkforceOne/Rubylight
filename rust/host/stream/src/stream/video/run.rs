@@ -802,6 +802,11 @@ impl SessionThread<'_> {
                 // retuned texture instead of reusing the previous frame.
                 last_image = None;
                 desktop_updated = true;
+                // NVENC also checks the texture's own pointer-only flag.
+                #[cfg(windows)]
+                if !image.desktop_updated {
+                    Arc::make_mut(&mut image).desktop_updated = true;
+                }
             }
             if m.sync_hdr_state(
                 &s,

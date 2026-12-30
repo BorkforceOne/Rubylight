@@ -15,6 +15,33 @@ pub use watch::{
     primary_moved,
 };
 
+/// Which display should constrain Automatic's encoder choice before capture
+/// opens? A virtual display renders on the ranked GPU, regardless of which
+/// GPU drives the primary monitor. A prepared launch already knows whether it
+/// got a virtual display, including device overrides and physical fallbacks.
+pub fn use_render_gpu(
+    config: &butterpollo_config::config::Config,
+    windows_11: bool,
+    prepared_virtual: Option<bool>,
+    driver_available: impl FnOnce() -> bool,
+) -> bool {
+    windows_11
+        && config.get("adapter_name", "").is_empty()
+        && config.get("adapter_pnp_id", "").is_empty()
+        && !crate::encoder_gpu::display_bound(config.get("capture", "auto"))
+        && prepared_virtual.unwrap_or_else(|| {
+            // The saved monitor is used for physical sessions. It does
+            // not override an enabled virtual display, and may itself name one.
+            VirtualDisplayRequest {
+                configured: config.virtual_display_mode(windows_11) != "disabled",
+                configured_output: config.get("output_name", ""),
+                ..Default::default()
+            }
+            .requested()
+                && driver_available()
+        })
+}
+
 /// A client request can enable a virtual display; an absent request leaves
 /// the host, app and device settings in control, as does `virtualDisplay=0`,
 /// which Apollo-compatible clients send whenever their own toggle is off.
