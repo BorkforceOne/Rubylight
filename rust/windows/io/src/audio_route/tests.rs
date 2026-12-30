@@ -1,9 +1,9 @@
 //! Unit test hub and shared fake backends for Windows audio routing.
 
 use super::format::{
-    Sample, align_speakers, apply_virtual_format_with_version, channel_mask, describe_format,
-    fallback_channels, is_host_owned_virtual_sink_in, is_usable_virtual_format, virtual_format,
-    virtual_format_version_matches, virtual_format_version_path, virtual_formats,
+    FirstUse, Sample, align_speakers, apply_virtual_format_with_refresh, channel_mask,
+    describe_format, fallback_channels, is_host_owned_virtual_sink_in, is_usable_virtual_format,
+    virtual_format, virtual_formats,
 };
 use super::journal::{
     RestoreBackend, originals, path, restore_with, restore_with_logging_lock,

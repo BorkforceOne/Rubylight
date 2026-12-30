@@ -71,6 +71,22 @@ fn endpoint(id: &str) -> Result<IMMDevice> {
     Ok(unsafe { enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))? })
 }
 
+/// Fail closed if Windows cannot tell whether an application is using the endpoint.
+pub(super) fn idle_endpoint(id: &str, busy: &str) -> Result<IMMDevice> {
+    let device = endpoint(id)?;
+    // SAFETY: COM is initialized and the endpoint owns the live session manager.
+    unsafe {
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let sessions = manager.GetSessionEnumerator()?;
+        for i in 0..sessions.GetCount()? {
+            if sessions.GetSession(i)?.GetState()? == AudioSessionStateActive {
+                bail!("{busy}");
+            }
+        }
+    }
+    Ok(device)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     pub id: String,

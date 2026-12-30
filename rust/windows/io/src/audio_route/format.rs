@@ -7,7 +7,7 @@ use super::{
     save,
 };
 use anyhow::{Context, Result, bail};
-use std::path::{Path, PathBuf};
+use std::{path::Path, sync::Mutex};
 use windows::{Win32::Media::Audio::*, core::GUID};
 
 /// Minimal subset of `Policy` needed for format probing/application (mockable in tests).
@@ -352,46 +352,32 @@ pub(super) fn virtual_formats(channels: usize, preferred_bits: u16) -> Result<Ve
     Ok(output)
 }
 
-/// File in `directory` recording the host package version that last successfully ran
-/// `SetDeviceFormat` on a host-owned virtual audio sink (#226).
-const VIRTUAL_FORMAT_VERSION_FILE: &str = "virtual-audio-format-version.txt";
+/// Only the first acquire in this process can refresh a retained format. Even a
+/// skipped or rejected refresh consumes the chance: a reconnect can have a live game.
+#[derive(Default)]
+pub(super) struct FirstUse(Mutex<Vec<String>>);
 
-pub(super) fn virtual_format_version_path(directory: &Path) -> PathBuf {
-    directory.join(VIRTUAL_FORMAT_VERSION_FILE)
-}
-
-/// Returns whether the persisted virtual-audio format version stamp matches `host_version`.
-pub(super) fn virtual_format_version_matches(directory: &Path, host_version: &str) -> bool {
-    let expected = host_version.trim();
-    if expected.is_empty() {
-        return false;
-    }
-    let Ok(contents) = std::fs::read_to_string(virtual_format_version_path(directory)) else {
-        return false;
-    };
-    contents.trim() == expected
-}
-
-/// Persists `host_version` atomically in `directory` after `SetDeviceFormat` succeeded on a
-/// host-owned virtual sink. Failures are logged and ignored so a missing or read-only directory
-/// never breaks audio acquisition.
-fn write_virtual_format_version(directory: &Path, host_version: &str) {
-    if !directory.is_dir() {
-        tracing::warn!(
-            directory = %directory.display(),
-            "skipping virtual audio format version stamp because the state directory does not exist"
-        );
-        return;
-    }
-    let stamp = virtual_format_version_path(directory);
-    if let Err(error) =
-        butterpollo_session::state::atomic_write(&stamp, host_version.trim().as_bytes())
-    {
-        tracing::warn!(
-            path = %stamp.display(),
-            error = %format!("{error:#}"),
-            "could not persist virtual audio format version stamp"
-        );
+impl FirstUse {
+    pub(super) fn refresh(
+        &self,
+        id: &str,
+        directory: &Path,
+        journal: &Journal,
+        idle_owned_sink: impl FnOnce() -> bool,
+    ) -> bool {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.iter().any(|sink| sink.eq_ignore_ascii_case(id)) {
+            return false;
+        }
+        seen.push(id.to_owned());
+        drop(seen);
+        !journal
+            .format
+            .iter()
+            .chain(&journal.retired_formats)
+            .any(|fmt| fmt.id.eq_ignore_ascii_case(id))
+            && !has_pending_route_on(directory, id)
+            && idle_owned_sink()
     }
 }
 
@@ -437,20 +423,12 @@ pub(super) fn apply_virtual_format(
     directory: &Path,
     journal: &mut Journal,
 ) -> Result<usize> {
-    let host_version = env!("CARGO_PKG_VERSION");
-    let refresh_host_version = (journal
-        .format
-        .as_ref()
-        .is_none_or(|fmt| !fmt.id.eq_ignore_ascii_case(id))
-        && !journal
-            .retired_formats
-            .iter()
-            .any(|fmt| fmt.id.eq_ignore_ascii_case(id))
-        && !virtual_format_version_matches(directory, host_version)
-        && !has_pending_route_on(directory, id)
-        && is_host_owned_virtual_sink(id))
-    .then_some(host_version);
-    apply_virtual_format_with_version(
+    static FIRST_USE: FirstUse = FirstUse(Mutex::new(Vec::new()));
+    let refresh = FIRST_USE.refresh(id, directory, journal, || {
+        is_host_owned_virtual_sink(id)
+            && super::policy::idle_endpoint(id, "virtual speakers in use").is_ok()
+    });
+    apply_virtual_format_with_refresh(
         policy,
         id,
         channels,
@@ -458,7 +436,7 @@ pub(super) fn apply_virtual_format(
         directory,
         journal,
         hooks::mark_audio,
-        refresh_host_version,
+        refresh,
     )
 }
 
@@ -476,17 +454,14 @@ pub(super) fn apply_virtual_format_with(
     journal: &mut Journal,
     mark_audio: impl Fn(bool) -> Result<()>,
 ) -> Result<usize> {
-    apply_virtual_format_with_version(
-        policy, id, channels, bits, directory, journal, mark_audio, None,
+    apply_virtual_format_with_refresh(
+        policy, id, channels, bits, directory, journal, mark_audio, false,
     )
 }
 
-/// Like [`apply_virtual_format_with`], and when `refresh_host_version` is `Some(version)` on a
-/// fresh host-owned virtual-sink acquire whose persisted stamp does not match `version`, forces
-/// a single one-shot `align_speakers` + `set_format` refresh even when the retained format and
-/// speaker layout already match (#226). The stamp is written only after `set_format` succeeds.
+/// A fresh, idle virtual sink can need one reload even when the layout matches (#226).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_virtual_format_with_version(
+pub(super) fn apply_virtual_format_with_refresh(
     policy: &dyn FormatPolicy,
     id: &str,
     channels: usize,
@@ -494,24 +469,12 @@ pub(super) fn apply_virtual_format_with_version(
     directory: &Path,
     journal: &mut Journal,
     mark_audio: impl Fn(bool) -> Result<()>,
-    refresh_host_version: Option<&str>,
+    refresh: bool,
 ) -> Result<usize> {
     let counts = fallback_channels(channels)?;
     let previous = journal.format.clone();
     let previous_retired = journal.retired_formats.clone();
     let prev_disk_journal = pending(directory);
-    let refresh_version = refresh_host_version.filter(|version| {
-        journal
-            .format
-            .as_ref()
-            .is_none_or(|fmt| !fmt.id.eq_ignore_ascii_case(id))
-            && !journal
-                .retired_formats
-                .iter()
-                .any(|fmt| fmt.id.eq_ignore_ascii_case(id))
-            && !virtual_format_version_matches(directory, version)
-            && !has_pending_route_on(directory, id)
-    });
     let current = policy.format(id)?;
     // Partition any existing pending recoveries between `id` (`prev_for_id`, preserving
     // earliest `before`/`speakers_before`) and other endpoints (`retired_for_other`), so
@@ -616,11 +579,11 @@ pub(super) fn apply_virtual_format_with_version(
         // and invalidate running games' WASAPI clients, #226) while preserving
         // any existing journaled `before` format. If Windows' speaker layout
         // (physical or full-range) drifted from the format (#299), or this is
-        // the first fresh acquire on a new host version (#226), reload once.
+        // the first idle acquire in this process (#226), reload once.
         if is_usable_virtual_format(&current, target) {
             // Reload `set_format` when Windows' speaker layout was already drifted
             // before this call (not merely mutated by a rejected higher-channel candidate
-            // in an earlier loop iteration), or once after a host version upgrade.
+            // in an earlier loop iteration), or on first use after startup.
             // Never mutate speakers without a verified pre-mutation snapshot (#299),
             // only populate `speakers_before` when Rubylight actually attempts a speaker
             // mutation (preserving any inherited `prev_speakers`), and always journal
@@ -710,29 +673,19 @@ pub(super) fn apply_virtual_format_with_version(
                 }
             }
             let needs_speaker_reload = speakers_updated && drifted;
-            if needs_speaker_reload || refresh_version.is_some() {
-                if let Some(version) = refresh_version
-                    && !needs_speaker_reload
-                {
+            if needs_speaker_reload || refresh {
+                if !needs_speaker_reload {
                     tracing::info!(
-                        version,
                         target_channels = target,
                         format = %describe_format(&current),
-                        "refreshing retained virtual audio sink format once for host version"
+                        "refreshing retained virtual audio sink format on first use"
                     );
                 }
-                match policy.set_format(id, &current) {
-                    Ok(()) => {
-                        if let Some(version) = refresh_version {
-                            write_virtual_format_version(directory, version);
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            error = %format!("{error:#}"),
-                            "could not reload virtual audio sink format"
-                        );
-                    }
+                if let Err(error) = policy.set_format(id, &current) {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "could not reload virtual audio sink format"
+                    );
                 }
             } else {
                 tracing::debug!(
@@ -858,9 +811,6 @@ pub(super) fn apply_virtual_format_with_version(
                         if post_dirty {
                             save(directory, journal)?;
                         }
-                    }
-                    if let Some(version) = refresh_version {
-                        write_virtual_format_version(directory, version);
                     }
                     return Ok(target);
                 }
