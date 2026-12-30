@@ -682,6 +682,41 @@ mod tests {
     }
 
     #[test]
+    fn phone_stream_keeps_the_crop_and_uses_the_video_budget_at_120_hz() -> Result<()> {
+        for (codec, kbps, buffer) in [(1, 12_588, 28), (2, 30_988, 66)] {
+            let coded = Negotiated {
+                width: 1560,
+                height: 720,
+                fps: 120,
+                ..stream(codec, false, false, 0)
+            };
+            let param = video_param(&coded, kbps, "balanced", Memory::Card)?;
+            assert_eq!(
+                validate_param(&param, &coded, kbps, "balanced", Memory::Card)?,
+                kbps
+            );
+            // SAFETY: video_param populated the progressive CBR encoding members.
+            unsafe {
+                let mfx = param.__bindgen_anon_1.mfx;
+                let frame = mfx.FrameInfo;
+                let size = frame.__bindgen_anon_1.__bindgen_anon_1;
+                let enc = mfx.__bindgen_anon_1.__bindgen_anon_1;
+                assert_eq!(
+                    (size.Width, size.Height, size.CropW, size.CropH),
+                    (1568, 720, 1560, 720)
+                );
+                assert_eq!((frame.FrameRateExtN, frame.FrameRateExtD), (120_000, 1000));
+                assert_eq!(
+                    (enc.BufferSizeInKB, enc.__bindgen_anon_1.InitialDelayInKB),
+                    (buffer, buffer / 2)
+                );
+                assert_eq!((mfx.CodecLevel, mfx.LowPower), (0, 0));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rate_fields_scale_high_bitrates_inside_16_bit_fields() {
         let hevc = stream(1, false, false, 0);
         let low = rate_fields(&hevc, 20_000, "balanced");
