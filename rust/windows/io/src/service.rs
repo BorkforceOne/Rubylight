@@ -221,6 +221,60 @@ fn nucleus_settings_left(
     crate::nucleus::files::restore_settings_left(folder)
 }
 
+/// Only change the start type. Manual start still lets the launcher start
+/// the service, and setup preserves it when updating the executable path.
+pub fn autostart(change: Option<bool>) -> Result<Option<bool>> {
+    use windows::Win32::System::Services::{
+        ChangeServiceConfigW, ENUM_SERVICE_TYPE, SC_HANDLE, SERVICE_AUTO_START,
+        SERVICE_DEMAND_START, SERVICE_ERROR, SERVICE_NO_CHANGE,
+    };
+    use windows::core::PCWSTR;
+    use windows_service::{
+        service::{ServiceAccess, ServiceStartType},
+        service_manager::{ServiceManager, ServiceManagerAccess},
+    };
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let service = manager.open_service(
+        name(),
+        ServiceAccess::QUERY_CONFIG | ServiceAccess::CHANGE_CONFIG,
+    )?;
+    let read = || -> Result<_> {
+        Ok(match service.query_config()?.start_type {
+            ServiceStartType::AutoStart => Some(true),
+            ServiceStartType::OnDemand => Some(false),
+            _ => None,
+        })
+    };
+    let current = read()?;
+    if let (Some(old), Some(new)) = (current, change)
+        && old != new
+    {
+        // SAFETY: service owns the live handle throughout the call. Null pointer
+        // parameters leave the account, command, dependencies and name untouched.
+        unsafe {
+            ChangeServiceConfigW(
+                SC_HANDLE(service.raw_handle()),
+                ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+                if new {
+                    SERVICE_AUTO_START
+                } else {
+                    SERVICE_DEMAND_START
+                },
+                SERVICE_ERROR(SERVICE_NO_CHANGE),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                None,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                PCWSTR::null(),
+            )?;
+        }
+        return read();
+    }
+    Ok(current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

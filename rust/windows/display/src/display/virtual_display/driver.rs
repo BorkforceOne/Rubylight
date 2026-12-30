@@ -41,18 +41,32 @@ pub fn virtual_display_os() -> bool {
     virtual_display(build)
 }
 pub fn virtual_display_available() -> bool {
-    Control::open().is_ok()
+    matches!(super::super::driver_probe::read(false), Some(Ok(_)))
 }
 /// Whether the driver counts as there for the service's repair watch: its
 /// interface opens, or its device is installed and switched off, which the user
 /// may have done on purpose.
 pub fn virtual_display_installed() -> bool {
-    virtual_display_available() || super::driver_recovery::disabled()
+    installation_check().is_ok()
+}
+
+/// The service task needs a real handshake, independent of discovery's cache.
+pub fn installation_check() -> std::result::Result<(), (bool, String)> {
+    match Control::open() {
+        Ok(_) => Ok(()),
+        Err(_) if super::driver_recovery::disabled() => Ok(()),
+        Err(error) => {
+            let silent = error
+                .downcast_ref::<windows::core::Error>()
+                .is_some_and(|e| e.code() == ERROR_SEM_TIMEOUT.to_hresult());
+            Err((silent, driver_problem(&error)))
+        }
+    }
 }
 /// Launch/resume may repair a confirmed failed devnode before choosing its display.
 /// Console and server-info inspection must keep using the read-only availability query.
 pub fn ensure_virtual_display_available() -> bool {
-    Control::open_recovering().is_ok()
+    matches!(super::super::driver_probe::read(true), Some(Ok(_)))
 }
 /// Why this Windows cannot load the virtual display driver at all, whatever
 /// setup recorded: below build 22631 (IddCx 1.10) the driver cannot bind, so
@@ -65,22 +79,26 @@ pub fn virtual_display_status() -> serde_json::Value {
     if let Some(reason) = unsupported_os_reason(windows_build()) {
         return serde_json::json!({"capable":false,"ready":false,"reason":reason,"protocol":"rubylight"});
     }
-    match Control::open() {
-        Ok(control) => serde_json::json!({
+    use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, CAP_D3D12_SWAP_CHAIN};
+    match super::super::driver_probe::read(false) {
+        None => {
+            serde_json::json!({"capable":true,"ready":false,"reason":"","protocol":"rubylight"})
+        }
+        Some(Ok(info)) => serde_json::json!({
             "capable": true,
             "ready": true,
             "reason": "",
             "protocol": "rubylight",
             "driver_version": format!(
                 "{}.{}.{}",
-                control.info.driver_version >> 16,
-                (control.info.driver_version >> 8) & 0xff,
-                control.info.driver_version & 0xff
+                info.driver_version >> 16,
+                (info.driver_version >> 8) & 0xff,
+                info.driver_version & 0xff
             ),
-            "d3d12_swap_chain": control.supports_d3d12_swap_chain(),
-            "compute_copy": control.copies_on_compute(),
+            "d3d12_swap_chain": info.caps & CAP_D3D12_SWAP_CHAIN != 0,
+            "compute_copy": info.caps & CAP_COMPUTE_COPY != 0,
         }),
-        Err(error) => {
+        Some(Err(error)) => {
             serde_json::json!({"capable":false,"ready":false,"reason":driver_problem(&error),"protocol":"rubylight"})
         }
     }

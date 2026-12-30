@@ -1,0 +1,1 @@
+- Choose whether Rubylight starts with Windows or when you sign in on Linux under **Settings → This PC → Sleep and wake**.

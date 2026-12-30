@@ -361,6 +361,7 @@ export function coverSearchPath(search: CoverSearch): string {
 }
 
 export interface PrivateNetworks {
+  loopbackOnly?: boolean;
   enabled: boolean;
   tailscale: boolean;
   zerotier: boolean;
@@ -428,6 +429,10 @@ export const api = {
     get<BrowseListing>(`/api/browse?path=${encodeURIComponent(path)}&type=${type}`, ACTION_TIMEOUT_MS),
   config: {
     get: () => get<Config>('/api/config'),
+    testMicrophone: () => post<{
+      endpoint: string | null; format: string | null; peak_db: number | null;
+      clipped: boolean; delay_ms: number | null; error: string | null;
+    }>('/api/config/test-microphone'),
     folderStatus: (paths: Record<string, string>) =>
       post<{ folders: Record<string, import('./shared-folders').FolderStatus> }>('/api/config/folder-status', paths),
     /** Merge keys; null or "" resets a key to its default. */
@@ -739,6 +744,8 @@ export const api = {
     revoke: (hash: string) => json<Ok>('DELETE', `/api/token/${encodeURIComponent(hash)}`),
   },
   host: {
+    autostart: () => get<{ enabled: boolean | null }>("/api/autostart"),
+    setAutostart: (enabled: boolean) => post<{ enabled: boolean }>("/api/autostart", { enabled }),
     restart: () => post<Ok>('/api/restart'),
     quit: () => post<Ok>('/api/quit'),
   },

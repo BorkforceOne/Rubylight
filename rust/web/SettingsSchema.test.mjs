@@ -546,14 +546,17 @@ test('bitrate and pacing controllers say which one wins', () => {
   }
 });
 
-test('the still-picture resend rate is not named like a floor on game frame rate', () => {
+test('constant frame rate follows the stream and custom rates still apply only to still pictures', () => {
   const setting = settings.get('minimum_fps_target');
-  assert.equal(setting.label, 'Static screen refresh rate');
+  assert.equal(setting.label, 'Constant frame rate');
+  assert.deepEqual(setting.control.presets, [{value: -1, label: 'Constant'}]);
+  assert.equal(numberError(setting, '-1'), '');
+  assert.notEqual(numberError(setting, '-0.5'), '');
   assert.equal(setting.default, '');
   assert.equal(setting.defaultText, 'Automatic');
-  assert.match(setting.description, /picture that has stopped changing/);
+  assert.match(setting.description, /bandwidth and power/);
   assert.match(setting.details, /VRR.*48 fps.*Desktop/);
-  assert.match(setting.details, /running game are not repeated/);
+  assert.match(setting.details, /Custom.*still pictures only/);
 });
 
 test('RTX Video strength maps to Off + 4 discrete levels, preserves raw saved values, and warns on intensity 0', () => {
@@ -1327,7 +1330,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 290);
+  assert.equal(parts.length, 291);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {
@@ -1378,6 +1381,7 @@ test('stream-scoped Steam Big Picture and physical monitor privacy curtain defau
   assert.deepEqual([sbp.category, sbp.group], ['library', 'App behavior']);
 
   const curtain = shipped.get('privacy_curtain_mode');
+  assert.equal(shipped.get("privacy_curtain_required").default, false);
   assert.ok(curtain);
   assert.equal(curtain.default, 'off');
   assert.deepEqual(curtain.control.options.map(option => option.value), ['off', 'blank', 'poster']);

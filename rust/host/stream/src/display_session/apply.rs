@@ -368,6 +368,10 @@ impl Prepared {
         };
         let ((width, height), rate, display_hdr) =
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
+        #[cfg(target_os = "macos")]
+        if virtual_mode && joined_mode.is_none() && launch.role == Role::Stream {
+            super::mac_release::before_create(h, &shared_id, (width, height), stop)?;
+        }
         let activates = !virtual_mode
             && !keeps_physical
             && launch.role != Role::RemoteMonitor

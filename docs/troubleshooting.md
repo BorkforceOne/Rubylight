@@ -297,6 +297,12 @@ After an interrupted stream, Rubylight puts the old layout back on its own. It s
 
 The host guards against creating a virtual display waking a dormant monitor. If a monitor still turns on, report the client, chosen layout, active monitors and log time.
 
+## A game hitches only in exclusive fullscreen
+
+Compare the same scene in windowed mode. An exclusive game can switch the virtual display to 60 Hz. At that rate the automatic 60 fps limit steps aside.
+
+Try **Virtual display refresh rate → Off (match stream rate)** on the tile you actually start. If you start Playnite and pick a game inside it, change Playnite's settings or launch the game's own tile directly. The game's settings apply when you start its tile. In the host log, check the first `virtual display mode applied` line for the session. A 60 fps stream should start near 60 Hz. If the hitch remains, send a support bundle with the time of a hitch and the game's resolution and fullscreen setting.
+
 ## Windows refuses the virtual display's requested mode
 
 `virtual display mode not applied` reports the requested and actual resolution and refresh, the rates enumerated at that resolution, and the Windows error. `Windows refused the requested display mode (-2)` means `DISP_CHANGE_BADMODE`; it does not say why Windows excluded the mode. An empty `offered_hz` list means the host enumerated no modes at that resolution; the support log alone cannot tell filtering from an enumeration failure.

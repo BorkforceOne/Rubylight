@@ -114,3 +114,50 @@ impl Request {
         len
     }
 }
+
+/// 2026-12-30: keep an independent WDF reference across assignment changes.
+/// IddCx gives a successful assignment to the driver. Unassign, replacement
+/// and monitor teardown can all ask a worker to stop, but only the owner
+/// deletes the chain. The reference keeps its storage live through deletion.
+pub struct SwapChain(crate::worker::Sendable<wdk_sys::iddcx::IDDCX_SWAPCHAIN>);
+
+impl SwapChain {
+    /// # Safety
+    /// The caller must pass a live, newly assigned chain exactly once and
+    /// return success to IddCx.
+    pub unsafe fn assigned(raw: wdk_sys::iddcx::IDDCX_SWAPCHAIN) -> Self {
+        // SAFETY: the assign callback still holds the live framework object.
+        unsafe {
+            call_unsafe_wdf_function_binding!(
+                WdfObjectReferenceActual,
+                raw as wdk_sys::WDFOBJECT,
+                core::ptr::null_mut(),
+                0,
+                core::ptr::null()
+            );
+        }
+        Self(crate::worker::Sendable(raw))
+    }
+
+    pub fn raw(&self) -> wdk_sys::iddcx::IDDCX_SWAPCHAIN {
+        self.0.0
+    }
+}
+
+impl Drop for SwapChain {
+    fn drop(&mut self) {
+        let object = self.raw() as wdk_sys::WDFOBJECT;
+        // SAFETY: no other owner, and the reference acquired in assigned
+        // outlives the deletion request. Nothing accesses object afterwards.
+        unsafe {
+            call_unsafe_wdf_function_binding!(WdfObjectDelete, object);
+            call_unsafe_wdf_function_binding!(
+                WdfObjectDereferenceActual,
+                object,
+                core::ptr::null_mut(),
+                0,
+                core::ptr::null()
+            );
+        }
+    }
+}

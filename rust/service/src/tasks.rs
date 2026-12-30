@@ -10,7 +10,7 @@
 //!   failed. Run as the user signs in at the console while a host runs.
 //! - `--virtual-display-installed`: 0: the host can use the virtual display
 //!   driver (or it is switched off); 1: it cannot, and standard output says
-//!   why. Run once the device is there and before a repair, never twice
+//!   why. 121 means its handshake timed out. Run once the device is there and before a repair, never twice
 //!   within a minute, as the driver watch says.
 //!
 //! Any other exit code, a task that cannot start or one that outlives its
@@ -234,6 +234,7 @@ pub fn restore_nucleus(host: &Path, profile: &Path, stop: &Signal) {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Driver {
     Installed,
+    Silent,
     Missing(String),
 }
 pub fn virtual_display(host: &Path, stop: &Signal) -> Result<Driver> {
@@ -244,9 +245,29 @@ pub fn virtual_display(host: &Path, stop: &Signal) -> Result<Driver> {
         stop,
     )?)
 }
+/// Target only the hardware ID in our INF. Never choose a WUDFHost by PID.
+pub fn restart_display(stop: &Signal) -> Result<()> {
+    let system = std::env::var_os("SystemRoot").context("no Windows directory")?;
+    let result = run(
+        &Path::new(&system).join(r"System32\pnputil.exe"),
+        &[
+            "/restart-device".into(),
+            "/deviceid".into(),
+            crate::driver::Driver::Display.hardware_id().into(),
+        ],
+        Duration::from_secs(30),
+        stop,
+    )?;
+    if result.code != 0 {
+        bail!("PnPUtil returned {}", result.code);
+    }
+    Ok(())
+}
+
 fn driver(outcome: Outcome) -> Result<Driver> {
     match outcome.code {
         0 => Ok(Driver::Installed),
+        121 => Ok(Driver::Silent),
         1 => Ok(Driver::Missing(outcome.output.trim().to_owned())),
         code => bail!("the virtual display driver check failed ({code})"),
     }
@@ -307,6 +328,7 @@ mod tests {
         // A crash is not a missing driver: no repair starts from it.
         assert!(driver(outcome(0xC000_0409, "")).is_err());
         assert!(driver(outcome(2, "")).is_err());
+        assert_eq!(driver(outcome(121, "")).unwrap(), Driver::Silent);
     }
     const CMD: &str = r"C:\Windows\System32\cmd.exe";
     fn cmd(line: &str) -> Vec<OsString> {

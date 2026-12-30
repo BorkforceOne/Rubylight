@@ -401,6 +401,7 @@ impl Host<'_> {
         if on_module && tab == Module::Quick {
             self.news(ui);
             self.problems(ui);
+            stream_menu::favorites::quick_editor(ui, &mut self.s.settings.control_center_favorites);
         }
         if on_module
             && tab == Module::Picture
@@ -640,10 +641,7 @@ impl Host<'_> {
             }
             Module::Pc if self.has_curtain() => curtain_notes(
                 ui,
-                self.privacy_curtain
-                    .status
-                    .as_ref()
-                    .is_some_and(|status| status.emergency_dismissed),
+                self.privacy_curtain.status.as_ref(),
                 self.privacy_curtain.error.as_deref(),
             ),
             // Which controller is which player. A guest's number is the PC's to give.
@@ -828,8 +826,29 @@ impl Host<'_> {
                         }
                     }
                 }
-                // Its card is the slider on Picture: a button given to it turns the page there.
-                "bitrate" => self.select = Some(Module::Picture),
+                "color_lut" => {
+                    if let Some((_, on)) = s.color_lut_toggle_available() {
+                        s.set_color_lut_session_enabled(!on);
+                    }
+                }
+                "controller_settings" => {
+                    s.settings_asked = true;
+                    self.select = Some(Module::Controller);
+                }
+                "bitrate" | "monitor_switch" | "frame_generation" => {
+                    self.select = Some(Module::Picture)
+                }
+                "stream_volume" | "night_mode" | "controller_audio" => {
+                    self.select = Some(Module::Audio)
+                }
+                "guests" => self.select = Some(Module::Guests),
+                "split_screen" => self.select = Some(Module::Split),
+                "help" => {
+                    s.shortcut_sheet = Some(stream::Sheet::FromMenu);
+                    self.ctx
+                        .memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+                }
+                "usb_devices" => self.select = Some(Module::Controller),
                 "native_page" => *self.session_page_requested = true,
                 "reconnect" => reconnect(s),
                 // On Power, not beside Disconnect: it reads too much like it. Asked first.
@@ -1405,6 +1424,11 @@ fn doctor(ui: &mut egui::Ui, s: &mut Streaming, window: *mut SDL_Window) {
         colour: &look.colour,
     };
     match doctor_card::show(ui, &view) {
+        Some(Asked::ChangePackets) => {
+            if s.change_packets() {
+                reconnect(s);
+            }
+        }
         Some(Asked::Apply(remedy)) => s.doctor_pick(Pick::Apply(remedy)),
         Some(Asked::UndoBitrate) => s.doctor_pick(Pick::UndoBitrate),
         Some(Asked::UndoWifiKeepAwake) => s.doctor_pick(Pick::UndoWifiKeepAwake),
@@ -1537,7 +1561,7 @@ fn mute_tile(muted: bool) -> AppTile<'static> {
 
 /// The PC's privacy curtain: off, blank or poster in turn. It takes a press once the PC said how it
 /// stands, or to ask again when it did not answer.
-fn curtain_tile(
+pub(super) fn curtain_tile(
     status: Option<&nightjar_core::http::native_api::privacy_curtain::PrivacyCurtainStatus>,
     loading: bool,
     toggling: bool,
@@ -1560,11 +1584,8 @@ fn curtain_tile(
         label: tr(strings::en("Privacy curtain")),
         state: Some(state),
         on: status.map(|status| {
-            status.active
-                || matches!(
-                    status.mode,
-                    PrivacyCurtainMode::Blank | PrivacyCurtainMode::Poster
-                )
+            status.mode != PrivacyCurtainMode::Off
+                && nightjar_policy::privacy_curtain::confirmed(status, status.mode)
         }),
         enabled: !toggling
             && if retry {
@@ -1576,8 +1597,21 @@ fn curtain_tile(
 }
 
 /// What the curtain's tile has no room for.
-fn curtain_notes(ui: &mut egui::Ui, dismissed: bool, error: Option<&str>) {
-    if dismissed {
+fn curtain_notes(
+    ui: &mut egui::Ui,
+    status: Option<&nightjar_core::http::native_api::privacy_curtain::PrivacyCurtainStatus>,
+    error: Option<&str>,
+) {
+    if let Some(s) = status
+        && let Some(count) = overlay::curtain_count(s)
+    {
+        if nightjar_policy::privacy_curtain::confirmed(s, s.mode) {
+            menu_style::note(ui, &count);
+        } else {
+            menu_style::problem(ui, &count);
+        }
+    }
+    if status.is_some_and(|s| s.emergency_dismissed) {
         menu_style::note(ui, tr(strings::en("Dismissed on the PC.")));
     }
     if let Some(error) = error {
@@ -1753,6 +1787,8 @@ mod control_center_80_shots {
             emergency_dismissed: false,
             can_toggle: true,
             monitors_covered: 2,
+            monitors_total: Some(2),
+            coverage_complete: Some(true),
         };
         let shortcuts = shortcuts::Shortcuts::default();
 

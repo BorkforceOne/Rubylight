@@ -1,0 +1,3 @@
+- **Virtual display on Windows.** The PC stays reachable when the display driver stops answering. Rubylight checks the driver again and restarts the display device once if it stays silent.
+- **Resume a game.** When Windows moves a game off a disconnected virtual display, Rubylight brings its windows back on resume. If someone used the PC in the meantime, the windows stay where they are.
+- **Classic games.** The virtual display offers 4:3 fullscreen sizes that fit, including 1440×1080 on a 1080p stream. A widescreen stream shows black bars at the sides.

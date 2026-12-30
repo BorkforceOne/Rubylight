@@ -74,4 +74,6 @@ The host matches a packet to its session by the client's IP address and the key 
 
 ### Testing
 
-`rust/probes/src/mic_probe.rs` runs the host half on a real PC: it sends tone bursts through the same packet, decryption, decoding and playback code and records them back from Microphone (Steam Streaming Microphone), reporting the delay from a packet's arrival to the recording app and any dropouts. The RTSP exchange and packet routing have an automated test (`host/src/stream/reconnect_tests.rs::microphone_packets_reach_only_the_session_that_set_them_up`).
+On the Windows PC, open **Settings → Sound & controls → Device microphone → Test microphone**. Close voice apps and stop microphone forwarding first. Rubylight plays a short sweep into the virtual device and listens on the recording endpoint a game uses. The result shows the device, its recording format, the peak level in dBFS and the local delay in milliseconds when Windows provides timestamps. This excludes the network and the client's microphone. Lower the recording level if the signal clips.
+
+The check never selects a default device, changes a volume or format, or saves or sends audio. The signed-in console accepts the check only from this PC. For automation, build the same check with `python tools/dev.py cargo -- build -p butterpollo-probes --features dev-probes --bin mic_probe`. It prints JSON and exits unsuccessfully on failure or clipping.

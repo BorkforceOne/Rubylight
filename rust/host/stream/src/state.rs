@@ -28,6 +28,8 @@ pub(crate) mod lost_connection;
 pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
+#[cfg(any(windows, test))]
+mod pyrowave_cache;
 mod pyrowave_gate;
 mod rehearsal_note;
 #[cfg(any(test, feature = "test-support"))]

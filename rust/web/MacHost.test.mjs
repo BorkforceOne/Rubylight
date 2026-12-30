@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
@@ -34,6 +35,36 @@ test('Mac host wording preserves names and source keys', async () => {
   assert.equal(t('This PC'), 'This Mac');
   assert.equal(sourceText('This Mac'), 'This PC');
   assert.equal(t('On this PC: {title}', { title: 'This PC' }), 'On this Mac: This PC');
+});
+
+test('translated Home, Settings and Updates name the Mac and preserve client names', async () => {
+  const { LANGUAGES, t, useLanguage, sourceText } = await load('/src/lib/i18n.ts');
+  const { schema } = await load('/src/lib/settings-schema.ts');
+  const settings = schema.settings.flatMap(s => [s.label, s.description, s.details])
+    .filter(text => typeof text === 'string').map(sourceText).filter(text => /\bPC\b/.test(text));
+  assert.ok(settings.includes('PC name'));
+  const { textId } = await load('/src/lib/text-id.ts');
+  try {
+    for (const { id } of LANGUAGES.slice(1)) {
+      const dict = JSON.parse(readFileSync(new URL(`./i18n/locale/${id}.json`, import.meta.url), 'utf8'));
+      const keys = [...settings, 'This PC', 'If this PC isn’t listed, add it by address. <span/>',
+        'For every stream from this PC. A game or a device can have its own.',
+        Object.keys(dict).find(key => key.includes('Waiting for the PC to be idle'))];
+      const texts = Object.fromEntries(keys.map(key => [textId(key), dict[key]]));
+      useLanguage(id, { texts, host: [] });
+      for (const key of keys) {
+        assert.ok(dict[key], key);
+        assert.match(t(key), /Mac|Makiem/, `${id}: ${t(key)}`);
+      }
+    }
+    useLanguage('de', { texts: { [textId('Your PC')]: 'Dein PC', [textId('Client PC')]: 'Client-PC' }, host: [] });
+    assert.equal(t('Your PC'), 'Dein Mac');
+    assert.equal(t('Client PC'), 'Client-PC');
+    assert.equal(t('Another PC'), 'Another PC');
+    assert.equal(t('Client PC name'), 'Client PC name');
+    assert.equal(t('From this PC to another PC'), 'From this PC to another PC');
+    assert.equal(t('Name: {name}', { name: 'Dieser PC' }), 'Name: Dieser PC');
+  } finally { useLanguage('en', null); }
 });
 
 test('a Mac build quotes paths as POSIX does', async () => {
@@ -124,6 +155,7 @@ test('Mac settings offer picture, sound, input and controllers, but no controlle
   for (const key of ['updates', 'update_check_interval', 'sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
     'clipboard_image', 'clipboard_image_max_mb', 'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
   assert.deepEqual(schema.settings.find(({ key }) => key === 'audio_capture_mode').control.options.map(({ value }) => value), ['system', 'game']);
+  assert.ok(keys.has('privacy_curtain_required'));
   assert.deepEqual(schema.settings.find(({ key }) => key === 'privacy_curtain_mode').control.options.map(({ value }) => value), ['off', 'blank']);
   // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
   assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);

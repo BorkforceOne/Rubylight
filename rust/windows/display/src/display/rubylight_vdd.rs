@@ -116,6 +116,10 @@ impl Control {
     /// Session operations may repair a confirmed failed driver. Status/availability
     /// queries keep using `open`, and never change device state.
     pub fn open_recovering() -> Result<Self> {
+        Self::open_for_launch(&std::sync::OnceLock::new())
+    }
+
+    pub(super) fn open_for_launch(repair: &std::sync::OnceLock<Instant>) -> Result<Self> {
         let mut error = match Self::open() {
             Ok(control) => {
                 super::driver_recovery::healthy();
@@ -132,6 +136,9 @@ impl Control {
         // recovery loop forever. Stop polling immediately if recovery confirmed
         // no restart occurred (e.g. driver absent or user-disabled).
         let deadline = Instant::now() + Duration::from_secs(3);
+        // Only InFlight and Restarted reach here. Share this exact deadline
+        // with launch callers without asking SetupAPI to start another repair.
+        let _ = repair.set(deadline);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
             if !restarted {
@@ -283,6 +290,21 @@ impl Control {
                     );
                 }
                 if wait == WAIT_TIMEOUT {
+                    // A hint only. The service verifies the device independently.
+                    use windows::Win32::System::Threading::{
+                        EVENT_MODIFY_STATE, OpenEventW, SetEvent,
+                    };
+                    // SAFETY: static name and one owned handle, closed after signalling.
+                    unsafe {
+                        if let Ok(event) = OpenEventW(
+                            EVENT_MODIFY_STATE,
+                            false,
+                            windows::core::w!(r"Global\RubylightDisplayTimeout"),
+                        ) {
+                            let _ = SetEvent(event);
+                            let _ = CloseHandle(event);
+                        }
+                    }
                     return Err(windows::core::Error::from(ERROR_SEM_TIMEOUT).into());
                 }
                 return Err(windows::core::Error::from_thread().into());
@@ -524,12 +546,12 @@ impl Drop for Control {
 
 /// Whether the installed Rubylight virtual display driver advertises `CAP_HARDWARE_CURSOR`.
 pub fn hardware_cursor_supported() -> bool {
-    Control::open().is_ok_and(|control| control.supports_hardware_cursor())
+    matches!(super::driver_probe::read(false), Some(Ok(info)) if info.caps & proto::CAP_HARDWARE_CURSOR != 0)
 }
 
 /// Whether the installed driver creates displays with a second size (`CAP_ADD_PAIR`).
 pub fn second_size_supported() -> bool {
-    Control::open().is_ok_and(|control| control.supports_second_size())
+    matches!(super::driver_probe::read(false), Some(Ok(info)) if info.caps & proto::CAP_ADD_PAIR != 0)
 }
 
 /// The ADD request for the display `id` (the host's per-client 64-bit display id) at `mode`

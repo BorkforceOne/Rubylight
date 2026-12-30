@@ -1459,7 +1459,9 @@
       "save_clip": "Zapisz klip"
     },
     "curtain_blank": "Czarny",
-    "curtain_poster": "Plakat"
+    "curtain_poster": "Plakat",
+    "curtain_warning": "Niepełna osłona. Ekran komputera może być widoczny.",
+    "curtain_unknown": "Nie potwierdzono zasłonięcia"
   },
   "support": {
     "bundle_desc": "Pakiet pomocy zawiera dzienniki i diagnostykę hosta do rozwiązywania problemów; adresy, nazwy użytkowników i urządzeń oraz tytuły gier są zastąpione znacznikami.",

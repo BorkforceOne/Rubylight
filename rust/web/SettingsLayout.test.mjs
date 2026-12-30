@@ -131,7 +131,9 @@ test('presets are valid values with their own names, and a default that is one s
   for (const setting of schema.settings) {
     const presets = setting.control.presets;
     if (!presets) continue;
-    assert.ok(presets.length >= 2, setting.key);
+    // The picker also names a default that is not one of the presets, such as Automatic.
+    const namedDefault = setting.defaultText && !presets.some((preset) => preset.label === setting.defaultText) ? 1 : 0;
+    assert.ok(presets.length + namedDefault >= 2, setting.key);
     assert.equal(new Set(presets.map((preset) => preset.label)).size, presets.length, setting.key);
     assert.equal(new Set(presets.map((preset) => String(preset.value))).size, presets.length, setting.key);
     for (const preset of presets) {

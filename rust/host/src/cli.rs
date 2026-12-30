@@ -61,8 +61,8 @@ pub struct Args {
     #[arg(long, hide = true, exclusive = true)]
     watch_mac_audio: Option<PathBuf>,
     #[cfg(target_os = "macos")]
-    #[arg(long, hide = true, exclusive = true)]
-    cover_mac_screens: Option<u32>,
+    #[arg(long, hide = true, exclusive = true,num_args=1..)]
+    cover_mac_screens: Option<Vec<u32>>,
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, num_args = 2)]
     watch_mac_usb: Option<Vec<String>>,
@@ -180,7 +180,7 @@ pub fn run() -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     if let Some(display) = args.cover_mac_screens {
-        return butterpollo_win_display::privacy_curtain::cover_screens(display);
+        return butterpollo_win_display::privacy_curtain::cover_screens(&display);
     }
     #[cfg(target_os = "macos")]
     if let Some(profile) = &args.watch_mac_audio {

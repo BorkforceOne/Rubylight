@@ -1459,7 +1459,9 @@
       "save_clip": "Lưu clip"
     },
     "curtain_blank": "Màn hình đen",
-    "curtain_poster": "Áp phích"
+    "curtain_poster": "Áp phích",
+    "curtain_warning": "Chưa che hết. Người khác có thể thấy màn hình PC.",
+    "curtain_unknown": "Chưa xác nhận che phủ"
   },
   "support": {
     "bundle_desc": "Gói hỗ trợ gồm nhật ký và thông tin chẩn đoán của máy chủ để khắc phục sự cố, trong đó địa chỉ, tên người dùng và thiết bị cùng tên trò chơi được thay bằng ký hiệu.",

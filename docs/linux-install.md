@@ -101,8 +101,32 @@ The host runs as the signed-in user. Settings and pairings live under
 
 The package loads `uinput` and `uhid`, at boot too. Its udev rules
 grant device access to the active local seat. If input is unavailable after
-installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup errors with
-`journalctl --user -u rubylight.service -b`.
+installation, check `loginctl session-status` from the local desktop. With an active seat
+and the system package installed, reload just these devices without signing out:
+
+```sh
+sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm trigger --settle --action=add --name-match=uinput --name-match=uhid
+```
+
+### If the first connection fails
+
+- **No console** — run `journalctl --user -u rubylight.service -b -n 30`. If another host
+  already uses the console port, `ss -ltnp 'sport = :47990'` identifies it. Stop that
+  host before running `rubylight-start`. If the user service manager is unavailable,
+  run `rubylight` in a terminal in your desktop session to see startup errors.
+- **The device cannot find the PC** — try its local address and check the console’s
+  firewall warning. On a trusted network with the default ports, the streaming ports
+  are TCP 47984, 47989 and 48010 and UDP 47998–48000. The admin console can stay local.
+  For ufw use `sudo ufw allow 47984,47989,48010/tcp && sudo ufw allow 47998:48000/udp`.
+  For firewalld use the zone named in the console’s command.
+- **No screen** — accept the local screen-sharing question if one appears. On a standalone
+  compositor [import the session variables](linux.md#first-start). Without a monitor,
+  use a private Gamescope game or a supported [virtual display](linux-vdisplay.md).
+- **No hardware encoder** — check the driver packages above. On Fedora with RPM Fusion
+  enabled, `sudo dnf swap mesa-va-drivers mesa-va-drivers-freeworld` switches AMD video
+  support. On Tumbleweed check that Mesa’s VA-API package has codec support. To try the
+  connection without hardware encoding, select **Software** in **Settings → Picture**
+  and start with H.264. The host never silently switches to the CPU.
 
 ## Private games before sign-in
 

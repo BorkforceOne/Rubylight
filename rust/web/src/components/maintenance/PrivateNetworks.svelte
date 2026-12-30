@@ -190,7 +190,9 @@
           </div>
         </div>
       {/each}
-      {#if supported && !ready}
+      {#if supported && snapshot.loopbackOnly}
+        <p role="status"><span>Listen address</span> · <span>This PC only</span></p>
+      {:else if supported && !ready}
         {#if configured}
           <p role="status">Restart required</p>
           <span use:returnFocus><Button disabled={saving || busy} onclick={onrestart}>Restart Rubylight</Button></span>

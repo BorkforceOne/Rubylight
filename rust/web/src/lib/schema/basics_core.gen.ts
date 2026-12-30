@@ -160,6 +160,15 @@ export const settings: Setting[] = [
     default: 'off',
   },
   {
+    key: 'privacy_curtain_required',
+    label: 'Require full monitor coverage',
+    description: 'End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC.',
+    category: 'general',
+    group: 'Privacy',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'privacy_curtain_image',
     label: 'Privacy poster image',
     description: 'Local PNG, JPEG, or BMP image shown on physical monitors in Privacy poster mode. Falls back to a built-in dark poster if empty or unreadable.',

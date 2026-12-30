@@ -110,14 +110,16 @@ helper may be silent. Other apps stay out of the stream even while the game star
 
 With a virtual display, choose **Black screen** under **Physical monitor privacy curtain**.
 Click a black screen to dismiss it. The windows disappear when the stream or host ends. The
-curtain is a visual cover, not a screen lock. It cannot cover the physical display being captured,
-a mirrored copy, or system screens such as the login window.
+curtain leaves the Mac unlocked. It cannot cover the physical display being captured,
+a mirrored copy, or system screens such as the login window. Choose **Require full monitor
+coverage** to end the stream if a monitor stays uncovered for three seconds. This also applies
+when someone clicks to dismiss the curtain.
 
 ## Clipboard and input
 
 Allow clipboard sharing only for trusted devices. macOS can ask for pasteboard access the first
 time. For automatic sharing, allow access in System Settings. If access is set to Ask or Deny,
-Rubylight skips background reads. A Mac can share plain text, PNG images and local files. Images
+Rubylight skips background reads. A Mac can share plain text, PNG or TIFF images and local files. Images
 and files also need their own settings and permissions. Items marked as concealed or transient by
 a password manager are skipped. Unmarked passwords look like ordinary text.
 

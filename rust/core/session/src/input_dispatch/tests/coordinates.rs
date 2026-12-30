@@ -111,3 +111,32 @@ fn a_turned_portrait_display_maps_the_stream_upright() {
         "{back:?}"
     );
 }
+
+#[test]
+fn classic_fullscreen_pointer_maps_between_the_pillars() {
+    for (width, height) in [(800, 600), (1024, 768), (1440, 1080)] {
+        let display = Rect {
+            left: -width,
+            top: 0,
+            right: 0,
+            bottom: height,
+        };
+        let picture = display.picture(Some((1920, 1080)));
+        assert_eq!(picture, Some(((1920, 1080), (240, 0, 1440, 1080))));
+        assert_eq!(display.cursor([-width, 0], picture), Some((0.125, 0.)));
+        for (x, expected) in [
+            (0, -width),
+            (240, -width),
+            (960, -width / 2),
+            (1680, -1),
+            (1920, -1),
+        ] {
+            let map = super::super::coordinates::Mapping {
+                display,
+                screen: display,
+                picture,
+            };
+            assert_eq!(map.absolute(x, 540, 1920, 1080).0, [expected, height / 2]);
+        }
+    }
+}
