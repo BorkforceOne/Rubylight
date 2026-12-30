@@ -472,71 +472,6 @@ fn the_frame_budget_guard_lowers_slow_presets_only_when_they_miss_the_budget() {
     assert!(split_pixel_rate_exceeded(2560, 1440, 144_000));
     assert!(split_pixel_rate_exceeded(2560, 1440, 240_000));
     assert!(split_pixel_rate_exceeded(3840, 2160, 120_000));
-    // AV1 hardware 8->10-bit upconversion applies only to AV1 10-bit SDR on API 12.2+.
-    assert!(av1_hw_8_to_10_input(
-        2,
-        ApiVersion(13, 0),
-        true,
-        false,
-        false,
-        0
-    ));
-    assert!(av1_hw_8_to_10_input(
-        2,
-        ApiVersion(12, 2),
-        true,
-        false,
-        false,
-        0
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        2,
-        ApiVersion(12, 1),
-        true,
-        false,
-        false,
-        0
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        2,
-        ApiVersion(13, 0),
-        false,
-        false,
-        false,
-        0
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        2,
-        ApiVersion(13, 0),
-        true,
-        true,
-        false,
-        0
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        2,
-        ApiVersion(13, 0),
-        true,
-        false,
-        true,
-        0
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        2,
-        ApiVersion(13, 0),
-        true,
-        false,
-        false,
-        1
-    ));
-    assert!(!av1_hw_8_to_10_input(
-        1,
-        ApiVersion(13, 0),
-        true,
-        false,
-        false,
-        0
-    ));
     // Implicit split at 4K applies only at P1-P4, so a driver-decides P5
     // keeps P4 with the driver's split, not falling to P1 on one engine.
     let implicit = frame_budget(
@@ -785,12 +720,4 @@ fn the_reported_level_reads_each_codecs_own_numbers() {
     for (codec, value) in [(1, 62), (0, 0), (1, 0), (2, 0), (0, -1), (1, 9000), (3, 62)] {
         assert_eq!(reported_level(codec, value), None, "{codec} {value}");
     }
-}
-
-#[test]
-fn av1_nv12_requires_ten_bit_sdr_and_unpacked_420() {
-    assert!(av1_sdr_nv12(2, true, false, false, 0));
-    assert!(!av1_sdr_nv12(2, true, true, false, 0));
-    assert!(!av1_sdr_nv12(1, true, false, false, 0));
-    assert!(!av1_sdr_nv12(2, true, false, false, 1));
 }

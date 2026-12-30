@@ -180,13 +180,6 @@ static enum AVPixelFormat gpu_format(const struct rl_settings *s)
 	return s->ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
 }
 
-int rl_av1_nvenc_highbitdepth(void)
-{
-	const AVCodec *codec = avcodec_find_encoder_by_name("av1_nvenc");
-	const AVClass *options = codec ? codec->priv_class : NULL;
-	return options && av_opt_find(&options, "highbitdepth", NULL, 0, AV_OPT_SEARCH_FAKE_OBJ);
-}
-
 static int add_hdr(const struct rl_settings *s, AVFrame *frame);
 
 /* NVENC writes the display's metadata only when it is there as the encoder opens. */
@@ -333,14 +326,6 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 	}
 	if (e->kind == NVENC && (ret = hdr_from_start(s, c)) < 0) goto failed;
 	if (e->options && (ret = av_set_options_string(c->priv_data, e->options, "=", ":")) < 0) goto failed;
-	/* Apply last so custom tuning cannot turn a negotiated 10-bit stream into 8-bit. */
-	if (s->highbitdepth) {
-		if (e->kind != NVENC || e->codec->id != AV_CODEC_ID_AV1 || s->ten_bit || s->yuv444 || s->hdr) {
-			ret = AVERROR(EINVAL);
-			goto failed;
-		}
-		SET("highbitdepth", "1");
-	}
 #undef SET
 #undef OPTIONAL
 #undef SET_OPTION
@@ -1556,22 +1541,17 @@ int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, 
 }
 
 /* Exercise FFmpeg's real option table before a fake driver open. */
-int rl_test_nvenc_depth(const char *name, int ten_bit, int highbitdepth, int bad_preset, int *out_high)
+int rl_test_nvenc_depth(const char *name, int ten_bit, int bad_preset)
 {
 	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name(name),
-			   .s = { .width = 1, .ten_bit = ten_bit, .highbitdepth = highbitdepth },
+			   .s = { .width = 1, .ten_bit = ten_bit },
 			   .preset = bad_preset ? "invalid-preset" : NULL };
 	char error[256];
 	if (!e.codec) return -1;
 	start_log();
 	e.memory_format = gpu_format(&e.s);
 	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
-	if (ret < 0)
-		return !e.ctx && strstr(error, "option preset") ? -2 :
-		       !e.ctx && strstr(error, "option highbitdepth") ? -3 : -1;
-	int64_t high = 0;
-	ret = av_opt_get_int(e.ctx->priv_data, "highbitdepth", 0, &high);
-	*out_high = ret >= 0 && high == 1;
+	if (ret < 0) return !e.ctx && strstr(error, "option preset") ? -2 : -1;
 	int result = e.ctx->pix_fmt == AV_PIX_FMT_P010 ? 10 : e.ctx->pix_fmt == AV_PIX_FMT_NV12 ? 8 : 0;
 	avcodec_free_context(&e.ctx);
 	return result;

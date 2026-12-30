@@ -782,11 +782,11 @@ fn native_nvenc_d3d12_fences_split_weighted_and_timing() -> Result<()> {
             .unwrap_or(1);
         let split_mode = encoder.session.initialize.splitEncodeMode();
         let weighted = encoder.session.initialize.enableWeightedPrediction() != 0;
-        let av1_nv12 = encoder.session.av1_nv12.is_some();
-        if case.name == "av1-10bit-sdr-1080p-d3d12" && encoder.session.api.modern_depth() {
-            assert!(
-                av1_nv12,
-                "AV1 10-bit SDR on API 12.2+ should use NV12 HW 8->10 upconversion"
+        let input_format = encoder.session.input_buffer_format();
+        if case.name == "av1-10bit-sdr-1080p-d3d12" {
+            assert_eq!(
+                input_format,
+                _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_YUV420_10BIT
             );
         }
         if case.name == "hevc-1080p-d3d11-weighted"
@@ -894,7 +894,7 @@ fn native_nvenc_d3d12_fences_split_weighted_and_timing() -> Result<()> {
             "d3d12_registrations": ring.map(|r| r.registrations),
             "split_mode": split_mode,
             "weighted_prediction": weighted,
-            "av1_hw_8_to_10_nv12": av1_nv12,
+            "input_buffer_format": input_format,
             "rfi_supported": rfi_supported,
             "rfi_applied": rfi_applied,
             "p50_ms": pct(50),
