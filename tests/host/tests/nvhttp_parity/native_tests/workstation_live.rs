@@ -2354,7 +2354,10 @@ async fn browser_viewer_continues_after_paired_publisher_disconnects_without_con
     // A viewer cannot execute a controller-only command even after the
     // paired publisher is gone.
     ws.send(json!({"version":2,"type":"work-switch-presentation","generation":owner.generation,"presentation_id":"desktop","disconnect_viewers":true})).await;
-    ws.closed().await;
+    // The list of viewers may still be on its way, also after the offer.
+    while let Some(message) = ws.next().await {
+        assert_eq!(message["type"], "audience-updated");
+    }
     server.abort();
 }
 
