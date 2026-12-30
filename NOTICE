@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar updated Balanced output timing in
+client/app/src/main/java/com/limelight/binding/video/MediaCodecVsyncPacer.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar moved startup and timing file writes off the main
 streaming paths in GameConnection.java, nvstream/NvConnection.java,
 GameVideoRefresh.java, binding/video/{MediaCodecDecoderRenderer,
