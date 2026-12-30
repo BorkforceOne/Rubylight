@@ -393,6 +393,11 @@ impl Prepared {
         {
             before_display_change();
         }
+        // Device enumeration may have taken a while. Honour a cancellation
+        // before any remote, virtual or physical screen can change.
+        if stop() {
+            anyhow::bail!(crate::process::LAUNCH_STOPPED);
+        }
         let (width, height) = if virtual_mode {
             virtual_display_size(
                 config,
@@ -800,6 +805,63 @@ mod tests {
         assert!(display_arrives(false, false, false, off));
         assert!(!display_arrives(false, false, false, on));
         assert!(!display_arrives(true, false, true, off));
+    }
+
+    #[test]
+    fn hdmi_snapshot_runs_before_display_changes_on_the_launch_path() {
+        use super::*;
+        use std::cell::Cell;
+
+        let fixture = crate::state::test_support::Fixture::new();
+        let launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        let stream = Negotiated {
+            width: 3840,
+            height: 2160,
+            fps: 120,
+            hdr: true,
+            ..Default::default()
+        };
+        for (physical, layout, virtual_mode, expected) in [
+            ("verify_only", "extended", false, 1),
+            ("disabled", "extended", false, 0),
+            ("disabled", "exclusive", true, 1),
+            ("disabled", "extended", true, 0),
+        ] {
+            let config = Config::parse(&format!(
+                "dd_configuration_option={physical}\nvirtual_display_layout={layout}\nvulkan_hdr_layer=false"
+            )).unwrap();
+            let selection = VirtualSelection {
+                mode: "per_client",
+                client_virtual: None,
+                virtual_mode,
+                headless_fallback: false,
+                output: String::new(),
+                launch_monitor: Default::default(),
+            };
+            let snapshots = Cell::new(0);
+            let result = Prepared::create_display(
+                &fixture.host,
+                &launch,
+                &stream,
+                &config,
+                &None,
+                &selection,
+                false,
+                frame_policy(None, &launch, &stream, &config, virtual_mode).unwrap(),
+                &|| snapshots.set(snapshots.get() + 1),
+                // Stop at the boundary, before any OS display call.
+                &|| true,
+            );
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                crate::process::LAUNCH_STOPPED
+            );
+            assert_eq!(
+                snapshots.get(),
+                expected,
+                "{physical} / {layout} / virtual={virtual_mode}"
+            );
+        }
     }
 
     #[test]
