@@ -622,6 +622,8 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         failing: Some(start),
         failure_epoch: 0,
         full_backlog: Some(encoder_backlog::StallTimer::new(start)),
+        #[cfg(target_os = "linux")]
+        last_amd_poll: None,
         recreations: 3,
         failed_again: false,
         device_loss: None,
