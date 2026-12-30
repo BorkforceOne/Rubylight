@@ -199,7 +199,7 @@ export const settings: Setting[] = [
     key: 'frame_pacing',
     label: 'Frame pacing',
     description: 'On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.',
-    details: "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.",
+    details: "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.",
     category: 'video',
     group: 'Frame pacing',
     control: { kind: 'select', options: [{ value: 'arrival', label: 'On arrival (lowest latency)' }, { value: 'grid', label: 'Fixed grid' }] },

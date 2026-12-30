@@ -12,6 +12,7 @@ use std::{
 };
 
 mod congestion;
+pub use congestion::Bitrate;
 pub mod dvr_tap;
 mod fec;
 mod frame_warp;
@@ -259,7 +260,10 @@ pub struct Session<P = (), A = ()> {
     /// thread takes them when it plans a repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
     pub ltr_acks: std::sync::Mutex<butterpollo_media_policy::ltr::AckedRefs>,
     pub recovery_wake: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    pub bitrate: AtomicU32,
+    pub bitrate: Bitrate,
+    /// Effective packet pacing, adaptation and frame pacing at video setup.
+    /// A path change or encoder rebuild is still the same connection.
+    pub startup_pacing: std::sync::OnceLock<[Option<String>; 3]>,
     /// Set once a client takes bitrate ownership (`take_client_bitrate_if`); host bitrate
     /// controllers (including WebRTC BWE) stand back for the rest of the stream.
     client_bitrate_owned: AtomicBool,
@@ -539,7 +543,8 @@ impl<P, A> Session<P, A> {
             invalidation_pending: AtomicBool::new(false),
             ltr_acks: Default::default(),
             recovery_wake: Default::default(),
-            bitrate: AtomicU32::new(bitrate),
+            bitrate: Bitrate::new(bitrate),
+            startup_pacing: Default::default(),
             client_bitrate_owned: AtomicBool::new(false),
             link_rate: Default::default(),
             link_sent: butterpollo_media_policy::link_control::SentLog::new(started),

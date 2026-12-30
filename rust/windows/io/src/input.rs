@@ -356,8 +356,8 @@ impl Injector {
         Dispatch(self).release_keyboard_mouse()
     }
     pub fn release_all(&mut self) {
-        if let Some(worker) = &self.desktop {
-            worker.update(Injector::release_keyboard_mouse);
+        if self.desktop.is_some() {
+            self.release_for_handoff(true);
             self.input.release_gamepads();
             return;
         }
@@ -438,7 +438,8 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         if self.desktop.is_some() {
-            // The sender closes on drop. This half never held a desktop control.
+            // A disconnect can give another peer the very next click.
+            self.release_for_handoff(true);
             return;
         }
         if let Err(error) = Dispatch(&mut *self).release_pointers() {

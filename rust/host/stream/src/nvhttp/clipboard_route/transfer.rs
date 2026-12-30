@@ -31,6 +31,7 @@ pub(super) struct Transfer {
 }
 
 struct Download {
+    offer: bool,
     file_permit: Option<SemaphorePermit<'static>>,
     connection: super::Connection,
     next_check: Instant,
@@ -61,10 +62,12 @@ impl Transfer {
     pub(super) fn download(
         mut self,
         file_permit: Option<SemaphorePermit<'static>>,
+        offer: bool,
         connection: super::Connection,
     ) -> Body {
         self.read = Some(Download {
             file_permit,
+            offer,
             connection,
             next_check: Instant::now(),
         });
@@ -157,7 +160,7 @@ impl HttpBody for Transfer {
         if let Some(read) = &mut this.read
             && Instant::now() >= read.next_check
         {
-            let file = read.file_permit.is_some();
+            let file = read.file_permit.is_some() || read.offer;
             let permission = (1 << 17)
                 | if file {
                     butterpollo_session::native::FILE_DOWNLOAD
@@ -166,7 +169,9 @@ impl HttpBody for Transfer {
                 };
             let allowed =
                 super::active_clipboard_device(&this.host, &read.connection, permission, file);
-            if !matches!(allowed, Ok(id) if id == this.device) {
+            if !matches!(allowed, Ok(id) if id == this.device)
+                || (!file && super::image_access(&this.host, this.progress.total).is_err())
+            {
                 return Poll::Ready(Some(Err(axum::Error::new("clipboard access ended"))));
             }
             read.next_check = Instant::now() + REFRESH;
@@ -267,7 +272,11 @@ mod tests {
             .values
             .insert("file_transfer".into(), "true".into());
         let mut transfer = Transfer::new(&f.host, &stream.launch.client.uuid, body, copy, false)
-            .download(Some(READS.try_acquire().unwrap()), f.connection(true));
+            .download(
+                Some(READS.try_acquire().unwrap()),
+                false,
+                f.connection(true),
+            );
         assert_eq!(read(&mut transfer).await.len(), SLICE);
         assert!(READS.try_acquire().is_err());
         stream.stop();
@@ -291,7 +300,7 @@ mod tests {
             &stream.launch.client.uuid,
             Bytes::from(vec![1; SLICE * 2]),
         )
-        .download(None, f.connection(true));
+        .download(None, false, f.connection(true));
         assert_eq!(read(&mut body).await.len(), SLICE);
         stream.stop();
         tokio::time::sleep(REFRESH).await;

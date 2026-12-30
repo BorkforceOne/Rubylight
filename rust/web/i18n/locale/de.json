@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Bist du an einem anderen Gerät? Öffne diese Seite direkt auf dem PC: Nur dort lässt sich das erste Konto anlegen.",
 "On arrival (lowest latency)": "Beim Eintreffen (niedrigste Latenz)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "„Beim Eintreffen“ kodiert jedes Bild sofort, für die niedrigste Latenz. „Festes Raster“ kodiert in festem Takt und verzögert dadurch.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "Auch „Beim Eintreffen“ kodiert höchstens mit der Bildrate des Streams. Ohne Wirkung bei Streams mit variabler Bildwiederholrate (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "Auch „Beim Eintreffen“ kodiert höchstens mit der Bildrate des Streams. Ohne Wirkung bei Streams mit variabler Bildwiederholrate (VRR). Gilt nach dem Neuverbinden.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "„An“ schließt dieses Spiel, wenn sich das letzte Gerät trennt (nicht gespeicherter Fortschritt kann verloren gehen). „Aus“ lässt es laufen, damit du später weiterspielen kannst. Einstellung des Hosts: <a>Einstellungen › Spiele</a>.",
 "On device disconnect": "Wenn ein Gerät sich trennt",
 "On disconnect": "Beim Trennen",

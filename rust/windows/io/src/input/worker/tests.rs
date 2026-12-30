@@ -98,13 +98,13 @@ fn stalled_desktop_keeps_chords_in_order_and_releases_on_disconnect() -> Result<
     })?;
     // A controller update bypasses the held queue and the desktop mutex.
     peer.apply(&Event::Haptics(false))?;
-    drop(peer);
     assert!(rx.try_recv().is_err());
     let release = Instant::now();
     go.send(())?;
     let (at, injected) = timing.recv_timeout(Duration::from_secs(3))?;
     assert_eq!(before, at);
     assert!(injected >= release);
+    drop(peer);
     let reports: Vec<_> = rx.into_iter().collect();
     assert_eq!(
         reports,
@@ -182,12 +182,13 @@ fn blocked_worker_never_queues_refreshes_or_replays_stale_clicks() -> Result<()>
         peer.refresh()?;
         other.apply(&Event::Haptics(false))?;
     }
-    drop(peer);
     go.send(())?;
     assert_eq!(
-        rx.into_iter().collect::<Vec<_>>(),
-        [(MOUSEEVENTF_MOVE.0, 3000)]
+        rx.recv_timeout(Duration::from_secs(3))?,
+        (MOUSEEVENTF_MOVE.0, 3000)
     );
+    drop(peer);
+    assert!(rx.into_iter().next().is_none());
     Ok(())
 }
 
@@ -239,11 +240,12 @@ fn pointer_handoff_releases_the_old_drag_before_either_schedule_of_the_new_click
             assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTUP.0, 0));
             ran.recv_timeout(second)?;
         }
+        assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTDOWN.0, 0));
         drop(old);
         drop(new);
         assert_eq!(
             rx.into_iter().collect::<Vec<_>>(),
-            [(MOUSEEVENTF_LEFTDOWN.0, 0), (MOUSEEVENTF_LEFTUP.0, 0)]
+            [(MOUSEEVENTF_LEFTUP.0, 0)]
         );
     }
     Ok(())
@@ -365,4 +367,75 @@ fn stalled_absolute_drag_releases_at_b_before_moving_to_c() -> Result<()> {
         assert!(rx.into_iter().next().is_none());
     }
     Ok(())
+}
+
+fn revoke_with_paste(disconnect: bool, pointer_only: bool) -> Result<()> {
+    let second = Duration::from_secs(2);
+    let (tx, rx) = mpsc::channel();
+    let mut peer = Injector::new("", "vhf")?;
+    peer.desktop = Some(Desktop::start(
+        move || recording(tx).unwrap(),
+        |_, _, _| {},
+    )?);
+    peer.apply(&CTRL)?;
+    peer.apply(&CLICK)?;
+    assert_eq!(rx.recv_timeout(second)?, (0, -1));
+    assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_LEFTDOWN.0, 0));
+    let (entered, busy) = mpsc::channel();
+    let (go, wait) = mpsc::channel();
+    peer.desktop.as_ref().unwrap().update(move |_| {
+        entered.send(()).unwrap();
+        wait.recv_timeout(second).unwrap();
+    });
+    busy.recv_timeout(second)?;
+    peer.apply(&Event::Text("x".repeat(200)))?;
+    peer.apply(&Event::MouseButton {
+        button: 2,
+        down: true,
+    })?;
+    if disconnect {
+        drop(peer);
+        go.send(())?;
+    } else {
+        if pointer_only {
+            peer.release_for_handoff(false);
+        } else {
+            peer.release_all();
+        }
+        let (done, drained) = mpsc::channel();
+        peer.desktop
+            .as_ref()
+            .unwrap()
+            .update(move |_| done.send(()).unwrap());
+        go.send(())?;
+        drained.recv_timeout(second)?;
+        drop(peer);
+    }
+    let reports = rx.into_iter().collect::<Vec<_>>();
+    let up = (KEYEVENTF_KEYUP.0, -1);
+    let end_drag = (MOUSEEVENTF_LEFTUP.0, 0);
+    if pointer_only {
+        assert_eq!(reports[0], end_drag);
+        assert_eq!(reports.len(), 402);
+        assert_eq!(reports[401], up);
+    } else {
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports, [up, end_drag]);
+    }
+    Ok(())
+}
+
+#[test]
+fn disconnect_discards_paste_and_click_and_releases_held_controls() -> Result<()> {
+    revoke_with_paste(true, false)
+}
+
+#[test]
+fn release_all_discards_paste_and_click_before_role_change() -> Result<()> {
+    revoke_with_paste(false, false)
+}
+
+#[test]
+fn pointer_release_precedes_paste_but_preserves_all_text() -> Result<()> {
+    revoke_with_paste(false, true)
 }

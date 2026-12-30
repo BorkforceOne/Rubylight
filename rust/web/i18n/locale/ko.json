@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "다른 기기에서 보고 계신가요? PC에서 직접 이 페이지를 여세요. 첫 번째 계정은 PC에서만 만들 수 있습니다.",
 "On arrival (lowest latency)": "도착 즉시(최저 지연 시간)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "‘도착 즉시’는 프레임을 바로 인코딩해 지연 시간이 가장 짧습니다. ‘고정 간격’은 정해진 타이머에 맞춰 인코딩하므로 지연이 늘어납니다.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "‘도착 즉시’도 인코딩을 스트림의 프레임 속도로 제한합니다. 가변 주사율(VRR) 스트림에서는 무시됩니다.",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "‘도착 즉시’도 인코딩을 스트림의 프레임 속도로 제한합니다. 가변 주사율(VRR) 스트림에서는 무시됩니다. 적용하려면 다시 연결하세요.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "‘사용’은 마지막 기기의 연결이 끊기면 이 게임을 종료합니다(저장하지 않은 진행 상황이 사라질 수 있음). ‘사용 안함’은 나중에 이어서 할 수 있도록 계속 실행합니다. 호스트 설정: <a>설정 › 게임</a>.",
 "On device disconnect": "기기의 연결이 끊길 때",
 "On disconnect": "연결이 끊길 때",

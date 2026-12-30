@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Sei su un altro dispositivo? Apri questa pagina sul PC stesso: il primo account si può creare solo lì.",
 "On arrival (lowest latency)": "All’arrivo (latenza minima)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "«All’arrivo» codifica subito ogni fotogramma, per la latenza minima. «Griglia fissa» codifica a intervalli fissi e aggiunge ritardo.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "«All’arrivo» limita comunque la codifica alla frequenza dei fotogrammi dello stream. Non ha effetto negli stream con frequenza di aggiornamento variabile (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "«All’arrivo» limita comunque la codifica alla frequenza dei fotogrammi dello stream. Non ha effetto negli stream con frequenza di aggiornamento variabile (VRR). Riconnettiti per applicare.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "«Attivo» chiude questo gioco quando si disconnette l’ultimo dispositivo (i progressi non salvati potrebbero andare persi). «Disattivato» lo lascia in esecuzione per riprenderlo più tardi. Impostazione dell’host: <a>Impostazioni › Giochi</a>.",
 "On device disconnect": "Alla disconnessione",
 "On disconnect": "Alla disconnessione",

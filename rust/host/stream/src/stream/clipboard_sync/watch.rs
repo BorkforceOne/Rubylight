@@ -197,7 +197,17 @@ impl<C: Clipboard> Watch<C> {
             other => other,
         };
 
-        if self.last.as_ref() == Some(&resolved) {
+        // A queued copy may outlive its permission. Check actual blob bytes,
+        // even if the size in a device's reference was smaller.
+        let permitted = match &resolved {
+            Item::Png(png) | Item::TextAndPng { png, .. } => {
+                self.allowed.png.is_some_and(|max| png.len() <= max)
+            }
+            Item::Files(_) => self.allowed.files_write,
+            Item::Text(_) => true,
+            Item::BlobRef { .. } => unreachable!(),
+        };
+        if !self.allowed.write || !permitted || self.last.as_ref() == Some(&resolved) {
             return Ok(());
         }
         match &resolved {
@@ -662,7 +672,14 @@ pub(super) fn run<C: Clipboard>(
     // Failures are warned about once until the clipboard works again.
     let (mut write_failed, mut read_failed) = (false, false);
     loop {
-        match items.take(POLL) {
+        let next = items.take(POLL);
+        if let Some(allowed) = *items.allowed.lock().unwrap() {
+            watch.allowed = allowed;
+        }
+        if !watch.allowed.files_write {
+            watch.cancel_pending_files();
+        }
+        match next {
             Ok(Some(item)) => match watch.write(item, Some(outbox.clone()), Some(wake.clone())) {
                 Ok(()) => write_failed = false,
                 Err(e) if !write_failed => {

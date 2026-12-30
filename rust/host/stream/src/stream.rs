@@ -693,7 +693,7 @@ pub(in crate::stream) fn restart_roamed_session(h: &Shared, s: &Session) {
         );
         h.config.read().unwrap().clone()
     });
-    restart_on_new_path(s, &config);
+    restart_on_new_path(s, &config::video_config(s, config));
 }
 /// Whether the link-aware FEC default applies to a stream: a measured wired
 /// hint from the client and a direct, physical Ethernet route on the host,

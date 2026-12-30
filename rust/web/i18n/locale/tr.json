@@ -3292,7 +3292,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Başka bir cihazda mısınız? Bu sayfayı bilgisayarın kendisinde açın: ilk hesap yalnızca orada oluşturulabilir.",
 "On arrival (lowest latency)": "Geldiği anda (en düşük gecikme)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "“Geldiği anda”, en düşük gecikme için her kareyi hemen kodlar. “Sabit ızgara”, sabit bir zamanlayıcıyla kodlar ve gecikme ekler.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "“Geldiği anda” da kodlamayı yayının kare hızıyla sınırlar. Değişken yenileme hızlı (VRR) yayınlarda yok sayılır.",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "“Geldiği anda” da kodlamayı yayının kare hızıyla sınırlar. Değişken yenileme hızlı (VRR) yayınlarda yok sayılır. Uygulamak için yeniden bağlanın.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "“Açık”, son cihazın bağlantısı kesilince bu oyunu kapatır (kaydedilmemiş ilerleme kaybolabilir). “Kapalı”, sonra sürdürmek için çalışır durumda bırakır. Bilgisayar ayarı: <a>Ayarlar › Oyunlar</a>.",
 "On device disconnect": "Cihazın bağlantısı kesilince",
 "On disconnect": "Bağlantı kesilince",

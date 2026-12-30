@@ -704,6 +704,36 @@ impl Ready {
         (width, height, self.mode.2, self.mode.3, self.mode.4)
     }
 
+    /// Recreate an idle display if Pause and play fails after releasing it.
+    /// Keep only display choices, never the old session or its resources.
+    pub(crate) fn paused_request(&self) -> (Negotiated, crate::nvhttp::Args) {
+        let (width, height, _, hdr, vrr_low_latency) = self.held_mode();
+        let rate = Rate(self.effective_rate.load(Ordering::Acquire));
+        let stream = Negotiated {
+            width,
+            height,
+            hdr,
+            vrr_low_latency,
+            fps: rate.rounded(),
+            rate_millihz: rate.0,
+            ..Default::default()
+        };
+        let mut args = crate::nvhttp::Args::new();
+        if let Some(choice) = self.client_display {
+            args.insert(HostDisplay::PARAMETER.into(), choice.name().into());
+        }
+        if self.virtual_mode {
+            args.insert("virtualDisplay".into(), "1".into());
+        }
+        if let Some(name) = &self.launch_monitor.named {
+            args.insert(
+                rubylight_native_api::launch_monitor::LAUNCH_OPTION.into(),
+                name.clone(),
+            );
+        }
+        (stream, args)
+    }
+
     /// The display's state between two screen changes. None starts while it is held.
     fn settled_state(&self) -> std::sync::MutexGuard<'_, Prepared> {
         loop {

@@ -182,3 +182,62 @@ fn only_a_lan_port_change_keeps_the_link_speed_and_lower_rate() {
         );
     }
 }
+
+#[test]
+fn a_new_path_keeps_the_streams_packet_pacing_and_negotiated_adaptation() {
+    let f = Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let set = |pacing: &str, adaptation: &str| {
+        let mut c = f.host.config.write().unwrap();
+        c.values.insert("packet_pacing".into(), pacing.into());
+        c.values
+            .insert("bitrate_adaptation".into(), adaptation.into());
+    };
+    set("always", "off");
+    restart_roamed_session(&f.host, &s);
+    assert!(s.automatic_pacing_enabled());
+    assert!(!s.congestion_active());
+    set("off", "delay");
+    restart_roamed_session(&f.host, &s);
+    assert_eq!(
+        (s.automatic_pacing_enabled(), s.congestion_active()),
+        (true, false)
+    );
+}
+
+#[test]
+fn a_lowered_host_cap_limits_the_encoder_even_without_adaptation() {
+    let f = Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let set = |key: &str, value: &str| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+    };
+    set("bitrate_adaptation", "off");
+    set("frame_pacing", "arrival");
+    let mut current = config::video_config(&s, effective_config(&f.host, &s.launch).unwrap());
+    s.configure_link_rate(false, 0);
+    assert_eq!(s.encoder_bitrate(false), 20_000);
+    set("max_bitrate", "5000");
+    set("frame_pacing", "fixed");
+    set("bitrate_adaptation", "delay");
+    config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
+    assert_eq!(current.get("frame_pacing", ""), "arrival");
+    assert!(!s.congestion_active());
+    assert_eq!(s.encoder_bitrate(false), 5_000);
+    assert_eq!(s.apply_webrtc_bwe_bitrate(15_000), None);
+    assert_eq!(s.paced_bitrate(), 5_000);
+    set("max_bitrate", "0");
+    config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
+    assert_eq!(s.encoder_bitrate(false), 15_000);
+    s.set_client_bitrate(18_000);
+    s.rebuild_link_rate(&s.config, true, 6_000);
+    assert_eq!(s.encoder_bitrate(false), 6_000);
+    assert_eq!(s.apply_webrtc_bwe_bitrate(4_000), None);
+    s.rebuild_link_rate(&s.config, true, 0);
+    assert_eq!(s.encoder_bitrate(false), 18_000);
+}

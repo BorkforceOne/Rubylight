@@ -586,7 +586,7 @@ struct Turn<'a> {
 fn launch_back_half(
     h: &Shared,
     args: &Args,
-    mut launch: Launch,
+    launch: Launch,
     app: Option<App>,
     coop: Option<crate::nucleus::CoopApp>,
     resume: bool,
@@ -638,6 +638,8 @@ fn launch_back_half(
         app.as_ref(),
         !resume && owner == remote::Owner::None && !private && coop.is_none(),
     )?;
+    // On an error drop the second display before the switch restores the first.
+    let mut launch = launch;
     // Before anything of this launch reaches Windows as input.
     h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
@@ -845,6 +847,9 @@ fn launch_back_half(
     if role != Role::InputOnly {
         pre_display_audio
             .get_or_init(|| butterpollo_win_io::audio_route::snapshot_before_display(&h.directory));
+    }
+    if let Some(switch) = &switch {
+        switch.prepare_stream(h);
     }
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
