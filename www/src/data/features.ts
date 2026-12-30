@@ -226,10 +226,10 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Pictures that arrive on the dot', de: 'Bilder, die pünktlich ankommen' },
     text: {
-      en: 'Rubylight times each picture to arrive just before your screen refreshes, so you see it right away.',
-      de: 'Rubylight schickt jedes Bild so los, dass es kurz vor dem nächsten Bildwechsel ankommt und du es sofort siehst.',
+      en: 'Rubylight times each picture to arrive just before your screen refreshes, so you see it right away. On LG TVs, you turn it on yourself.',
+      de: 'Rubylight schickt jedes Bild so los, dass es kurz vor dem nächsten Bildwechsel ankommt und du es sofort siehst. Auf LG-Fernsehern schaltest du es selbst ein.',
     },
-    on: [...both, 'ios', 'appletv'],
+    on: 'nightjar',
     guide: 'picture-and-smoothness/#smooth-motion',
   },
   {
@@ -634,7 +634,7 @@ export const features: Feature[] = [
       en: 'Music and voices play on evenly: Nightjar learns how late sound arrives on your network and keeps just enough of it ready.',
       de: 'Musik und Stimmen laufen ruhig weiter: Nightjar lernt, wie spät der Ton in deinem Netz ankommt, und hält gerade genug davon bereit.',
     },
-    on: [...computers, 'ios', 'appletv', 'lg'],
+    on: 'nightjar',
     guide: 'nightjar/video-and-latency/#sound',
     since: '8.1',
   },
@@ -986,12 +986,13 @@ export const features: Feature[] = [
     area: 'games',
     name: { en: 'Stream from your Mac', de: 'Streame von deinem Mac' },
     text: {
-      en: 'Play games from Steam, Epic, GOG and Heroic or use your whole desktop. A virtual display matches the size and refresh rate of your device.',
-      de: 'Spiel deine Spiele aus Steam, Epic, GOG und Heroic oder nutze den ganzen Desktop. Ein virtuelles Display übernimmt Größe und Bildrate deines Geräts.',
+      en: 'Play your games from Steam, Epic, GOG and Heroic, or use the whole desktop. A virtual display takes on the size and refresh rate of your device.',
+      de: 'Spiel deine Spiele aus Steam, Epic, GOG und Heroic oder nutz den ganzen Desktop. Ein virtuelles Display übernimmt Größe und Bildrate deines Geräts.',
     },
     on: 'any',
     guide: 'macos/',
     pc: 'mac',
+    since: '8.3',
   },
   {
     id: 'linux-pc',
