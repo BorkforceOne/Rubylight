@@ -77,6 +77,41 @@ fn mac_hdr_requires_capture_and_a_successful_main10_probe() {
 }
 
 #[test]
+fn metadata_hides_only_virtual_copies_of_a_pci_card() {
+    let fixture = Fixture::new();
+    let card = |bus: &str, device: u32, luid| {
+        let mut gpu = hybrid_gpus().remove(0);
+        gpu.pnp_id = (!bus.is_empty()).then(|| format!(r"{bus}\card\{luid}"));
+        gpu.device = device;
+        gpu.luid = (luid, 0);
+        gpu
+    };
+    let value = metadata(
+        &fixture.host,
+        || {
+            Ok(vec![
+                card("ROOT", 1, 1),
+                card("PCI", 1, 2),
+                card("pci", 1, 3),
+                card("SWD", 1, 4),
+                card("ROOT", 2, 5),
+                card("", 1, 6),
+                card("USB", 1, 7),
+            ])
+        },
+        || Ok(vec![]),
+    )
+    .unwrap();
+    let rows = value["gpus"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|g| g["luid"][0].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [2, 3, 5, 6, 7]
+    );
+}
+
+#[test]
 fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
     let fixture = Fixture::new();
     let value = metadata(
