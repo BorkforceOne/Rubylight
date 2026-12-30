@@ -345,6 +345,51 @@ fn a_measured_start_and_its_probes_are_silent_but_a_later_cut_is_reported() {
     assert!(notice_at(&s, now).unwrap().limited());
 }
 
+/// What a device that asks hears: the stream's own bitrate stays, while what it runs at climbs.
+#[test]
+fn a_measured_start_and_its_climb_leave_the_streams_own_bitrate() {
+    let rates = |s: &Session| (s.bitrate.load(Ordering::Acquire), s.own_bitrate());
+    let (s, at) = link_session(0, true);
+    ask_for_notices(&s);
+    assert_eq!(rates(&s), (20_000, 20_000));
+    s.start_measured(9_000);
+    let (initial, own) = rates(&s);
+    assert!(initial < 20_000);
+    assert_eq!(own, 20_000);
+    for ms in (8..=3_000).step_by(8) {
+        recovery_tick(&s, at, ms, 5, true);
+        assert_eq!(notice_at(&s, at + Duration::from_millis(ms)), None);
+        assert_eq!(s.own_bitrate(), 20_000);
+    }
+    let (climbed, _) = rates(&s);
+    assert!(climbed > initial);
+    // Another picture size keeps both.
+    let mut mode = s.config.clone();
+    (mode.width, mode.height) = (1280, 720);
+    s.rebuild_mode_rates(&mode, true, 0, (false, false));
+    let (after, own) = rates(&s);
+    assert!(after < 20_000 && own == 20_000, "{after} of {own}");
+    // A bitrate the device sets is the stream's own from then on.
+    s.set_client_bitrate(12_000);
+    assert_eq!(rates(&s), (12_000, 12_000));
+}
+
+#[test]
+fn the_streams_own_bitrate_stands_beside_a_cut_and_under_congestion_control() {
+    let (s, end) = link_session(60, true);
+    lose_frames(&s, 50..=54);
+    let at = end + Duration::from_millis(200);
+    let (_, cut) = s.tick_link_rate(at, Duration::from_millis(10)).unwrap();
+    assert!(cut < 20_000);
+    assert_eq!(s.own_bitrate(), 20_000);
+
+    let (s, _) = link_session(0, true);
+    s.configure_congestion(true, 0, false);
+    s.start_measured(9_000);
+    assert!(s.bitrate.load(Ordering::Acquire) < 20_000);
+    assert_eq!(s.own_bitrate(), 20_000);
+}
+
 #[test]
 fn every_controller_change_has_its_notice() {
     use butterpollo_media_policy::link_notice::{LinkReason, LinkState};

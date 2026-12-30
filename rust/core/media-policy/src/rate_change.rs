@@ -115,6 +115,7 @@ pub fn decide(request: &RateChangeRequest, stream: &Stream<'_>, config: &Config)
         fps_millihz: stream.fps_millihz,
         bitrate: Outcome::UNCHANGED,
         fps: Outcome::UNCHANGED,
+        own_kbps: 0,
     };
     if !request.valid() {
         let invalid = Outcome::refused(Reason::Invalid);
@@ -201,6 +202,7 @@ pub fn refuse(
             fps_millihz,
             bitrate: refused(request.bitrate_kbps),
             fps: refused(request.fps_millihz),
+            own_kbps: 0,
         },
     }
 }

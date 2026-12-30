@@ -127,6 +127,17 @@ impl<P, A> Session<P, A> {
         );
         let _ = self.tick_link_rate(now, Duration::ZERO);
     }
+    /// The stream's own bitrate: what it returns to once the network allows, while
+    /// [`Self::start_measured`] or a controller holds the encoder below it. A device
+    /// that asks for the bitrate hears both.
+    pub fn own_bitrate(&self) -> u32 {
+        // Under both locks, as no controller writes the bitrate without them.
+        let link = self.link_rate.lock().unwrap();
+        let congestion = self.congestion.lock().unwrap();
+        link.restore
+            .or(congestion.limited_from())
+            .unwrap_or_else(|| self.bitrate.load(Ordering::Acquire))
+    }
     /// A new path starts at the requested rate. A client takeover still applies.
     pub fn rebuild_link_rate(&self, stream: &Negotiated, enabled: bool, maximum_kbps: u32) {
         self.reset_link_rate(stream, enabled, maximum_kbps, false);
