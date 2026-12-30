@@ -85,6 +85,28 @@ pub use pipeline::Converted;
 use pipeline::*;
 pub(crate) use pipeline::{OutputLayout, format};
 
+impl Compute {
+    /// SDR and HDR use the same shader and signature. Keep just these two
+    /// immutable objects on this queue, never a converter, target or encoder.
+    pub(crate) fn warm_yuv(&self, stop: &dyn Fn() -> bool) -> Result<()> {
+        // Quick Sync already warms its D3D11 conversion during device creation.
+        if !butterpollo_media_policy::encoder_gpu::is_amd_or_nvidia(self.vendor_id) {
+            return Ok(());
+        }
+        self.ensure_active()?;
+        if self.yuv.get().is_none() && !stop() {
+            let initial = InitialPipeline::Yuv;
+            let (first, count) = initial.uav_range();
+            let root = root_signature(&self.device, first, count)?;
+            if !stop() {
+                let pso = pipeline(&self.device, &root, initial.shader_entry())?;
+                let _ = self.yuv.set((root, pso));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// RGB to NV12, P010 or 8-bit AYUV on the compute queue, with the same shader
 /// as the D3D11 converter (scaling, letterboxing, HDR and the colour matrix).
 pub struct Converter {
@@ -255,9 +277,17 @@ impl Converter {
         // `constants` (SLOTS * 512 bytes) stays mapped at `mapped` until Unmap in Drop.
         unsafe {
             let device = &compute.device;
-            let (first_uav, uav_count) = initial.uav_range();
-            let root = root_signature(device, first_uav, uav_count)?;
-            let pso = pipeline(device, &root, initial.shader_entry())?;
+            // Never wait on a worker or inherit its error. If it has not
+            // finished yet, follow the normal synchronous path.
+            let (root, pso) = match (initial, compute.yuv.get()) {
+                (InitialPipeline::Yuv, Some(pair)) => pair.clone(),
+                _ => {
+                    let (first, count) = initial.uav_range();
+                    let root = root_signature(device, first, count)?;
+                    let pso = pipeline(device, &root, initial.shader_entry())?;
+                    (root, pso)
+                }
+            };
             let (yuv, planar) = match initial {
                 InitialPipeline::Yuv
                 | InitialPipeline::PackedYuv

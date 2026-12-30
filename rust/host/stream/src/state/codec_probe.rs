@@ -447,7 +447,13 @@ impl Host {
         ) || !self.sessions.lock().unwrap().idle()
     }
 
-    /// Makes a stream's encoder once, right after the startup probe, so that the driver has
+    pub(crate) fn optional_probe_busy(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Acquire)
+            || self.launching_or_streaming()
+            || !self.current_app.try_lock().is_ok_and(|app| app.is_none())
+    }
+
+    /// Makes a stream's encoder once, after a quiet spell, so that the driver has
     /// loaded and compiled what the first stream needs before anyone presses Play
     /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
@@ -461,9 +467,18 @@ impl Host {
         {
             return;
         }
-        let stop = || {
-            self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming()
-        };
+        let stop = || self.optional_probe_busy() || crate::win_bridge::hardware_stopped();
+        // A launch during the grace period cancels this one-shot rehearsal.
+        #[cfg(windows)]
+        {
+            let since = Instant::now();
+            while since.elapsed() < PROBE_IDLE {
+                if stop() {
+                    return;
+                }
+                std::thread::sleep(PROBE_POLL);
+            }
+        }
         if stop() {
             return;
         }

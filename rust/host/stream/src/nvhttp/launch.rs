@@ -839,7 +839,17 @@ fn launch_back_half(
         && !crate::gamescope::held(&launch)
     {
         let hdr = args.get("hdrMode").is_some_and(|v| v == "1");
-        crate::stream::first_picture::prepare_gpu(h, &launch, hdr)
+        crate::stream::first_picture::prepare_gpu(
+            h,
+            &launch,
+            hdr,
+            #[cfg(windows)]
+            app.as_ref().is_none_or(|app| {
+                app.name.eq_ignore_ascii_case("Desktop")
+                    && !app.extra.contains_key("launcher-launch")
+                    && !crate::process::runs_commands(h, app)
+            }),
+        )
     } else {
         None
     };
