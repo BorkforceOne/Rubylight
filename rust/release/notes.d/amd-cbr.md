@@ -1,0 +1,2 @@
+- AMD constant bitrate modes now limit bursts by default. Busy scenes can lose some detail. You can still turn **Strict buffer limits** on or off, and the default low-latency VBR mode is unchanged.
+- Windows HEVC streams can use a repeated picture for a planned refresh to reduce interruptions during motion. Moonlight now shows the time from capture to packetization, including the wait for the encoder. Thanks to **9SpeedRoll** and **Zayr64** (#32).
