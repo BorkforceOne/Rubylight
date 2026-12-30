@@ -7,6 +7,7 @@ body:
       value: |
         Update to the [latest release](https://github.com/RamazanKara/Rubylight/releases/latest)
         first if you can; many crashes are already fixed there.
+        An automatic first look reads new reports and their attachments and may reply.
 
   - type: input
     id: version

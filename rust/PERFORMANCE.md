@@ -408,9 +408,9 @@ Replaced pure-Rust `chacha20poly1305` with `ring` (AVX2/AVX-512), added a persis
 | | 576 shards encrypted | 617.12 | **447.48** | **-27.5%** |
 | Ryzen 7 5800X3D (AVX2) | 576 shards encrypted | — | — | **-51.4% (2.06×)** |
 
-### 3. NVENC SDK 13.0 optimizations (not run on NVIDIA hardware)
+### 3. NVENC SDK 13.0 optimizations
 
-No local NVIDIA GPU is present; all five Wave 4 NVENC changes were verified line-by-line against `rust/windows/abi/include/nvEncodeAPI.h` and `dynlink_cuda.h` plus fake-driver / fake-CUDA unit tests in `rust/windows/graphics/src/nvenc/tests/opt_tests.rs` and `cuda.rs`, and are recorded under **Not run on NVIDIA hardware** in [docs/nvenc.md](../docs/nvenc.md):
+All five Wave 4 NVENC changes were verified line-by-line against `rust/windows/abi/include/nvEncodeAPI.h` and `dynlink_cuda.h` plus fake-driver / fake-CUDA unit tests in `rust/windows/graphics/src/nvenc/tests/opt_tests.rs` and `cuda.rs`, and are recorded under **Behaviour taken from NVIDIA's headers** in [docs/nvenc.md](../docs/nvenc.md):
 
 - Zero-SM-contention `lowest_latency` preset (`MULTI_PASS_DISABLED`, `enableAQ = 0`; `balanced`/`reference` keep quarter-res two-pass and spatial AQ).
 - 3-engine Blackwell scaling (`2.45×` vs 2-engine `1.75×`) and `500 Mpix/s` pixel-rate auto-split threshold (`1440p144–360`, `4K120–240`).
@@ -1269,7 +1269,7 @@ These ran while device builds loaded the CPU, so the larger cases' ranges overla
 
 **Short first FEC block (not kept).** Making a spare block into a 32-shard block 0 for whole frames: HEVC 4K60 500 Mbps encoded to first packet 0.417 / 0.505 off against 0.414 / 0.507 on. Frames that large already go block by block (`video_send_early_blocks`), so the option was removed.
 
-**NVENC reference invalidation.** The drain before an invalidation waits on the oldest frame's output fence or completion event instead of 1 ms sleeps; a written frame whose lock stays busy still pauses rather than spins. No NVIDIA hardware here: unit tests only.
+**NVENC reference invalidation.** The drain before an invalidation waits on the oldest frame's output fence or completion event instead of 1 ms sleeps; a written frame whose lock stays busy still pauses rather than spins. Unit tests only.
 
 **Nightjar desktop on Windows** (780M laptop, timing CSV after 5 s, ABBA). PyroWave, D3D11 4:4:4 and planar pictures are drawn straight into the back buffer instead of through a full-size RGBA64 float texture that SDL then copies. `NIGHTJAR_DIRECT_PLANES=0` is the A side.
 

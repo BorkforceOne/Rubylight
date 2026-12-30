@@ -7,6 +7,8 @@ use super::*;
 /// inject) and the microphone port vary. `x-rl-audio.codecs:3` is Opus and PCM: the test
 /// binary's folder has no FFmpeg for AC3 and E-AC3. Loopback peers (`127.0.0.1`) receive no
 /// jumbo packet offer (`a=x-rl-max-packet-size`), matching tunnelled/loopback paths.
+/// `a=x-rl-hevc-main10:1` is there because the harness offers HEVC in 10 bits only; a host with
+/// both profiles leaves it out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
@@ -30,6 +32,7 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=fmtp:97 surround-params=21101\r\n\
              a=fmtp:97 surround-params=660014523\r\n\
              a=fmtp:97 surround-params=88001672345\r\n\
+             a=x-rl-hevc-main10:1\r\n\
              a=x-ss-video.captureTiming:1\r\n\
              a=x-rl-rtsp-parallel:1\r\n\
              a=x-rl-video.hdrFormats:79\r\n\
@@ -204,6 +207,7 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=fmtp:97 surround-params=21101\r\n\
              a=fmtp:97 surround-params=660014523\r\n\
              a=fmtp:97 surround-params=88001672345\r\n\
+             a=x-rl-hevc-main10:1\r\n\
              a=x-rl-video.packed444Version:1\r\n\
              a=x-rl-video.packed444Modes:15\r\n\
              a=x-rl-video.packed444LayeredModes:10\r\n\

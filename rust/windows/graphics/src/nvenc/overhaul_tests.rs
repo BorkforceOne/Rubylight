@@ -2,7 +2,7 @@
 //! overhaul submodules (`d3d12_async`, `rate_control`, `recovery_tuning`,
 //! `format_444_rtx`) across API 11.0, 12.0, 12.1, 12.2, and 13.0.
 //!
-//! NOTE: No NVIDIA GPU runs these tests; every struct layout, version macro,
+//! NOTE: These tests need no NVIDIA GPU; every struct layout, version macro,
 //! enum value, and call order is verified strictly against vendored
 //! `rust/windows/abi/include/nvEncodeAPI.h` (SDK 13.0) and fake driver tables.
 
