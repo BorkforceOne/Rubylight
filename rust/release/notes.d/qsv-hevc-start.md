@@ -1,0 +1,1 @@
+- When Nightjar receives HEVC packets from Intel Quick Sync but still has no complete picture, the stream card suggests trying AV1 or H.264. Your video format stays as you chose it.

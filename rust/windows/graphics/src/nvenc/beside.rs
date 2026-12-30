@@ -223,7 +223,7 @@ impl Encoder {
         // `last_converted` and the next target).
         self.session
             .ensure_pending_below(self.tuning.d3d12_max_in_flight(), COMPLETION_TIMEOUT)?;
-        let config = self.session.conversion_config(&self.config).clone();
+        let config = self.config.clone();
         let picture = Picture {
             image,
             config: &config,

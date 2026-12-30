@@ -26,6 +26,12 @@ impl CodecRetry {
             warning: None,
         }
     }
+    /// One working profile, another check still missing. Three retries
+    /// after 5, 10 and 20 seconds, also used by optional GPU checks.
+    pub(super) fn partial_delay(failures: u8) -> Option<Duration> {
+        (failures < 3).then(|| CODEC_RETRY_MIN * (1 << failures))
+    }
+
     pub(super) fn completed(
         &mut self,
         flags: u32,
@@ -52,14 +58,12 @@ impl CodecRetry {
         if flags & STANDARD_CODECS != 0 {
             // A driver can still be starting even after a different profile works.
             // Don't keep waking a GPU that permanently refuses one profile.
-            if error.is_none() || self.partial >= 3 {
+            let Some(delay) = error.and_then(|_| Self::partial_delay(self.partial)) else {
                 self.next = None;
                 self.delay = CODEC_RETRY_MIN;
                 return false;
-            }
-            if self.partial == 0 {
-                self.delay = CODEC_RETRY_MIN;
-            }
+            };
+            self.delay = delay;
             self.partial += 1;
         }
         self.next = Some(now + self.delay);
@@ -70,6 +74,12 @@ impl CodecRetry {
     pub(super) fn due(&self, now: Instant, requested: bool) -> bool {
         self.next
             .is_some_and(|next| now >= next || (requested && now >= self.on_demand))
+    }
+    // Sleep may interrupt the very first pass, before completed() sets a
+    // deadline. Even an outstanding client request must wait for the GPU.
+    fn after_sleep(&mut self, now: Instant) {
+        self.on_demand = now + CODEC_RETRY_MIN;
+        self.next = Some(self.on_demand);
     }
     pub(super) fn warn(&mut self, now: Instant) -> bool {
         if self.warning.is_some_and(|next| now < next) {
@@ -387,6 +397,8 @@ impl Host {
             use std::sync::atomic::Ordering;
             let mut retry = CodecRetry::new(Instant::now());
             let mut retrying = false;
+            #[cfg(target_os = "macos")]
+            let mut checked_rates = 0;
             loop {
                 if h.stop.load(Ordering::Acquire) {
                     return;
@@ -399,21 +411,35 @@ impl Host {
                 config.values.remove("amd_ltr_frames");
                 // Nor may a codec depend on the map; the focus check asks for it by itself.
                 config.values.remove("encoder_focus");
+                #[cfg(target_os = "linux")]
+                let slept =
+                    butterpollo_win_graphics::device_loss::DeviceLost::interrupted_by_sleep();
+                #[cfg(not(target_os = "linux"))]
+                let slept = || false;
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
-                    h.probe_codecs_once(&config, retrying, retry.partial != 0)
+                    h.probe_codecs_once(
+                        &config,
+                        || slept() || (retrying && h.launching_or_streaming()),
+                        retry.partial != 0,
+                    )
                 });
                 retrying = true;
                 crate::idle_memory::release();
                 let Some((mut flags, error, retry_pyrowave)) =
                     result.unwrap_or_else(|error| Some((0, Some(format!("{error:#}")), None)))
                 else {
-                    // A stream is starting: leave the encoder to it and probe
-                    // again once it has ended, without judging this attempt.
+                    // A stream or sleep interrupted this pass. It tells us
+                    // nothing about the codecs the card supports.
                     h.probing_codecs.store(false, Ordering::Release);
                     h.startup_codecs.send_replace(true);
                     h.startup_packed.send_replace(true);
                     h.metadata.lock().unwrap().take();
-                    tracing::debug!("encoder capability probe paused for a stream");
+                    if slept() {
+                        retry.after_sleep(Instant::now());
+                        tracing::debug!("encoder capability probe paused for sleep");
+                    } else {
+                        tracing::debug!("encoder capability probe paused for a stream");
+                    }
                     if !h.wait_for_codec_retry(&retry) {
                         return;
                     }
@@ -458,6 +484,13 @@ impl Host {
                 // A stream stopped the pass's packed probe: probe those modes
                 // once it has ended, not every codec again.
                 h.resume_packed_probe();
+                #[cfg(target_os = "macos")]
+                {
+                    // A partial pass can find HEVC after H.264 was already
+                    // available. Start at most one retry loop per new codec.
+                    h.retry_throughput(flags & !checked_rates);
+                    checked_rates |= flags;
+                }
                 if first_success {
                     // On its own thread: a driver that never returns holds up nothing else.
                     let (host, rehearsed) = (h.clone(), config.clone());
@@ -513,7 +546,7 @@ impl Host {
     fn probe_when_idle(self: &Arc<Self>) {
         let host = self.clone();
         std::thread::spawn(move || {
-            if host.wait_until_idle("encoder") {
+            if host.wait_until_idle("encoder", || true) {
                 host.probe_codecs();
             }
         });
@@ -527,7 +560,94 @@ impl Host {
         ) || !self.sessions.lock().unwrap().idle()
     }
 
-    /// Makes a stream's encoder once, right after the startup probe, so that the driver has
+    /// Sign-in and a launch take precedence. Only a check the player
+    /// requested can run with a game open after disconnect. An interrupted
+    /// attempt does not use a retry. The callback sees the last attempt
+    /// so only a lasting failure needs a warning.
+    pub(crate) fn optional_check(
+        &self,
+        name: &str,
+        requested: bool,
+        mut failures: u8,
+        current: impl Fn() -> bool,
+        mut check: impl FnMut(&dyn Fn() -> bool, bool) -> bool,
+    ) {
+        let stopped = || crate::win_bridge::hardware_stopped(&self.config.read().unwrap());
+        while current() && !stopped() {
+            if failures > 0 || !self.probe_session_ready(requested) {
+                let delay = failures
+                    .checked_sub(1)
+                    .and_then(CodecRetry::partial_delay)
+                    .unwrap_or_default();
+                #[cfg(test)]
+                let delay = delay.min(PROBE_POLL);
+                if !self.wait_for_session(delay, name, || requested) || !current() {
+                    return;
+                }
+            }
+            let _probe = self.optional_probe.lock().unwrap();
+            let stop = || self.check_blocked(requested) || !current() || stopped();
+            if stop() {
+                if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                continue;
+            }
+            let last = CodecRetry::partial_delay(failures).is_none();
+            if check(&stop, last) {
+                return;
+            }
+            if !stop() {
+                if last {
+                    return;
+                }
+                failures += 1;
+            }
+        }
+    }
+
+    // A disconnected Desktop session stays open but runs no game. A status
+    // read can briefly hold current_app, so distinguish it from a busy GPU.
+    fn optional_probe_idle(&self) -> Option<bool> {
+        if self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming() {
+            return Some(false);
+        }
+        match self.current_app.try_lock() {
+            Ok(app) => Some(app.as_ref().is_none_or(|app| app.is_desktop())),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(_) => Some(false),
+        }
+    }
+
+    pub(crate) fn optional_probe_busy(&self) -> bool {
+        self.optional_probe_idle() != Some(true)
+    }
+
+    pub(super) fn check_blocked(&self, requested: bool) -> bool {
+        if requested {
+            self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming()
+        } else {
+            self.optional_probe_busy()
+        }
+    }
+
+    /// Serverinfo reads current_app too. Give a short read time to finish,
+    /// but check for a launch at every step and never wait for the lock itself.
+    pub(super) fn rehearsal_stop(&self, config: &Config, mut pause: impl FnMut()) -> bool {
+        for attempt in 0..=4 {
+            if crate::win_bridge::hardware_stopped(config) {
+                return true;
+            }
+            match self.optional_probe_idle() {
+                Some(idle) => return !idle,
+                None if attempt < 4 => pause(),
+                None => return true,
+            }
+        }
+        true
+    }
+
+    /// Makes a stream's encoder once, after a quiet spell, so that the driver has
     /// loaded and compiled what the first stream needs before anyone presses Play
     /// ([`butterpollo_win_graphics::encoder::Encoder::rehearse`]). Never beside a launch or a
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
@@ -541,9 +661,18 @@ impl Host {
         {
             return;
         }
-        let stop = || {
-            self.stop.load(std::sync::atomic::Ordering::Acquire) || self.launching_or_streaming()
-        };
+        let stop = || self.rehearsal_stop(config, || std::thread::sleep(Duration::from_millis(1)));
+        // A launch during the grace period cancels this one-shot rehearsal.
+        #[cfg(windows)]
+        {
+            let since = Instant::now();
+            while since.elapsed() < PROBE_IDLE {
+                if stop() {
+                    return;
+                }
+                std::thread::sleep(PROBE_POLL);
+            }
+        }
         if stop() {
             return;
         }
@@ -708,6 +837,42 @@ impl Host {
 
     /// Keeps the throughput the encoder reports for its codec, for the WebRTC frame-rate
     /// offer. A driver that reports none leaves it 0, which limits the codec to 60 fps.
+    #[cfg(target_os = "macos")]
+    fn retry_throughput(self: &Arc<Self>, flags: u32) {
+        use std::sync::atomic::Ordering;
+        for (codec, bit) in [(0usize, 1), (1, 0x100)] {
+            if flags & bit == 0 || self.encoder_mb_rates[codec].load(Ordering::Acquire) != 0 {
+                continue;
+            }
+            let host = self.clone();
+            std::thread::spawn(move || {
+                let needed = || {
+                    host.codecs.load(Ordering::Acquire) & bit != 0
+                        && host.encoder_mb_rates[codec].load(Ordering::Acquire) == 0
+                };
+                host.optional_check("VideoToolbox speed", false, 1, needed, |stop, last| {
+                    let rate = butterpollo_win_graphics::encoder::Encoder::measure_codec(
+                        codec as u8,
+                        &host.directory,
+                        stop,
+                    );
+                    if let Some(rate) = rate {
+                        host.encoder_mb_rates[codec].store(rate, Ordering::Release);
+                        host.metadata.lock().unwrap().take();
+                        return true;
+                    }
+                    if last && !stop() {
+                        tracing::warn!(
+                            codec,
+                            "VideoToolbox speed measurement failed; WebRTC offers up to 60 fps"
+                        );
+                    }
+                    false
+                });
+            });
+        }
+    }
+
     fn record_throughput(&self, codec: u8, encoder: &butterpollo_win_graphics::encoder::Encoder) {
         static WARNED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
         let name = match codec {
@@ -718,12 +883,13 @@ impl Host {
         // Encoders without a throughput query (QSV, PyroWave) report none:
         // the WebRTC offer then keeps its generic 60 fps ceiling.
         #[cfg(target_os = "macos")]
-        let rate = encoder
-            .measured_throughput(&self.directory, &|| {
-                self.stop.load(std::sync::atomic::Ordering::Acquire)
-                    || self.launching_or_streaming()
-            })
-            .unwrap_or(0);
+        let Some(rate) =
+            encoder.measured_throughput(&self.directory, &|| self.optional_probe_busy())
+        else {
+            // Keep a previous good value. A missing measurement is retried
+            // independently, without re-opening the codec capability checks.
+            return;
+        };
         #[cfg(not(target_os = "macos"))]
         let rate = encoder
             .capability(name)
@@ -747,20 +913,19 @@ impl Host {
         self.encoder_mb_rates[codec as usize].store(rate, std::sync::atomic::Ordering::Release);
     }
 
-    /// One pass over every codec. A retry (`yield_to_streams`) stops before
-    /// opening another encoder once a launch or stream appears, returning
-    /// None: a probe must not compete with a stream for the encoder. Once the
+    /// One pass over every codec. Sleep interrupts any pass, and a launch
+    /// or stream interrupts a retry. Return None before opening another
+    /// encoder so the interrupted pass can try again later. Once the
     /// standard codecs are probed, it completes instead and leaves the
     /// optional probes for after the stream.
     fn probe_codecs_once(
         &self,
         config: &Config,
-        yield_to_streams: bool,
+        busy: impl Fn() -> bool,
         partial: bool,
     ) -> Result<Option<ProbePass>> {
         self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
-        let busy = || yield_to_streams && self.launching_or_streaming();
         // Until this pass publishes its result, keep advertising what the
         // separate PyroWave probe found last time.
         let pyrowave = self.codecs.load(std::sync::atomic::Ordering::Acquire) & PYROWAVE_CODECS;
@@ -1164,7 +1329,7 @@ impl Host {
     /// Wait until a user is signed in, the startup probe has finished and no
     /// stream has run or started for `PROBE_IDLE`: a client that reconnects
     /// at once finds the encoder free. False when the host is stopping.
-    fn wait_until_idle(&self, probe: &str) -> bool {
+    fn wait_until_idle(&self, probe: &str, requested: impl Fn() -> bool) -> bool {
         use std::sync::atomic::Ordering;
         let mut idle_since = None;
         let mut waiting = false;
@@ -1172,7 +1337,8 @@ impl Host {
             if self.stop.load(Ordering::Acquire) {
                 return false;
             }
-            if !self.probing_codecs.load(Ordering::Acquire) && self.probe_session_ready() {
+            if !self.probing_codecs.load(Ordering::Acquire) && self.probe_session_ready(requested())
+            {
                 if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE {
                     return true;
                 }
@@ -1191,15 +1357,20 @@ impl Host {
 
     /// A user is signed in, and no stream runs or is being launched: a
     /// launch asks for a probe, which must wait until its stream has ended.
-    fn probe_session_ready(&self) -> bool {
+    pub(crate) fn probe_session_ready(&self, requested: bool) -> bool {
         !(butterpollo_win_io::process::is_system()
             && !butterpollo_win_io::process::user_signed_in())
-            && self.sessions.lock().unwrap().idle()
+            && !self.check_blocked(requested)
     }
 
     /// Wait `delay`, then until a user is signed in and no stream has run or
     /// started for `PROBE_IDLE`. False when the host is stopping.
-    pub(super) fn wait_for_session(&self, delay: Duration, probe: &str) -> bool {
+    pub(super) fn wait_for_session(
+        &self,
+        delay: Duration,
+        probe: &str,
+        requested: impl Fn() -> bool,
+    ) -> bool {
         use std::sync::atomic::Ordering;
         let until = Instant::now() + delay;
         while Instant::now() < until {
@@ -1209,7 +1380,7 @@ impl Host {
             std::thread::sleep(PROBE_POLL);
         }
         // Wait for a sign-in, and leave the GPU to a running stream.
-        self.wait_until_idle(probe)
+        self.wait_until_idle(probe, requested)
     }
 
     /// Probe PyroWave again after a probe that failed: it must not stay away
@@ -1245,7 +1416,7 @@ impl Host {
                 return attempts;
             }
             let ready = match soon {
-                Some(delay) => self.wait_for_session(delay, "PyroWave"),
+                Some(delay) => self.wait_for_session(delay, "PyroWave", || false),
                 None => self.wait_for_pyrowave_again(),
             };
             // Another check may have found it while this one waited.
@@ -1309,7 +1480,7 @@ impl Host {
             {
                 idle_since = None;
             } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE
-                && self.probe_session_ready()
+                && self.probe_session_ready(false)
                 && self.pyrowave_gate.due(Instant::now())
             {
                 return true;
@@ -1328,6 +1499,19 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    fn sleep_reschedules_the_first_codec_pass_and_delays_an_overdue_retry() {
+        let now = Instant::now();
+        let mut retry = CodecRetry::new(now);
+        assert!(!retry.due(now, true));
+        for interrupted in [now, now + CODEC_RETRY_MAX] {
+            retry.after_sleep(interrupted);
+            let deadline = interrupted + CODEC_RETRY_MIN;
+            assert!(!retry.due(deadline - Duration::from_nanos(1), true));
+            assert!(retry.due(deadline, false));
+        }
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

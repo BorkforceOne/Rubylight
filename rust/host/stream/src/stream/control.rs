@@ -7,6 +7,7 @@ mod clipboard;
 mod cursor;
 mod event_loop;
 mod extensions;
+mod guests;
 mod haptics;
 mod input;
 mod input_repeat;

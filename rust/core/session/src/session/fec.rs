@@ -436,6 +436,12 @@ impl<P, A> Session<P, A> {
     ) -> std::result::Result<(butterpollo_media_policy::statistical_fec::FecReport, bool), String>
     {
         let result = self.take_fec_report(payload, now);
+        if self.config.codec == 1
+            && let Ok((report, _)) = &result
+            && report.seq < 40
+        {
+            self.hevc_start_feedback(payload, report, now);
+        }
         self.stats
             .performance
             .lock()
@@ -443,6 +449,58 @@ impl<P, A> Session<P, A> {
             .record_fec_loss_report(result.is_ok());
         result
     }
+    /// At most 40 reports cover the ten-second startup timeout (250 ms minimum).
+    /// Repeated keyframe requests can also mean a slow decoder. Only the receiver
+    /// knows whether it is still waiting for its first complete HEVC keyframe.
+    fn hevc_start_feedback(
+        &self,
+        payload: &[u8],
+        report: &rubylight_protocol::fec_report::FecReport,
+        now: Instant,
+    ) {
+        use rubylight_protocol::fec_report::FecReport;
+        const CODE: &str = "qsv_hevc_start";
+        let waiting = FecReport::hevc_wait(payload);
+        let requests = self.stats.idr_requests.load(Ordering::Relaxed);
+        if waiting.is_none() {
+            self.launch.warnings.clear(CODE);
+            // Keep the first interval with the initial IDR, even for an older
+            // client. Then log only when it repeatedly requests recovery.
+            if report.seq != 0
+                && (requests < 4
+                    || now.saturating_duration_since(self.started) > Duration::from_secs(12))
+            {
+                return;
+            }
+        }
+        if self.encoder.read().unwrap().as_str() != "qsv" {
+            return;
+        }
+        if waiting.is_some() {
+            self.launch.warnings.event(
+                CODE,
+                "The player is still waiting for its first complete HEVC picture from Intel Quick Sync. \
+                 If the screen stays blank, reconnect with AV1 if available or H.264 with HDR off.",
+                Duration::from_secs(3),
+            );
+        }
+        tracing::info!(
+            seq = report.seq,
+            interval_ms = report.interval_ms,
+            data = report.data_shards,
+            parity = report.parity_shards,
+            missing = report.missing_shards,
+            unrecovered = report.unrecovered_blocks,
+            reported_wait = waiting.is_some(),
+            first_skipped_frame = waiting,
+            idr_requests = requests,
+            frames_sent = self.stats.frames.load(Ordering::Relaxed),
+            packets_sent = self.stats.packets.load(Ordering::Relaxed),
+            lost_on_send = self.stats.frames_lost_on_send.load(Ordering::Relaxed),
+            "Intel Quick Sync HEVC startup feedback"
+        );
+    }
+
     fn take_fec_report(
         &self,
         payload: &[u8],
@@ -464,7 +522,7 @@ impl<P, A> Session<P, A> {
             let since_roam = path
                 .roamed_at
                 .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
-            // 0x5539 has no frame numbers or send time:
+            // 0x5539 has no interval boundary frame number or send time:
             // - A report arriving before one full interval after the roam can
             //   have closed before the roam, so never use it as a post-roam
             //   boundary.

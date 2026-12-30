@@ -169,6 +169,7 @@ pub struct Compute {
     /// Whether the process's GPU scheduling class was raised before the queue was made. One made
     /// earlier, as the encoder's rehearsal does, is not handed to a stream.
     pub(crate) raised: bool,
+    pub(super) yuv: std::sync::OnceLock<(ID3D12RootSignature, ID3D12PipelineState)>,
     /// Set when the queue cannot safely be reused after an ordering error or timeout.
     pub(super) stuck: std::sync::atomic::AtomicBool,
     /// The capture's queue this one runs beside ([`Self::beside`]): the textures opened there are
@@ -381,6 +382,7 @@ impl Compute {
                 vendor_id: vendor,
                 amd_realtime,
                 raised,
+                yuv: Default::default(),
                 stuck: std::sync::atomic::AtomicBool::new(false),
                 parent: None,
             }))
@@ -425,6 +427,7 @@ impl Compute {
             vendor_id: parent.vendor_id,
             amd_realtime: false,
             raised: parent.raised,
+            yuv: Default::default(),
             stuck: std::sync::atomic::AtomicBool::new(false),
             parent: Some(parent.clone()),
         }))

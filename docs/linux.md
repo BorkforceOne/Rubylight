@@ -7,8 +7,8 @@ sound and controls, see [Gamescope](#gamescope). Both work with Moonlight and Ni
 ## First start
 
 Open **Rubylight** in the applications menu or run `rubylight-start` as the signed-in user.
-Set a password in the console, normally at <https://localhost:47990>, then open **Devices**
-and pair the client with its four-digit PIN. Keep the administration console on the host.
+Set a password at <https://localhost:47990> on the PC and choose **Devices → Pair a device**.
+Scan the code with Nightjar or enter the PIN shown in Moonlight.
 
 On a standalone compositor, run these commands from its startup hook after the display is ready.
 Import only the variables the session sets. The service needs the compositor's socket to find
@@ -20,7 +20,7 @@ systemctl --user restart rubylight.service
 ```
 
 Open **Desktop** first. Confirm the right screen, sound and pointer, then disconnect and
-reconnect. For discovery and connection problems, see [Troubleshooting](troubleshooting.md#moonlight-cannot-find-or-pair-with-the-pc).
+reconnect. See [first connection help](linux-install.md#if-the-first-connection-fails) if that fails.
 
 ## Choose what the client sees
 

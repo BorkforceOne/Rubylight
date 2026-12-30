@@ -277,8 +277,16 @@ impl Evidence {
             Value::from(self.wifi_keepawake_version),
         );
         map.insert(
+            "guestLaunchVersion".into(),
+            Value::from(self.guest_launch_version),
+        );
+        map.insert(
             "screenChangeVersion".into(),
             Value::from(self.screen_change_version),
+        );
+        map.insert(
+            "guestsChangedVersion".into(),
+            Value::from(self.guests_changed_version),
         );
         map.insert(
             "privacyCurtainOffered".into(),
@@ -490,7 +498,9 @@ impl Evidence {
             workstation_workspaces_offered: false,
             workstation_control_offered: false,
             wifi_keepawake_version: opt_i32("wifiKeepAwakeVersion", -1)?,
+            guest_launch_version: opt_i32("guestLaunchVersion", -1)?,
             screen_change_version: opt_i32("screenChangeVersion", -1)?,
+            guests_changed_version: opt_i32("guestsChangedVersion", -1)?,
             privacy_curtain_offered: opt_bool("privacyCurtainOffered")?,
             monitor_switch_offered: opt_bool("monitorSwitchOffered")?,
             launch_monitor_offered: opt_bool("launchMonitorOffered")?,

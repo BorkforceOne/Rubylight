@@ -903,7 +903,7 @@ impl Encoder {
             match self.repairs.take(ask, &mut raw, headroom) {
                 Ok(role) => {
                     if first && self.coded.codec == 1 {
-                        usage::hevc_start(&raw.bytes);
+                        usage::hevc_start(&raw.bytes, &self.config);
                     }
                     return Ok((raw, role));
                 }

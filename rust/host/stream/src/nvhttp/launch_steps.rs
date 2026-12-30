@@ -44,6 +44,16 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            if !same_device(&game.owner, &client.uuid)
+                && h.device_guests
+                    .quit_restricted_in(&game.generation, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             #[cfg(target_os = "linux")]
             if butterpollo_win_io::process::gamescope::reserved()
                 && !same_device(&game.owner, &client.uuid)
@@ -208,6 +218,22 @@ pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
         .as_ref()
         .is_some_and(|game| device_uuid(&game.owner) == device_uuid(device))
 }
+/// Admission and launch must pick the same entry, including an old list's
+/// alias or a shortcut carrying both a number and a UUID.
+fn launch_entry<'a>(apps: &'a [App], id: u32, uuid: Option<&String>) -> Option<&'a App> {
+    apps.iter().find(|app| {
+        (id != 0 && (app.id() == id || app.aliases.contains(&id)))
+            || uuid.is_some_and(|uuid| {
+                !uuid.is_empty()
+                    && app.extra.get("uuid").and_then(serde_json::Value::as_str) == Some(uuid)
+            })
+    })
+}
+
+pub(super) fn launch_target(h: &Shared, args: &Args, requested: u32) -> u32 {
+    launch_entry(&h.apps.read().unwrap(), requested, args.get("appuuid")).map_or(requested, App::id)
+}
+
 pub fn resolve_launch_app(
     h: &Shared,
     args: &Args,
@@ -307,21 +333,9 @@ pub fn resolve_launch_app(
     } else {
         requested
     };
-    let app = h
-        .apps
-        .read()
-        .unwrap()
-        .iter()
-        .find(|a| {
-            a.id() == app_id
-                || a.aliases.contains(&app_id)
-                // A resume is of the running game, whatever the client still calls it.
-                || (!resume
-                    && args.get("appuuid").is_some_and(|id| {
-                        a.extra.get("uuid").and_then(serde_json::Value::as_str) == Some(id)
-                    }))
-        })
-        .cloned();
+    // A resume is of the running game, whatever the client still calls it.
+    let uuid = if resume { None } else { args.get("appuuid") };
+    let app = launch_entry(&h.apps.read().unwrap(), app_id, uuid).cloned();
     // A Resume or Running Game tile names only a way to reach the game, and a device's own game
     // is its own whatever it calls it. Anyone else who names another game asked before it changed.
     if resume
@@ -725,6 +739,7 @@ pub(super) fn prepare_launch_display(
     h: &Shared,
     args: &Args,
     launch: &Launch,
+    defaults: &std::sync::OnceLock<Option<butterpollo_win_io::audio_route::PreDisplayDefaults>>,
 ) -> Result<crate::display_session::StreamPreparation> {
     // First: a watched display still reads as live to what follows, and a kept
     // display's resume or a co-op player's window prepares no stream of its own.
@@ -779,6 +794,20 @@ pub(super) fn prepare_launch_display(
             h.launch_stopped()
         });
     }
+    // Save the original HDMI/DP endpoints before Windows can disconnect them (#217).
+    // A layout retry must keep the first snapshot, even after Windows picked another sink.
+    let before_display_change = || {
+        if cfg!(windows)
+            && config.boolean("stream_audio", true)
+            && config.get("audio_capture_mode", "system") == "system"
+        {
+            defaults.get_or_init(|| {
+                launch.timeline.step("audio snapshot", || {
+                    butterpollo_win_io::audio_route::snapshot_before_display(&h.directory)
+                })
+            });
+        }
+    };
     // A co-op player streams its game window: no display is prepared.
     if launch.nucleus.is_some() {
         return crate::nucleus::prepare(h, launch, &stream, &config, crate::nucleus::WINDOW_WAIT);
@@ -806,6 +835,9 @@ pub(super) fn prepare_launch_display(
         );
         match retained {
             Ok(lease) => {
+                if lease.resume_may_disconnect_audio(&config) {
+                    before_display_change();
+                }
                 lease.follow_resume_settings(app.as_ref(), launch, &stream, &config)?;
                 return lease.resume(&h.directory, &config, launch.warnings.clone());
             }
@@ -813,7 +845,14 @@ pub(super) fn prepare_launch_display(
             Err(released) => drop(released),
         }
     }
-    crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
+    crate::display_session::prepare_for_launch(
+        h,
+        launch,
+        &stream,
+        &config,
+        &|| h.launch_stopped(),
+        &before_display_change,
+    )
 }
 #[cfg_attr(target_os = "linux", allow(clippy::too_many_arguments))]
 pub(super) fn prepare_launch_app(
@@ -852,6 +891,12 @@ pub(super) fn prepare_launch_app(
         }
         // A stream of a paused game runs it again before its capture starts.
         if launch.role == Role::Stream {
+            #[cfg(windows)]
+            if h.quick_suspend.suspended()
+                && let Some(preparation) = launch.preparation.lock().unwrap().as_ref()
+            {
+                preparation.prepared().wait_for_limit();
+            }
             crate::quick_suspend::resume_for(h, "a stream of the game starts");
         }
         background = butterpollo_session::background::enabled(&config);
@@ -985,6 +1030,19 @@ pub(super) fn prepare_launch_app(
             }
             .into(),
         );
+        // Even a Desktop entry can have global preparation commands. Only
+        // a plain desktop has nothing to start under the cap.
+        #[cfg(windows)]
+        if (steam_big_picture
+            || app.is_some_and(|app| {
+                !app.name.eq_ignore_ascii_case("Desktop")
+                    || app.extra.contains_key("launcher-launch")
+                    || crate::process::runs_commands(h, app)
+            }))
+            && let Some(preparation) = launch.preparation.lock().unwrap().as_ref()
+        {
+            preparation.prepared().wait_for_limit();
+        }
         // The frame limiter's rate, which the stream's display set up, for the managed game
         // files' double limiter warning.
         // Without RTSS the graphics driver holds it, and games read its settings as they start.
@@ -1023,7 +1081,7 @@ pub(super) fn prepare_launch_app(
                         launch.warnings.set("display_layout", message);
                     } else {
                         let prepared = timed("display preparation", || {
-                            prepare_launch_display(h, args, launch)
+                            prepare_launch_display(h, args, launch, &Default::default())
                         })?;
                         *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
                     }

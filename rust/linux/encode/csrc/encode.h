@@ -20,7 +20,8 @@ struct rl_settings {
 	int32_t bitrate_kbps, vbv_kbits;
 	int32_t slices, threads, references;
 	int32_t ten_bit, yuv444, whole_frames;
-	int32_t multipass, split, spatial_aq, highbitdepth; /* NVENC: its own numbers */
+	int32_t multipass, split, spatial_aq; /* NVENC: its own numbers */
+	int32_t reserved; /* The PyroWave worker receives this struct verbatim in rl_start v1. */
 	/* ITU-T H.273 numbers */
 	int32_t primaries, transfer, matrix, full_range;
 	int32_t hdr;            /* the fields below are set */
@@ -76,6 +77,10 @@ int rl_x264_invalidate(struct rl_x264 *e, int64_t from);
  * previous one even when an output callback re-enters the library. */
 unsigned rl_gpu_node(const char *node);
 int rl_gpu_failed(unsigned card);
+int rl_gpu_stale(unsigned card);
+void rl_gpu_sleep(int preparing);
+void rl_gpu_session(unsigned card, int open);
+void rl_gpu_set_idle(unsigned card, int enable);
 void rl_gpu_fail(unsigned card);
 int rl_gpu_any_failed(void);
 unsigned rl_gpu_current(void);
@@ -103,7 +108,6 @@ void rl_vaapi_close(void *device);
 int rl_vaapi_supports(void *device, const struct rl_settings *s);
 int rl_av_supports(struct rl_av *e);
 int rl_vaapi_packed(void *device, int av1, int ten_bit, int width, int height);
-int rl_av1_nvenc_highbitdepth(void);
 struct rl_av *rl_av_open(const struct rl_settings *settings, void *vaapi, char *error, size_t room);
 void rl_av_close(struct rl_av *e);
 int rl_av_pipeline(struct rl_av *e);

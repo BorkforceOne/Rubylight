@@ -104,6 +104,17 @@ impl Encoder {
             return Ok(None);
         }
         let began = Instant::now();
+        // These are the two long driver steps before opening AMF/NVENC.
+        // Keep the queue alive for the constructor, but stop between them
+        // and before the encoder if a launch arrived. Leave fallback and
+        // device-loss reporting to the same constructor a stream uses.
+        let queue = crate::compute::Compute::for_device_for_config(&image.gpu.device, config).ok();
+        if let Some(queue) = &queue {
+            let _ = queue.warm_yuv(stop);
+        }
+        if stop() {
+            return Ok(None);
+        }
         let encoder = Self::new_gpu_reported_with_compute(
             stream,
             &image,
@@ -133,6 +144,9 @@ impl Encoder {
             .is_empty();
         while !done && encoding.elapsed() < PICTURE && !stop() {
             std::thread::sleep(Duration::from_millis(1));
+            if stop() {
+                return Ok(None);
+            }
             done = !encoder.poll()?.is_empty();
         }
         if !done && stop() {

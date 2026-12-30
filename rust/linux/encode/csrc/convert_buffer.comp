@@ -75,25 +75,46 @@ void pack444()
 	}
 }
 
+// At 3:2 a pair of rows spans three source rows. Share the middle row.
+mat2x3 column(ivec2 at)
+{
+	vec3 mid = nits(texelFetchOffset(source, at, 0, ivec2(0, 1)).rgb) * .5;
+	return mat2x3(nits(texelFetch(source, at, 0).rgb) + mid,
+	              nits(texelFetchOffset(source, at, 0, ivec2(0, 2)).rgb) + mid);
+}
 void main()
 {
 	if (PACKING != 0u) { pack444(); return; }
 	uvec2 corner = gl_GlobalInvocationID.xy * uvec2(4, 2);
 	if (corner.x >= p.width || corner.y >= p.height) return;
 	vec3 first = vec3(0.), second = vec3(0.);
+	mat2x3 reduced[4];
+	if (TWO_THIRDS) {
+		// The picture and its bars start on even coordinates. Two columns
+		// thus share the middle tap too, with 1.5 * 1.5 pixels of area per output.
+		ivec2 from = (ivec2(corner) - ivec2(p.origin)) * 3 / 2;
+		[[unroll]] for (int i = 0; i < 2; ++i) {
+			ivec2 pos = clamp(from + ivec2(i * 3, 0), ivec2(0), textureSize(source, 0) - 3);
+			mat2x3 mid = column(pos + ivec2(1, 0)) * .5;
+			reduced[2 * i] = (column(pos) + mid) * (4. / 9.);
+			reduced[2 * i + 1] = (column(pos + ivec2(2, 0)) + mid) * (4. / 9.);
+		}
+	}
 	for (uint row = 0; row < 2; row++) {
 		uvec2 at = corner + uvec2(0, row);
 		uvec4 y, cb, cr;
 		// Fixed indices let the driver fold the two chroma weight vectors.
 		[[unroll]] for (int i = 0; i < 4; i++) {
-			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
+			vec3 sampleValue;
+			vec3 light = TWO_THIRDS ? reduced[i][row] : vec3(0.);
+			vec3 colour = pixelAndChroma(vec2(at.x + i, at.y) + .5, light, sampleValue);
 			y[i] = coded(p.luma, colour);
 			if (FULL_CHROMA) {
 				cb[i] = coded(p.cb, colour);
 				cr[i] = coded(p.cr, colour);
 			} else {
-				first += colour * vec4(.25, .125, 0., 0.)[i];
-				second += colour * vec4(0., .125, .25, .125)[i];
+				first += sampleValue * vec4(.25, .125, 0., 0.)[i];
+				second += sampleValue * vec4(0., .125, .25, .125)[i];
 			}
 		}
 		if (at.y >= p.height) break;
@@ -113,8 +134,10 @@ void main()
 	} else {
 		// Of this picture's pixels, as in convert.comp
 		vec2 left = vec2(max(corner.x, 1u), corner.y) + vec2(-.5, .5);
-		first += (rgb(left) + rgb(left + vec2(0, 1))) * .125;
+		first += (chromaAt(left) + chromaAt(left + vec2(0, 1))) * .125;
 	}
+	first = chromaCode(first);
+	second = chromaCode(second);
 	store(corner.x, p.height + corner.y / 2,
 	      uvec4(coded(p.cb, first), coded(p.cr, first), coded(p.cb, second), coded(p.cr, second)));
 }

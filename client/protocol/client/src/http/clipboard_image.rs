@@ -22,8 +22,6 @@ pub const MAX_IMAGE_PIXELS: u64 = 1 << 25;
 pub const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// 64 MiB over a slow link takes a while; the host answers within this once it has the body.
 const IMAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// Overall streaming deadline for up to 64 MiB PNG transfers; stalled reads still fail in 30 s.
-const IMAGE_TOTAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Why the image clipboard gave no image or took none.
 #[derive(Debug)]
@@ -175,7 +173,7 @@ impl HostClient {
             body_limit: MAX_CLIPBOARD_IMAGE_BYTES + 1,
         };
         let Some(png) = png else {
-            return transport::get(&request, &self.cancel);
+            return transport::get_while_moving(&request, &self.cancel);
         };
         // Streamed like a file: a host that refuses the image (413, 403) before reading it
         // closes the connection, and its answer, not the failed write, is what comes back.
@@ -266,7 +264,7 @@ impl HostClient {
             },
             body_limit: MAX_CLIPBOARD_IMAGE_BYTES + 1,
         };
-        let resp = transport::get(&request, &self.cancel)?;
+        let resp = transport::get_while_moving(&request, &self.cancel)?;
         if resp.status != 200 {
             return Err(refused(resp.status, resp.reason));
         }
@@ -319,7 +317,7 @@ impl HostClient {
                 },
                 body_limit: 1024,
             };
-            let resp = transport::get(&request, &self.cancel)?;
+            let resp = transport::get_while_moving(&request, &self.cancel)?;
             if resp.status != 200 && resp.status != 206 {
                 return Err(refused(resp.status, resp.reason));
             }
@@ -346,36 +344,38 @@ impl HostClient {
                 },
                 body_limit: CHUNK + 1,
             };
-            let resp = transport::send_request(
-                "GET",
+            let mut received = 0;
+            let response = transport::download_checked(
                 &request,
                 &self.cancel,
-                &[("Range", range.as_str())],
-                None,
+                &[("Range", &range)],
+                &Default::default(),
+                &mut |_, _| {},
+                |head, length| {
+                    if length == 0 || length > end - offset + 1 {
+                        return Err(Error::Malformed("unexpected range chunk length".into()));
+                    }
+                    match head.status {
+                        206 if head.header("Content-Range").is_some_and(|value| {
+                            validate_content_range(value, offset, length, expected_size)
+                        }) =>
+                        {
+                            Ok(())
+                        }
+                        200 if offset == 0 && length == expected_size => Ok(()),
+                        _ => Err(Error::Malformed("mismatched clipboard file range".into())),
+                    }
+                },
+                |chunk| {
+                    sink.write_all(chunk)?;
+                    received += chunk.len() as u64;
+                    Ok(())
+                },
             )?;
-            if resp.status != 206 && !(resp.status == 200 && offset == 0) {
-                return Err(refused(resp.status, resp.reason));
+            if !matches!(response.status, 200 | 206) {
+                return Err(refused(response.status, response.reason));
             }
-            let expected_chunk = (end - offset + 1) as usize;
-            if resp.body.is_empty() || resp.body.len() > expected_chunk {
-                return Err(Error::Malformed("unexpected range chunk length".into()).into());
-            }
-            if resp.status == 206 {
-                let header = resp
-                    .header("Content-Range")
-                    .ok_or_else(|| Error::Malformed("missing Content-Range on 206 chunk".into()))?;
-                if !validate_content_range(header, offset, resp.body.len() as u64, expected_size) {
-                    return Err(
-                        Error::Malformed("mismatched Content-Range on 206 chunk".into()).into(),
-                    );
-                }
-            } else if resp.body.len() as u64 != expected_size {
-                return Err(
-                    Error::Malformed("truncated 200 body for clipboard file".into()).into(),
-                );
-            }
-            sink.write_all(&resp.body).map_err(Error::Io)?;
-            offset += resp.body.len() as u64;
+            offset += received;
         }
         Ok(offset)
     }
@@ -491,7 +491,7 @@ impl HostClient {
         let result = transport::probe_stream(
             &request,
             &self.cancel,
-            IMAGE_TOTAL_TIMEOUT,
+            None,
             &mut |status, headers, _| {
                 if status == 404 {
                     return Err(Error::NotFound("/actions/clipboard".into()));

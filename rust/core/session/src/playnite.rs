@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod fullscreen;
+pub(crate) use fullscreen::is_entry;
+pub use fullscreen::{FULLSCREEN_KEY, fullscreen_entry, fullscreen_entry_due, wants_fullscreen};
 mod protocol;
 pub use protocol::{
     Game, Message, format_time, identify_steam, parse, parse_checked, parse_time, parse_time_with,
@@ -42,7 +45,7 @@ pub struct Settings {
     pub exclude_games: Vec<String>,
     pub focus_attempts: i64,
     pub focus_timeout_secs: i64,
-    pub fullscreen_entry: bool,
+    pub fullscreen_entry: Option<bool>,
     /// How long a game must stay closed before its stream ends
     /// (`playnite_exit_wait_secs`, at most [`EXIT_WAIT_MAX`]).
     pub exit_wait: Duration,
@@ -108,7 +111,9 @@ impl Settings {
                 3
             },
             focus_timeout_secs: 15,
-            fullscreen_entry: config.boolean("playnite_fullscreen_entry_enabled", false),
+            fullscreen_entry: butterpollo_config::config::parse_boolean(
+                config.get("playnite_fullscreen_entry_enabled", "auto"),
+            ),
             exit_wait: if !config.get("playnite_exit_wait_secs", "").trim().is_empty() {
                 Duration::from_secs(
                     (config
@@ -861,83 +866,6 @@ fn retire_duplicate_imports(
         !epic.contains(&id) && !duplicate
     });
     apps.len() != before
-}
-/// Whether [`fullscreen_entry`] would change anything, answered without building the JSON
-/// document it works on: the housekeeping tick asks every 30 seconds, and only a `true` is
-/// worth taking the app library's write lock and serializing it. Reads the same fields, from
-/// the same apps: `playnite-fullscreen`, `cmd`, `name` and the written `exit-timeout`.
-pub fn fullscreen_entry_due(apps: &[crate::state::App], wanted: bool) -> bool {
-    let made_here = |app: &crate::state::App| match app.extra.get("playnite-fullscreen") {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_i64() == Some(1),
-        Some(Value::String(s)) => matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
-        _ => false,
-    };
-    let is_entry = |app: &crate::state::App| {
-        let cmd = app.cmd.to_ascii_lowercase();
-        made_here(app)
-            || (cmd.contains("playnite-launcher") && cmd.contains("--fullscreen"))
-            || app.name == "Playnite (Fullscreen)"
-    };
-    if wanted {
-        if !apps.iter().any(is_entry) {
-            return true;
-        }
-        // The 10 earlier syncs wrote goes, so the entry follows the host's exit timeout. A 10
-        // set by hand on this entry cannot be told apart from it and goes too; any other value
-        // stays.
-        apps.iter()
-            .filter(|app| made_here(app))
-            .any(|app| app.extra.get("exit-timeout").and_then(Value::as_u64) == Some(10))
-    } else {
-        apps.iter().any(made_here)
-    }
-}
-/// The "Playnite (Fullscreen)" app: present while `wanted`, removed
-/// otherwise. An app the user made with that name or Playnite's fullscreen
-/// command counts as present but is never removed: only the one marked
-/// `playnite-fullscreen` is. Returns whether anything changed.
-pub fn fullscreen_entry(apps: &mut Vec<Value>, wanted: bool) -> bool {
-    let made_here = |app: &Value| match app.get("playnite-fullscreen") {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_i64() == Some(1),
-        Some(Value::String(s)) => matches!(s.to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
-        _ => false,
-    };
-    let is_entry = |app: &Value| {
-        let cmd = field(app, "cmd").to_ascii_lowercase();
-        made_here(app)
-            || (cmd.contains("playnite-launcher") && cmd.contains("--fullscreen"))
-            || field(app, "name") == "Playnite (Fullscreen)"
-    };
-    let present = apps.iter().any(is_entry);
-    if wanted && !present {
-        apps.push(json!({
-            "name": "Playnite (Fullscreen)",
-            "image-path": "playnite_boxart.png",
-            "playnite-fullscreen": true,
-            "auto-detach": true,
-            "wait-all": true,
-        }));
-        return true;
-    }
-    if wanted {
-        // The 10 earlier syncs wrote goes, so the entry follows the host's exit timeout. A 10
-        // set by hand on this entry cannot be told apart from it and goes too; any other value
-        // stays.
-        let mut changed = false;
-        for app in apps.iter_mut().filter(|app| made_here(app)) {
-            if let Some(fields) = app.as_object_mut() {
-                changed |= drop_written_exit_timeout(fields);
-            }
-        }
-        return changed;
-    }
-    if !wanted && apps.iter().any(made_here) {
-        apps.retain(|app| !made_here(app));
-        return true;
-    }
-    false
 }
 /// Remove every app the sync added and still owns.
 pub fn purge(apps: &mut Vec<Value>) -> usize {

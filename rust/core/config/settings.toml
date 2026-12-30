@@ -4903,14 +4903,17 @@ visible_when = { ref = "playniteRecent" }
 [[setting]]
 key = "playnite_fullscreen_entry_enabled"
 part = "library"
-type = "bool"
-default = false
+type = "string"
+default = "auto"
+search = ["playnite", "big picture", "fullscreen"]
 category = "library"
 group = "Playnite"
 label = "Playnite Fullscreen app"
-description = "Add a Playnite (Fullscreen) entry to your library so you can browse and launch games directly from your device."
-inactive_hint = "Enable Playnite integration and install the Rubylight plugin in Playnite."
-control = { kind = "toggle" }
+description = "Automatic adds Playnite Fullscreen when Rubylight finds Playnite. You can play without a plugin."
+inactive_hint = "Enable Playnite integration."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "true", label = "On" }, { value = "false", label = "Off" }] }
+aliases = { match = "case", spellings = { 1 = "true", yes = "true", on = "true", enable = "true", enabled = "true", 0 = "false", no = "false", off = "false", disable = "false", disabled = "false" } }
 visible_when = { ref = "playnite" }
 
 [[setting]]

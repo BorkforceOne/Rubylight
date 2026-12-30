@@ -41,9 +41,9 @@ pub(super) fn start() {
 pub(super) fn notify() {
     let fd = WAKE.load(Ordering::Acquire);
     if fd >= 0 {
+        let one = 1_u64;
         // SAFETY: write takes the eight bytes of a live counter. An eventfd
         // cannot fill at one notification per realtime overrun.
-        let one = 1_u64;
         unsafe { libc::write(fd, (&raw const one).cast(), 8) };
     }
 }

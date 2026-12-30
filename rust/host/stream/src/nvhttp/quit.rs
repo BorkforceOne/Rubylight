@@ -14,6 +14,12 @@ pub fn terminate_refused(h: &Shared, client: &str) -> bool {
     let Some(game) = remote_game(h) else {
         return false;
     };
+    if !same_device(&game.owner, client)
+        && (h.device_guests.guest_id(h, client).is_some()
+            || h.device_guests.quit_restricted_in(&game.generation, client))
+    {
+        return true;
+    }
     let remote_active = !h.monitors.lock().unwrap().is_empty()
         || h.sessions
             .lock()

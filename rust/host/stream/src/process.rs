@@ -39,6 +39,8 @@ pub(crate) use launch::SDL_GAMEPAD_ARG;
 pub(crate) use launch::launch_after_prep;
 #[cfg(test)]
 use launch::launch_with_environment;
+#[cfg(windows)]
+pub(crate) use launch::runs_commands;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
 use launch::{prep_failure, wait_failure};
 

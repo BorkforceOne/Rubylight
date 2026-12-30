@@ -686,6 +686,8 @@ pub fn snapshot(facts: Facts, trials: &Trials) -> DoctorSnapshot {
         .as_ref()
         .map_or(0, |encoder| encoder.live_bitrate_kbps);
     let streaming = facts.session_active && facts.encoder.is_some();
+    // A guest's grant leaves out Launch too, but whose game it is says more than the missing switch.
+    let may_change = facts.may_change || !facts.owner;
     DoctorSnapshot {
         schema_version: SCHEMA_VERSION,
         session_active: facts.session_active,
@@ -702,14 +704,14 @@ pub fn snapshot(facts: Facts, trials: &Trials) -> DoctorSnapshot {
         },
         eligible_remedies: if streaming {
             let mut remedies = trials.eligible(
-                facts.may_change,
+                may_change,
                 facts.owner,
                 live,
                 facts.ceiling_kbps,
                 facts.live_keepawake_ms,
             );
             remedies.extend(trials.eligible_hdr(
-                facts.may_change,
+                may_change,
                 facts.owner,
                 &facts.problems,
                 &facts.hdr,

@@ -12,14 +12,14 @@ pub use crate::process::session_processes;
 pub fn running() -> Option<(u32, PathBuf)> {
     None
 }
-pub fn install_dir() -> Option<PathBuf> {
+pub fn install_dir(_state: &Path) -> Option<PathBuf> {
     None
 }
 pub use crate::local_time::local_to_utc;
 pub fn executable(_dir: &Path) -> Option<PathBuf> {
     None
 }
-pub fn extensions_dir() -> Option<PathBuf> {
+pub fn extensions_dir(_state: &Path) -> Option<PathBuf> {
     None
 }
 pub fn launch(
@@ -47,4 +47,17 @@ impl Pipe {
     pub fn send(&self, _message: &serde_json::Value) -> Result<()> {
         match self.never {}
     }
+}
+
+pub fn can_restore_desktop() -> bool {
+    false
+}
+pub fn shutting_down() -> bool {
+    false
+}
+pub fn menu_visible(_pid: u32) -> bool {
+    false
+}
+pub fn focus_menu(_pid: u32) -> bool {
+    false
 }

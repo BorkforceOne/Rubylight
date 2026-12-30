@@ -10,12 +10,13 @@
 //!   and size limits, written into a private per-session temp directory, and removed
 //!   automatically when replaced or when the stream ends (`StagingGuard`).
 
+use axum::body::Bytes;
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
@@ -273,11 +274,62 @@ struct StoredBlob {
     id: String,
     device: String,
     mime: String,
-    data: Vec<u8>,
+    data: Bytes,
     created_at: Instant,
 }
 
+/// One paste can span many range requests or pull tickets. Exclude the
+/// host's own pacing delays from the worker's transfer deadline.
+#[derive(Clone)]
+pub(crate) struct CopyProgress {
+    pub started: Instant,
+    pub done: u64,
+    pub total: u64,
+    timing: Arc<Mutex<CopyTiming>>,
+}
+
+#[derive(Default)]
+struct CopyTiming {
+    delay: Duration,
+    last_update: Option<Instant>,
+}
+
+impl CopyProgress {
+    pub fn new(total: u64) -> Self {
+        Self {
+            started: Instant::now(),
+            done: 0,
+            total,
+            timing: Arc::default(),
+        }
+    }
+
+    pub fn add_delay(&self, delay: Duration) {
+        self.timing.lock().unwrap().delay += delay;
+    }
+
+    /// Throttle the overlay across the whole paste, even for many tiny files.
+    pub fn update_due(&self, now: Instant, interval: Duration) -> bool {
+        let mut timing = self.timing.lock().unwrap();
+        if timing
+            .last_update
+            .is_some_and(|last| now.saturating_duration_since(last) < interval)
+        {
+            return false;
+        }
+        timing.last_update = Some(now);
+        true
+    }
+
+    pub fn elapsed_unpaced(&self) -> Duration {
+        self.started
+            .elapsed()
+            .saturating_sub(self.timing.lock().unwrap().delay)
+    }
+}
+
 struct StoredHostOffer {
+    progress: Option<CopyProgress>,
     device: String,
     offer: FileOffer,
     /// Absolute local path for each entry in `offer.files` (`None` for directories).
@@ -286,6 +338,7 @@ struct StoredHostOffer {
 }
 
 struct PendingTicket {
+    progress: CopyProgress,
     device: String,
     expected_len: usize,
     created_at: Instant,
@@ -338,9 +391,10 @@ impl ClipboardBlobs {
         &self,
         device: &str,
         mime: &str,
-        data: Vec<u8>,
+        data: impl Into<Bytes>,
         max_bytes: usize,
     ) -> Result<BlobRef> {
+        let data = data.into();
         let cap = max_bytes.min(MAX_BLOB_BYTES);
         if data.is_empty() || data.len() > cap {
             bail!("clipboard blob size {} outside 1..={cap}", data.len());
@@ -388,7 +442,7 @@ impl ClipboardBlobs {
     }
 
     /// Reads a blob by `id` if it belongs to `device` and has not expired.
-    pub fn get_blob(&self, device: &str, id: &str) -> Option<(String, Vec<u8>)> {
+    pub fn get_blob(&self, device: &str, id: &str) -> Option<(String, Bytes)> {
         if !is_hex_id(id, 1, 128) {
             return None;
         }
@@ -448,6 +502,7 @@ impl ClipboardBlobs {
         inner.offers.insert(
             offer.id.clone(),
             StoredHostOffer {
+                progress: None,
                 device: device.to_owned(),
                 offer: offer.clone(),
                 paths,
@@ -465,19 +520,19 @@ impl ClipboardBlobs {
     }
 
     /// Looks up a host-offered file for `device` by `offer_id` and `index`.
-    pub fn host_offer_file(
+    pub(crate) fn host_offer_file(
         &self,
         device: &str,
         offer_id: &str,
         index: usize,
-    ) -> Option<(PathBuf, u64)> {
+    ) -> Option<(PathBuf, u64, CopyProgress)> {
         if !is_hex_id(offer_id, 16, 128) {
             return None;
         }
         let now = Instant::now();
         let mut inner = self.inner.lock().unwrap();
         Self::prune_locked(&mut inner, now);
-        let stored = inner.offers.get(offer_id)?;
+        let stored = inner.offers.get_mut(offer_id)?;
         if stored.device != device {
             return None;
         }
@@ -486,14 +541,22 @@ impl ClipboardBlobs {
             return None;
         }
         let path = stored.paths.get(index)?.as_ref()?.clone();
-        Some((path, entry.size))
+        // Long, rate-limited transfers can outlive the offer's idle timeout.
+        stored.created_at = now;
+        let mut progress = stored
+            .progress
+            .get_or_insert_with(|| CopyProgress::new(stored.offer.total_size))
+            .clone();
+        progress.done = stored.offer.files[..index].iter().map(|f| f.size).sum();
+        Some((path, entry.size, progress))
     }
 
     /// Registers a one-shot chunk pull ticket for a client-to-host file transfer.
-    pub fn register_chunk_ticket(
+    pub(crate) fn register_chunk_ticket(
         &self,
         device: &str,
         expected_len: usize,
+        progress: CopyProgress,
     ) -> (String, mpsc::Receiver<Result<Vec<u8>, String>>) {
         let ticket = random_hex_64();
         let (tx, rx) = mpsc::sync_channel(1);
@@ -503,6 +566,7 @@ impl ClipboardBlobs {
         inner.tickets.insert(
             ticket.clone(),
             PendingTicket {
+                progress,
                 device: device.to_owned(),
                 expected_len: expected_len.min(MAX_FILE_CHUNK_BYTES),
                 created_at: now,
@@ -510,6 +574,24 @@ impl ClipboardBlobs {
             },
         );
         (ticket, rx)
+    }
+
+    /// Validate the ticket before charging a request against the shared budget.
+    pub(crate) fn chunk_progress(
+        &self,
+        device: &str,
+        ticket: &str,
+    ) -> Result<CopyProgress, &'static str> {
+        if !is_hex_id(ticket, 16, 128) {
+            return Err("invalid_ticket");
+        }
+        let mut inner = self.inner.lock().unwrap();
+        Self::prune_locked(&mut inner, Instant::now());
+        match inner.tickets.get(ticket) {
+            Some(entry) if entry.device != device => Err("forbidden"),
+            Some(entry) => Ok(entry.progress.clone()),
+            None => Err("not_found"),
+        }
     }
 
     /// Completes a pending chunk pull ticket uploaded by `device`.
@@ -1116,6 +1198,9 @@ mod tests {
             .insert_blob("dev-a", "image/png", vec![1, 2, 3, 4], 1024)
             .unwrap();
         assert_eq!(store.get_blob("dev-a", &b1.id).unwrap().1, vec![1, 2, 3, 4]);
+        let first = store.get_blob("dev-a", &b1.id).unwrap().1;
+        let second = store.get_blob("dev-a", &b1.id).unwrap().1;
+        assert_eq!(first.as_ptr(), second.as_ptr());
         assert!(store.get_blob("dev-b", &b1.id).is_none());
         assert!(
             store
@@ -1127,7 +1212,7 @@ mod tests {
         assert!(store.get_blob("dev-a", &b1.id).is_none());
 
         // Cancelling device tickets immediately wakes blocked chunk waiters.
-        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024);
+        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024, CopyProgress::new(1024));
         store.cancel_device_tickets("dev-a");
         assert!(
             rx.recv_timeout(Duration::from_millis(50))
@@ -1152,7 +1237,7 @@ mod tests {
         let offer = store
             .register_host_offer("dev-a", std::slice::from_ref(&file))
             .unwrap();
-        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024);
+        let (_ticket, rx) = store.register_chunk_ticket("dev-a", 1024, CopyProgress::new(1024));
 
         store.release_device_blobs("dev-a");
 
@@ -1213,7 +1298,7 @@ mod tests {
         assert_eq!(offer.files[1].path, "folder/hello.txt");
 
         assert!(store.host_offer_file("dev-a", &offer.id, 0).is_none()); // dir
-        let (path, size) = store.host_offer_file("dev-a", &offer.id, 1).unwrap();
+        let (path, size, _) = store.host_offer_file("dev-a", &offer.id, 1).unwrap();
         assert_eq!(size, 5);
         assert_eq!(fs::read(path).unwrap(), b"hello");
         assert!(store.host_offer_file("dev-b", &offer.id, 1).is_none());

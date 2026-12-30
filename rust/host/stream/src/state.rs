@@ -180,8 +180,12 @@ pub struct Host {
     /// stopped left, or one that needed a signed-in user's session left,
     /// which wait to be probed.
     packed_probe_pending: std::sync::atomic::AtomicU8,
+    /// Settings saves may check only these modes while a disconnected game is open.
+    packed_requested: std::sync::atomic::AtomicU8,
     /// Probes in a row that found the signed-in user's session not ready.
     packed_session_waits: std::sync::atomic::AtomicU8,
+    /// Failed GPU checks have a shorter budget than sign-in waits.
+    packed_failures: std::sync::atomic::AtomicU8,
     /// Packed 4:4:4 modes whose codec the startup probe did not find, warned
     /// about once each.
     packed_codec_missing: std::sync::atomic::AtomicU8,
@@ -448,8 +452,10 @@ impl Host {
         &self.maintain_wake
     }
 
-    /// Notifies WebRTC signalling connections that paired clients changed.
+    /// Notifies WebRTC signalling connections and streams when paired clients change.
     pub fn notify_webrtc_clients_changed(&self) {
+        // Granting or revoking Host control also changes who manages the guest list.
+        self.device_guests.changed();
         self.webrtc_clients_epoch
             .send_modify(|n| *n = n.wrapping_add(1));
     }

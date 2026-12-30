@@ -376,6 +376,7 @@ fn the_hdr_remedies_come_only_beside_their_problem() {
     };
     assert_eq!(washed_out(true, true, false), Ok(None));
     assert_eq!(washed_out(false, true, false), Err("not_owner".into()));
+    assert_eq!(washed_out(false, false, false), Err("not_owner".into()));
     assert_eq!(
         washed_out(true, false, false),
         Err("permission_required".into())

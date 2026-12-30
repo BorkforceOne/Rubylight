@@ -228,14 +228,19 @@ pub enum Feature {
     /// 0x555E): the host's virtual display takes the size of the screen the device is used on.
     /// Only Android asks for it.
     ScreenChange,
+    /// An opted-in stream hears when it should refresh its guest list.
+    GuestsChanged,
     /// The PC renders surround for headphones (native `audio.headphone_surround`) and takes the
     /// launch's choice of it (`audioHeadphoneSurround`), which a host reads as long as it lists
     /// the feature.
     HeadphoneSurround,
+    /// GuestLaunchVersion 1 applies the guest policy to the resolved app,
+    /// including a launch that supplies only the app UUID.
+    GuestLaunch,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 91] = [
+    pub const ALL: [Feature; 93] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -326,7 +331,9 @@ impl Feature {
         Feature::WorkstationAgent,
         Feature::GameUpdates,
         Feature::ScreenChange,
+        Feature::GuestsChanged,
         Feature::HeadphoneSurround,
+        Feature::GuestLaunch,
     ];
 }
 
@@ -580,4 +587,6 @@ pub struct Evidence {
     pub game_updates_offered: bool,
     /// -1 without `ScreenChangeVersion`: the host's virtual display keeps the size it started with.
     pub screen_change_version: i32,
+    pub guests_changed_version: i32,
+    pub guest_launch_version: i32,
 }

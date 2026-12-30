@@ -1,6 +1,6 @@
 //! Receipt progress sampled by the client's existing 100 ms pings.
 //! Only host times are compared. A slow reverse path can delay a ping, so
-//! require regular pings, falling video progress and a sustained RTT rise.
+//! require regular pings and pictures falling behind throughout the window.
 
 use super::{Duration, Instant, LinkRate, types::RING};
 
@@ -9,7 +9,6 @@ struct Sample {
     frame: u32,
     sent: Instant,
     ping: Instant,
-    elevated: bool,
 }
 
 #[derive(Default)]
@@ -24,7 +23,6 @@ impl LinkRate {
                 frame,
                 sent: self.sent(frame)?.at?,
                 ping: now,
-                elevated: !self.queue_excess_now().is_zero(),
             })
         });
         let Some(progress) = &mut self.progress else {
@@ -79,11 +77,10 @@ impl LinkRate {
         let growing = slowing(first, second) && slowing(second, prev) && slowing(prev, last);
         if !growing
             || !busy
-            || !prev.elevated
-            || !last.elevated
-            || self.queue_excess_now().is_zero()
             || now.saturating_duration_since(last.ping) > Duration::from_millis(120)
-            || elapsed < Duration::from_millis(240)
+            // The return path must keep up too. A growing queue of pings
+            // on its own can make on-time video look late.
+            || !(Duration::from_millis(270)..=Duration::from_millis(330)).contains(&elapsed)
             // The previous ping must already have been a whole ping
             // interval behind. A brief slowdown can catch up on the next.
             || age(prev) <= Duration::from_millis(100)

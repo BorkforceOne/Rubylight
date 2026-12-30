@@ -4,6 +4,8 @@
 
 Several people can play one game on the PC from their own paired devices. While one device plays (the **owner**), a second paired device that joins the running game becomes its **guest**. The guest sees the same picture and hears the same sound, gets a controller of its own as the next player, and gets the keyboard and mouse only if the owner grants them. Nightjar on Android and desktop and stock Moonlight clients can all join; the owner answers on their own device, or anyone with access answers in the console.
 
+A game started at the PC belongs to no device, so end it at the PC, in the console, or from a device with **Host control**.
+
 Guests are paired devices. To share a stream with someone in a browser without pairing, use [browser guests](browser-guests.md) instead.
 
 ## Joining
@@ -62,6 +64,8 @@ The link is a secret, like a key to a guest seat: anyone who holds it before you
 | **Controller** (`controller`) | A virtual controller of its own, as the next player. Its keyboard and mouse are ignored. |
 | **Controller, keyboard and mouse** (`controller-keyboard-mouse`) | Also the keyboard (shared concurrently) and mouse pointer (one holder at a time, see below). It also gets the clipboard, USB forwarding and its microphone, where its own device permissions allow them. |
 
+While a device is a guest, its guest permission also limits the couch menu and the native API on both screens. Guests can disconnect their own stream. They cannot run PC commands, change PC settings or the PC's speakers, manage guests, stop the game, see saved clips or inspect the workstation agent. Joining and leaving skip the device's connect and disconnect commands. Guests cannot start another game or transfer files, including files on the clipboard. A guest with keyboard and mouse may still copy text and pictures where the pairing permits it. The pairing keeps its original permissions for use after the guest session. Quitting after disconnect cannot end the game the guest joined. A separate Work grant from the PC owner still applies to that workspace.
+
 A guest's touch and pen input is always ignored: on the PC they act as a mouse. A guest never gets more than its own device permissions allow.
 
 ### Shared keyboard and one mouse pointer at a time
@@ -97,7 +101,7 @@ A guest that loses its connection keeps its place and can come back. If the play
 - **The console:**
   - on Home, a **Guests** card lists the joins waiting and the guests, with permission, stay, keyboard hand-over, **Kick** and **Block**;
   - each guest's stream card shows a **Guest** badge.
-- **Another device with Host control** can manage guests through the native API, as the owner can.
+- **Another device with Host control** that is not playing as a guest can manage guests through the native API, as the owner can.
 
 ## How the picture reaches each guest
 
@@ -129,8 +133,10 @@ See also [Privacy](privacy.md#your-own-devices).
 
 ## For developers
 
+- `GuestLaunchVersion` 1 in `/serverinfo` means the same guest rules apply to the resolved game for a number, a UUID, or a shortcut with both. Nightjar can skip the extra list lookup for a library tile only when the host also supports launch by UUID.
+
 - **Invites:** the native API lists `session.guest-invites` while **Allow pairing** (`enable_pairing`) is on. An invite carries, after `#`, a 32-byte secret `k`, the PC's ID, certificate SHA-256, name, end, permission and ports, and the PC's last public endpoints, NAT type, IPv6 and forwarded IPv4 hints. Both sides derive from `k` (HKDF-SHA256, salt `rubylight internet play v1`) the rendezvous secret for [Play over the internet](internet-play.md) and a one-time pairing PIN of 32 hex digits, which the host accepts only for that invite; the client refuses a PC whose certificate is not the link's. The paired device carries `invited_guest` (`until`, `permission`) in its `extra`. Clients read the guests list and ask about joins while either feature is listed, since an invited device always waits for the player, also with `guest_join` off. Code: `rust/core/src/invites.rs`, `rust/host/src/invites.rs`, `client/protocol/core/src/invite_uri.rs`, `client/protocol/traverse/src/invite.rs`, `client/protocol/client/src/invite.rs`.
-- **Host capability:** the native API lists the feature `session.guests` while `guest_join` is not `off`. Clients show Join, the approval prompt and the guest list only when it is listed. The host keeps `PROTOCOL_VERSION`, and Moonlight clients use no new messages: a guest's stream is an ordinary stream.
+- **Host capability:** the native API lists the feature `session.guests` while `guest_join` is not `off`. Guests can also arrive by invitation when that setting is off. Nightjar reads the guest list when either feature is listed. With [guest notifications](control-messages.md#0x555f-guests-changed-1-byte), a change wakes the reader even when its previous list said `quiet`. The host keeps `PROTOCOL_VERSION`, and Moonlight clients use no new messages: a guest's stream is an ordinary stream.
 - **Endpoints:** the routes and types are in [Native API: Session](native-api.md#session), under Guests from other devices. The console's equivalents are under `/api/session-guests`.
 - **Code:**
   - The join policy, the guest list and the keyboard-and-mouse holder are pure state machines in `rust/core/src/multiclient.rs`, tested in `rust/core/src/multiclient/tests.rs`.

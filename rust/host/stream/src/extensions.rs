@@ -19,6 +19,7 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             bandwidth_probe: bandwidth_probe(h, config),
             pake_pairing: config.boolean("enable_pairing", true),
             stream_dvr: true,
+            guests_changed: true,
             quick_suspend: quick_suspend(config),
             ..Offered::default()
         };
@@ -66,6 +67,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
         input_repeat_stream: input_repeat_stream(launch),
+        guests_changed_stream: guests_changed_stream(launch),
         screen_change_stream: crate::display_session::launch_offers_screens(h, launch, config),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
         ..offer(h, config, dolby)
@@ -100,6 +102,7 @@ fn only_the_games_own(offered: Offered) -> Offered {
         quick_suspend: false,
         party_audio_stream: false,
         screen_change_stream: false,
+        guests_changed_stream: false,
         hdr_formats: offered.hdr_formats & rubylight_protocol::hdr::PQ,
         audio_codecs: 0,
         ..offered
@@ -120,6 +123,16 @@ pub fn motion_cover_stream(launch: &Launch) -> bool {
     use rubylight_protocol::motion_cover::{LAUNCH_PARAMETER, requested};
     requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
         && launch.role == butterpollo_session::session::Role::Stream
+}
+
+/// Only a full, interactive stream that negotiated the notification can receive it.
+pub fn guests_changed_stream(launch: &Launch) -> bool {
+    !launch.isolated
+        && launch.role == butterpollo_session::session::Role::Stream
+        && launch
+            .options
+            .get(rubylight_protocol::guests_changed::LAUNCH_PARAMETER)
+            .is_some_and(|v| v == "1")
 }
 
 /// Numbered input (`0x5554`): for a launch that asked with `rlInputRepeat=1`.
@@ -249,6 +262,8 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         ltr_ack: true,
         input_repeat: true,
         input_repeat_stream: false,
+        guests_changed: true,
+        guests_changed_stream: false,
         hdr_calibration: true,
         gamepad_override: true,
         wifi_keepawake: true,

@@ -61,6 +61,7 @@ fn a_chosen_device_is_waited_for_and_never_replaced() {
     wait_for("the choice", || chosen(DESK).then_some(()));
     let desk = play(directory, DESK, "FL,FR", &[0.5, 0.5]);
 
+    shared_desktop_sound(directory);
     away_at_the_start(directory);
     captured_on_its_own(directory);
     drop(desk);
@@ -238,4 +239,30 @@ fn the_choice_survives_the_session_manager(directory: &Path, server: &mut pipewi
     });
     assert!(chosen(DESK));
     wait_for("the user's default", || is_default(DESK));
+}
+
+fn shared_desktop_sound(directory: &Path) {
+    let config = Config::default();
+    let owner = Route::acquire(&config, directory, true, 2).unwrap();
+    let viewer = Route::acquire(&config, directory, false, 2).unwrap();
+    assert_eq!(viewer.capture_sink(&config).unwrap(), DESK);
+    let mut capture = viewer.open_capture(2, 48_000, DESK, false).unwrap();
+    assert!(heard(&mut capture, 2)[0] > 0.1);
+    drop((capture, viewer, owner));
+
+    let owner = Route::acquire(&config, directory, false, 2).unwrap();
+    assert_eq!(owner.set_channels(2).unwrap(), 2);
+    let mut capture = owner.open_capture(2, 48_000, &owner.sink, false).unwrap();
+    let _sound = play(directory, &owner.sink, "FL,FR", &[0.4, 0.4]);
+    assert!(heard(&mut capture, 2)[0] > 0.1);
+    let guest = Route::acquire(&config, directory, true, 6).unwrap();
+    assert_eq!(guest.capture_sink(&config).unwrap(), owner.sink);
+    assert_eq!(guest.set_channels(6).unwrap(), 2);
+    let mut surround = guest.open_capture(6, 48_000, &owner.sink, false).unwrap();
+    assert!(heard(&mut surround, 6)[0] > 0.1);
+    assert!(heard(&mut capture, 2)[0] > 0.1);
+    drop((guest, surround));
+    assert!(heard(&mut capture, 2)[0] > 0.1);
+    drop((_sound, capture, owner));
+    wait_for("desktop sound restored after sharing", || is_default(DESK));
 }

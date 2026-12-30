@@ -405,6 +405,8 @@ struct Frozen {
     rules: Option<Rules>,
     /// The loop's controllers, from before its present until after it.
     pads: Option<Lent>,
+    #[cfg(any(target_os = "windows", test))]
+    moving: bool,
 }
 
 /// Filter-sent DOWN inputs, separate from `Frozen` so `take_sent_down` never blocks under `Loan::pads`.
@@ -857,6 +859,14 @@ impl<I: InputSink> Shared<I> {
 }
 
 impl<I> Shared<I> {
+    fn set_primary(&self, primary: bool) {
+        if !primary {
+            // The other side has no wheel processing after the swap.
+            self.radial_button.store(u32::MAX, Ordering::Release);
+        }
+        self.primary.store(primary, Ordering::Release);
+    }
+
     fn set_active(&self, active: bool) {
         if self.active.swap(active, Ordering::AcqRel) != active {
             // What the mouse reported before the change belongs to the other mode.
@@ -1438,6 +1448,14 @@ unsafe fn route_for_platform<I: InputSink>(
             SDL_EVENT_GAMEPAD_REMOVED => {
                 shared.last_pad_check_us.store(0, Ordering::Relaxed);
                 lock(&shared.pad_activity).remove_pad(event.gdevice.which.0);
+                // SDL has sent this pad's releases. Its handle and slot stay put
+                // until the window thread returns. Do not queue the other pad's
+                // whole drag behind this removal. An arrival still waits.
+                #[cfg(any(target_os = "windows", test))]
+                if shared.frozen.try_lock().is_ok_and(|frozen| frozen.moving) {
+                    mark(event, 0, None);
+                    return true;
+                }
                 mark(event, QUEUED_PAD, Some(&shared.queued_pads));
             }
             kind if is_barrier(kind) => mark_barrier(event, &shared.ordered, &shared.queued),
@@ -1543,9 +1561,20 @@ impl Loan {
         Pads(lock(&self.0))
     }
 
+    #[cfg(any(target_os = "windows", test))]
+    pub(super) fn for_move(self) -> Self {
+        lock(&self.0).moving = true;
+        self
+    }
+
     /// The controllers back, after the present.
     pub fn take_back(self) -> Gamepads {
-        lock(&self.0)
+        let mut frozen = lock(&self.0);
+        #[cfg(any(target_os = "windows", test))]
+        {
+            frozen.moving = false;
+        }
+        frozen
             .pads
             .take()
             .expect("the controllers lent for the present")
@@ -2273,7 +2302,7 @@ impl DirectMotion {
     /// Split screen: whether this stream takes the keyboard and mouse (and every controller no
     /// other stream holds) in the filter.
     pub fn set_primary(&self, primary: bool) {
-        self.shared.primary.store(primary, Ordering::Release);
+        self.shared.set_primary(primary);
     }
 
     /// Split screen: the controllers this stream holds, whose events its filter takes.
@@ -2338,6 +2367,11 @@ impl DirectMotion {
     /// where it brings some the filter sends, so a wait stays a plain sleep for everyone else.
     #[cfg(windows)]
     fn read_in_waits(&self, rules: Option<Rules>) {
+        // Windows already owns the queue inside a move, resize or system menu.
+        if super::win_modal::active() {
+            waits::queue::close();
+            return;
+        }
         let touchpad = self.shared.touchpad.load(Ordering::Acquire);
         let pointer =
             rules.and_then(|rules| waits::through_main_thread(rules, self.keys_hooked, touchpad));

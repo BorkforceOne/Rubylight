@@ -159,6 +159,8 @@ pub enum Refusal {
     /// A device paired from an invite (`crate::invites`) asked for anything but joining the game
     /// someone plays: no game runs, another app, or a stream of another kind.
     InvitedJoinsOnly,
+    /// A paired guest tried to launch another game before leaving.
+    LeaveFirst,
 }
 
 impl Refusal {
@@ -173,6 +175,7 @@ impl Refusal {
             Self::Revoked => REVOKED,
             Self::Kicked => KICKED,
             Self::InvitedJoinsOnly => INVITED_JOINS_ONLY,
+            Self::LeaveFirst => "You are playing as a guest on this PC. Leave the game first.",
         }
     }
 
@@ -182,7 +185,7 @@ impl Refusal {
             Self::Full => 503,
             Self::Denied | Self::Revoked | Self::Kicked => 403,
             Self::Unanswered => 408,
-            Self::GameEnded | Self::InvitedJoinsOnly => 409,
+            Self::GameEnded | Self::InvitedJoinsOnly | Self::LeaveFirst => 409,
         }
     }
 }
@@ -260,6 +263,8 @@ pub struct Guests {
     requests: Vec<Request>,
     /// The devices whose place the owner revoked: refused until the game ends.
     revoked: Vec<String>,
+    /// A removed guest can ask to join again, but cannot quit this game.
+    former: std::collections::BTreeSet<String>,
     /// Launches of guests pruned by expiry inside [`Self::admit`] or [`Self::approve`],
     /// drained by [`Self::expire`] so the host still stops their streams.
     expired_launches: Vec<String>,
@@ -317,6 +322,7 @@ impl Guests {
                 .collect();
             self.requests.clear();
             self.revoked.clear();
+            self.former.clear();
             self.last_id_before = self.next_id;
             self.game = game.map(|(generation, _)| generation.to_owned());
             self.owner = game.map(|(_, owner)| owner.to_owned());
@@ -615,6 +621,12 @@ impl Guests {
         self.game.as_deref() == Some(generation) && self.knows(device)
     }
 
+    /// Only for Quit. In particular, kicking is still different from blocking.
+    pub fn quit_restricted_in(&self, generation: &str, device: &str) -> bool {
+        self.game.as_deref() == Some(generation)
+            && (self.knows(device) || self.former.contains(device))
+    }
+
     pub fn get(&self, id: u32) -> Option<&Guest> {
         self.guests.iter().find(|g| g.id == id)
     }
@@ -651,6 +663,7 @@ impl Guests {
             .position(|g| g.id == id)
             .ok_or(NoSuchGuest)?;
         let guest = self.guests.remove(index);
+        self.former.insert(guest.device);
         self.changed();
         Ok(guest.launches)
     }
@@ -756,8 +769,10 @@ impl Guests {
             .partition(|g| g.expired(now));
         self.guests = live;
         if !expired.is_empty() {
-            self.expired_launches
-                .extend(expired.into_iter().flat_map(|g| g.launches));
+            for guest in expired {
+                self.former.insert(guest.device);
+                self.expired_launches.extend(guest.launches);
+            }
             self.changed();
         }
     }

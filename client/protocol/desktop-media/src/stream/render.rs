@@ -585,7 +585,7 @@ impl Streaming {
                     if texture == self.texture.texture {
                         texture = self.texture.sdl_texture(renderer);
                     }
-                    let source = self.texture.source_rect(texture);
+                    let source = self.texture.source_rect(texture, &dst);
                     let ten_bit = self.texture.is_ten_bit_source();
                     #[cfg(windows)]
                     let lut_drawn = lut_active
@@ -618,15 +618,12 @@ impl Streaming {
                     if lut_drawn {
                         way = Way::Lut;
                     } else {
-                        let src_ptr = source.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
-                        SDL_RenderTextureRotated(
+                        frame_warp::render_flipped(
                             renderer,
                             texture,
-                            src_ptr,
+                            source.as_ref(),
                             &dst,
-                            180.0,
-                            std::ptr::null(),
-                            SDL_FLIP_NONE,
+                            &mut self.texture.warp_mesh,
                         );
                     }
                 } else if lut_active {
@@ -635,7 +632,7 @@ impl Streaming {
                     let lut_drawn = {
                         let can_direct_mat = self.texture.can_direct_materialize(texture);
                         if can_direct_mat {
-                            let source = self.texture.source_rect(texture);
+                            let source = self.texture.source_rect(texture, &dst);
                             let warp_snapshot = self.texture.warp.clone();
                             let mut warp_mesh_unused = frame_warp::Mesh::default();
                             let video_tex = &mut self.texture;
@@ -670,7 +667,7 @@ impl Streaming {
                                 );
                                 false
                             } else {
-                                let source = self.texture.source_rect(texture);
+                                let source = self.texture.source_rect(texture, &dst);
                                 self.lut.draw_video(
                                     renderer,
                                     texture,
@@ -690,7 +687,7 @@ impl Streaming {
                         if texture == self.texture.texture {
                             texture = self.texture.sdl_texture(renderer);
                         }
-                        let source = self.texture.source_rect(texture);
+                        let source = self.texture.source_rect(texture, &dst);
                         self.lut.draw_video(
                             renderer,
                             texture,
@@ -713,7 +710,7 @@ impl Streaming {
                         if texture == self.texture.texture {
                             texture = self.texture.sdl_texture(renderer);
                         }
-                        let source = self.texture.source_rect(texture);
+                        let source = self.texture.source_rect(texture, &dst);
                         frame_warp::render_texture(
                             renderer,
                             texture,
@@ -730,7 +727,7 @@ impl Streaming {
                         texture = self.texture.sdl_texture(renderer);
                     }
                     // The video texture's alignment padding stays out of the picture.
-                    let source = self.texture.source_rect(texture);
+                    let source = self.texture.source_rect(texture, &dst);
                     frame_warp::render_texture(
                         renderer,
                         texture,
@@ -1448,6 +1445,13 @@ impl Streaming {
             .counters
             .replaced
             .fetch_add(u64::from(dropped), Ordering::Relaxed);
+        #[cfg(target_os = "windows")]
+        if let Some(p) = picture.as_ref()
+            && self.drain_queued_flip(now, dropped == 0 && !overdue && !p.uploaded)
+        {
+            self.skipped_picture = picture;
+            return true;
+        }
         let mut has_picture = picture.is_some();
         if has_picture && self.pacer.host_grid() {
             self.sync_host_grid(renderer);
@@ -1494,66 +1498,6 @@ impl Streaming {
             (self.glass.turn).since((self.turns && !meets).then_some(since));
             if let Some(p) = &picture {
                 self.glass.turn.shows(p.decoded.number);
-            }
-        }
-        // Attach DXGI's frame-latency waitable swapchain unconditionally so `SetMaximumFrameLatency(1)`
-        // is always enforced on Windows D3D11 (preventing hidden 3-frame queuing on NoWait fallbacks),
-        // while keeping `WaitForSingleObjectEx` strictly gated to blocking V-Sync presents (never in
-        // Immediate / HostTimes / NoWait modes), with exact 1:1 wait-per-actual-Present credit
-        // tracking and DirectMotion armed across the blocking wait.
-        #[cfg(windows)]
-        {
-            if win_directflip::directflip_enabled() {
-                let needs_probe = !self.waitable_probed
-                    || self
-                        .waitable_swapchain
-                        .as_ref()
-                        .is_some_and(|ws| !ws.matches(renderer));
-                if needs_probe {
-                    self.waitable_probed = true;
-                    // SAFETY: `renderer` is the live D3D11 renderer on the presenting thread.
-                    self.waitable_swapchain =
-                        unsafe { win_directflip::native::WaitableSwapChain::attach(renderer) };
-                    eprintln!(
-                        "nightjar: windows presentation: {}",
-                        direct::win_perf_mode_label(self.waitable_swapchain.is_some())
-                    );
-                }
-                let no_wait = self.skip_over_waiting
-                    && !self.skipped.must_wait()
-                    && self
-                        .pacer
-                        .skips_instead_of_waiting(self.plan.display.refresh_hz);
-                let waitable_allowed = win_directflip::waitable_wait_allowed(
-                    self.pacer.mode == PacingMode::Vsync,
-                    no_wait,
-                    self.vrr.sync == present::VrrSync::Blank,
-                );
-                if waitable_allowed
-                    && self
-                        .waitable_swapchain
-                        .as_ref()
-                        .is_some_and(|ws| ws.should_wait(true))
-                {
-                    // A generated picture waits for no other.
-                    if fills
-                        && !self
-                            .waitable_swapchain
-                            .as_mut()
-                            .is_some_and(|ws| ws.free_now())
-                    {
-                        self.frame_gen_refused();
-                        return false;
-                    }
-                    // SAFETY: a live renderer.
-                    let wait_window = unsafe { SDL_GetRenderWindow(renderer) };
-                    self.direct_motion
-                        .presenting(Some(self.direct_rules(wait_window)));
-                    if let Some(ws) = self.waitable_swapchain.as_mut() {
-                        ws.wait_default();
-                    }
-                    self.direct_motion.presenting(None);
-                }
             }
         }
         let begin = session::now_us();
@@ -1747,14 +1691,11 @@ impl Streaming {
                     .then_some((flipped.issued_us, flipped.returned_us)),
             );
         }
-        if !flipped.refused && !flipped.present_failed {
-            #[cfg(windows)]
-            if let Some(ws) = self.waitable_swapchain.as_mut() {
-                ws.note_presented();
-            }
-            if let Some(frame) = picture.as_ref().and_then(|p| p.decoded.picture.frame()) {
-                frame.mark_d3d11_flushed();
-            }
+        if !flipped.refused
+            && !flipped.present_failed
+            && let Some(frame) = picture.as_ref().and_then(|p| p.decoded.picture.frame())
+        {
+            frame.mark_d3d11_flushed();
         }
         #[cfg(target_os = "linux")]
         if by_kms && !flipped.refused {
@@ -1906,6 +1847,16 @@ impl Streaming {
         (flip.held_wait_us, flip.issued_us) = (self.held_wait_us.take(), flipped.issued_us);
         if watches {
             let refresh_us = (1_000_000.0 / self.plan.display.refresh_hz.max(1.0)) as u64;
+            #[cfg(target_os = "windows")]
+            if let Some(p) = &picture {
+                let deadline = self.deadline_us(renderer, self.plan.display.refresh_hz);
+                self.queued_flip.observe(
+                    flip,
+                    p.decoded.ready_us,
+                    refresh_us,
+                    deadline.max(0) as u64,
+                );
+            }
             self.miss_watch
                 .presented(flip.present_count, flipped.issued_us);
             if self.miss_watch.seen(flip, refresh_us) {

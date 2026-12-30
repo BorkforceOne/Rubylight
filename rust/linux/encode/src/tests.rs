@@ -1190,32 +1190,35 @@ fn nvenc_sets_spatial_aq_and_low_delay_keyframe_scale() {
 }
 
 #[test]
-fn nvenc_depth_uses_real_ffmpeg_options_before_open() {
+fn nvenc_depth_preserves_all_limited_range_sdr_greys() {
     unsafe extern "C" {
-        fn rl_test_nvenc_depth(
-            name: *const std::ffi::c_char,
-            ten_bit: i32,
-            highbitdepth: i32,
-            bad_preset: i32,
-            out_high: *mut i32,
-        ) -> i32;
+        fn rl_test_nvenc_depth(name: *const std::ffi::c_char, ten_bit: i32, bad_preset: i32)
+        -> i32;
     }
-    let depth = |name: &std::ffi::CStr, ten, high, bad| {
-        let mut out_high = -1;
-        // SAFETY: Both the name and the output slot live through the synchronous fake open.
-        let bits = unsafe { rl_test_nvenc_depth(name.as_ptr(), ten, high, bad, &mut out_high) };
-        (bits, out_high)
+    let depth = |name: &std::ffi::CStr, ten, bad| {
+        // SAFETY: The codec name lives through the synchronous fake open.
+        unsafe { rl_test_nvenc_depth(name.as_ptr(), ten, bad) }
     };
-    assert_eq!(depth(c"av1_nvenc", 0, 0, 0), (8, 0));
-    assert_eq!(depth(c"av1_nvenc", 1, 0, 0), (10, 0));
-    assert_eq!(depth(c"hevc_nvenc", 1, 0, 0), (10, 0));
-    let upconversion = depth(c"av1_nvenc", 0, 1, 0);
-    if av1_nvenc_highbitdepth() {
-        assert_eq!(upconversion, (8, 1));
-    } else {
-        assert_eq!(upconversion, (-3, -1), "missing required highbitdepth");
+    assert_eq!(depth(c"hevc_nvenc", 1, 0), 10);
+    assert_eq!(depth(c"av1_nvenc", 1, 1), -2, "invalid preset");
+    let ramp: Vec<_> = (0..256 * 16).map(|x| [x as u8; 3]).collect();
+    for ten_bit in [0, 1] {
+        let bits = depth(c"av1_nvenc", ten_bit, 0);
+        assert_eq!(bits, if ten_bit == 0 { 8 } else { 10 });
+        let raw = ffi::Settings {
+            ten_bit,
+            ..target(256, 16, true)
+        };
+        let Some(out) = converted(&raw, &ramp, 256, 1) else {
+            continue;
+        };
+        let mut codes: Vec<_> = out
+            .chunks_exact(if bits == 10 { 2 } else { 1 })
+            .take(256)
+            .collect();
+        codes.dedup();
+        assert_eq!(codes.len(), if ten_bit == 0 { 220 } else { 256 });
     }
-    assert_eq!(depth(c"av1_nvenc", 0, 1, 1), (-2, -1), "invalid preset");
 }
 
 #[test]
@@ -1360,4 +1363,51 @@ fn frame_warp_stops_an_open_worker_only_on_its_own_node() {
     Card::new(Some(node)).stop();
     assert!(run(&mut a).contains("GPU work stopped"));
     assert!(run(&mut b).contains("buffer layout"));
+}
+
+#[test]
+fn sleep_retires_old_devices_but_a_fresh_failure_still_stops_the_card() {
+    // The generation is process-wide. Keep cargo test's parallel workers independent.
+    if std::env::var_os("RUBYLIGHT_FAKE_SLEEP_TEST").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("RUBYLIGHT_FAKE_SLEEP_TEST", "1")
+            .arg("sleep_retires_old_devices_but_a_fresh_failure")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+            "{run:?}"
+        );
+        return;
+    }
+    unsafe extern "C" {
+        fn rl_test_vulkan_lifetime() -> i32;
+    }
+    let old = Card::new(Some("renderD241"));
+    let broken = Card::new(Some("renderD242"));
+    broken.stop();
+    // SAFETY: this test uses synthetic card numbers and one-byte AVBuffers.
+    assert_eq!(unsafe { rl_test_vulkan_lifetime() }, 1);
+    let fresh = Card::new(Some("renderD241"));
+    assert!(old.stale() && old.stopped());
+    assert!(!fresh.stopped());
+    assert!(Card::new(Some("renderD242")).stopped());
+    fresh.stop();
+    assert!(Card::new(Some("renderD241")).stopped());
+    assert!(!Card::new(Some("renderD243")).stopped());
+}
+
+#[test]
+fn one_device_open_covers_overlapping_launch_and_stream() {
+    unsafe extern "C" {
+        fn rl_test_warm_sharing(count: u32) -> i32;
+    }
+    let started = Instant::now();
+    const COUNT: u32 = 100_000;
+    // SAFETY: synthetic AVBufferRefs, no driver calls or shared device slots.
+    assert_eq!(unsafe { rl_test_warm_sharing(COUNT) }, 1);
+    eprintln!(
+        "one fake device, {COUNT} warm acquisitions and releases, {:?} each",
+        started.elapsed() / COUNT
+    );
 }

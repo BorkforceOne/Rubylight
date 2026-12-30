@@ -342,86 +342,123 @@ enum Response {
 }
 
 fn call(request: &Request) -> Result<Reply> {
-    // Reject untrusted or reparse-point RTSS roots before spawning the helper.
-    let _pinned = pin_binary(
-        &request.root,
-        &HOOK_DLLS,
-        "RTSS hooks missing",
-        TrustMode::AdministratorsOnly,
-    )?;
-    // The user helper cannot write the service's config directory. Keep that
-    // directory private and exchange bounded messages over an owned pipe.
-    let (pipe, name) = RtssPipe::server(PIPE_PREFIX)?;
-    let program = std::env::current_exe()?;
-    let worker = Process::spawn(
-        &program,
-        &[
-            "--rtss-worker".into(),
-            name.into(),
-            "--rtss-parent".into(),
-            std::process::id().to_string().into(),
-        ],
-        program.parent(),
-        helper_target(crate::process::is_system(), crate::process::current_session)?,
-        &BTreeMap::new(),
-        true,
-    )
-    .context("start RTSS helper in the signed-in user's session")?;
-    let started = Instant::now();
-    let peer = open_peer_sync(worker.pid);
-    if peer.is_none() && worker.exit_code()?.is_some() {
-        bail!("RTSS helper exited during starting");
-    }
-    let mut step = String::from("starting");
-    pipe.connect(
-        worker.pid,
-        &PipeWait {
-            started,
-            deadline: started + STARTUP,
-            step: &step,
-            peer: peer.as_ref(),
-        },
-    )?;
-    pipe.send(
-        request,
-        &PipeWait {
-            started,
-            deadline: Instant::now() + TIMEOUT,
-            step: "sending the request",
-            peer: peer.as_ref(),
-        },
-    )?;
-    step = "reading the request".into();
-    let mut deadline = Instant::now() + step_timeout(&step);
-    let response = loop {
-        match pipe.receive::<Response>(&PipeWait {
-            started,
-            deadline,
-            step: &step,
-            peer: peer.as_ref(),
-        })? {
-            Response::Step { step: next } => {
-                step = next;
-                deadline = Instant::now() + step_timeout(&step);
-            }
-            response => break response,
+    Worker::open(&request.root)?.finish(request)
+}
+
+/// One pinned helper can answer a read-only readiness check and then wait for
+/// the service to save its recovery journal before accepting the write.
+struct Worker {
+    _pinned: trust::PinnedBinary,
+    pipe: RtssPipe,
+    worker: Process,
+    peer: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl Worker {
+    fn open(root: &Path) -> Result<Self> {
+        // Reject untrusted or reparse-point RTSS roots before spawning the helper.
+        let _pinned = pin_binary(
+            root,
+            &HOOK_DLLS,
+            "RTSS hooks missing",
+            TrustMode::AdministratorsOnly,
+        )?;
+        // The user helper cannot write the service's config directory. Keep that
+        // directory private and exchange bounded messages over an owned pipe.
+        let (pipe, name) = RtssPipe::server(PIPE_PREFIX)?;
+        let program = std::env::current_exe()?;
+        let worker = Process::spawn(
+            &program,
+            &[
+                "--rtss-worker".into(),
+                name.into(),
+                "--rtss-parent".into(),
+                std::process::id().to_string().into(),
+            ],
+            program.parent(),
+            helper_target(crate::process::is_system(), crate::process::current_session)?,
+            &BTreeMap::new(),
+            true,
+        )
+        .context("start RTSS helper in the signed-in user's session")?;
+        let started = Instant::now();
+        let peer = open_peer_sync(worker.pid);
+        if peer.is_none() && worker.exit_code()?.is_some() {
+            bail!("RTSS helper exited during starting");
         }
-    };
-    // Let the helper close only after the reply has been read. Closing a named
-    // pipe with unread data can discard the result, even on successful exit.
-    pipe.send(
-        &(),
-        &PipeWait {
-            started,
-            deadline: Instant::now() + TIMEOUT,
-            step: "acknowledging reply",
-            peer: peer.as_ref(),
-        },
-    )?;
-    ensure!(
-        worker.wait(Duration::from_millis(500))? == 0,
-        "RTSS helper failed during shutdown"
-    );
+
+        pipe.connect(
+            worker.pid,
+            &PipeWait {
+                started,
+                deadline: started + STARTUP,
+                step: "starting",
+                peer: peer.as_ref(),
+            },
+        )?;
+        Ok(Self {
+            _pinned,
+            pipe,
+            worker,
+            peer,
+        })
+    }
+
+    fn exchange(&self, request: &Request) -> Result<Response> {
+        let started = Instant::now();
+        let peer = &self.peer;
+        let pipe = &self.pipe;
+        pipe.send(
+            request,
+            &PipeWait {
+                started,
+                deadline: Instant::now() + TIMEOUT,
+                step: "sending the request",
+                peer: peer.as_ref(),
+            },
+        )?;
+        let mut step = String::from("reading the request");
+        let mut deadline = Instant::now() + step_timeout(&step);
+        let response = loop {
+            match pipe.receive::<Response>(&PipeWait {
+                started,
+                deadline,
+                step: &step,
+                peer: peer.as_ref(),
+            })? {
+                Response::Step { step: next } => {
+                    step = next;
+                    deadline = Instant::now() + step_timeout(&step);
+                }
+                response => break response,
+            }
+        };
+        Ok(response)
+    }
+
+    fn finish(self, request: &Request) -> Result<Reply> {
+        let response = self.exchange(request)?;
+        let started = Instant::now();
+        // Let the helper close only after the reply has been read. Closing a named
+        // pipe with unread data can discard the result, even on successful exit.
+        self.pipe.send(
+            &(),
+            &PipeWait {
+                started,
+                deadline: Instant::now() + TIMEOUT,
+                step: "acknowledging reply",
+                peer: self.peer.as_ref(),
+            },
+        )?;
+        ensure!(
+            self.worker.wait(Duration::from_millis(500))? == 0,
+            "RTSS helper failed during shutdown"
+        );
+        reply(response)
+    }
+}
+
+fn reply(response: Response) -> Result<Reply> {
     match response {
         Response::Done { reply } => Ok(reply),
         Response::Error { message } => bail!("RTSS helper: {message}"),
@@ -463,22 +500,48 @@ pub fn worker(name: &str, parent: u32) -> Result<()> {
             },
         );
     };
-    let response = match execute(&request, &report) {
-        Ok(reply) => Response::Done { reply },
-        Err(error) => Response::Error {
-            message: format!("{error:#}").chars().take(700).collect(),
-        },
+    let send = |result: Result<Reply>| {
+        let response = match result {
+            Ok(reply) => Response::Done { reply },
+            Err(error) => Response::Error {
+                message: format!("{error:#}").chars().take(700).collect(),
+            },
+        };
+        let now = Instant::now();
+        pipe.send(
+            &response,
+            &PipeWait {
+                started: now,
+                deadline: now + TIMEOUT,
+                step: "sending reply",
+                peer: peer.as_ref(),
+            },
+        )
     };
-    let now = Instant::now();
-    pipe.send(
-        &response,
-        &PipeWait {
-            started: now,
-            deadline: now + TIMEOUT,
-            step: "sending reply",
-            peer: peer.as_ref(),
-        },
-    )?;
+    report("loading RTSSHooks");
+    let sdk = Hooks::open(&request.root).map(|sdk| Reporting {
+        sdk,
+        report: &report,
+    });
+    match sdk {
+        Ok(sdk) => {
+            let finished = serve(&request, &sdk, |first, can_apply| {
+                send(first)?;
+                let now = Instant::now();
+                pipe.receive(&PipeWait {
+                    started: now,
+                    deadline: now + if can_apply { SAVE_TIMEOUT } else { TIMEOUT },
+                    step: "awaiting reply acknowledgement",
+                    peer: peer.as_ref(),
+                })
+            })?;
+            let Some(result) = finished else {
+                return Ok(());
+            };
+            send(result)?;
+        }
+        Err(error) => send(Err(error))?,
+    }
     let now = Instant::now();
     let _: () = pipe.receive(&PipeWait {
         started: now,
@@ -488,6 +551,26 @@ pub fn worker(name: &str, parent: u32) -> Result<()> {
     })?;
     Ok(())
 }
+/// A null acknowledgement ends the call. Only a read-only readiness
+/// check can be followed by the journal owner's write on this same pipe.
+fn serve(
+    request: &Request,
+    sdk: &impl Sdk,
+    acknowledge: impl FnOnce(Result<Reply>, bool) -> Result<Option<Request>>,
+) -> Result<Option<Result<Reply>>> {
+    let first = run(request, sdk);
+    let can_apply =
+        first.is_ok() && !request.reload && request.set.is_empty() && request.disabled.is_none();
+    let Some(next) = acknowledge(first, can_apply)? else {
+        return Ok(None);
+    };
+    ensure!(
+        can_apply && next.root == request.root,
+        "unexpected RTSS follow-up"
+    );
+    Ok(Some(run(&next, sdk)))
+}
+
 /// RTSSHooks' profile and flag calls; tests substitute a simulated RTSS.
 trait Sdk {
     /// Reads the Global profile into the SDK's buffer.
@@ -571,11 +654,6 @@ impl Sdk for Hooks {
         // SAFETY: SetFlags takes two masks by value.
         unsafe { (self.set_flags)(and, xor) };
     }
-}
-fn execute(request: &Request, report: &dyn Fn(&str)) -> Result<Reply> {
-    report("loading RTSSHooks");
-    let sdk = Hooks::open(&request.root)?;
-    run(request, &Reporting { sdk, report })
 }
 /// Names each RTSS call to the service before making it.
 struct Reporting<'a, S> {
@@ -761,6 +839,53 @@ pub fn probe_ready(root: &Path) -> Result<Reply> {
         disabled: None,
         reload: true,
     })
+}
+/// Keep the worker that read the original flags. A helper that has gone
+/// away while we flushed the journal is replaced before any SDK write.
+pub(crate) struct Ready {
+    pub flags: u32,
+    worker: Option<Worker>,
+}
+pub(crate) fn ready_for_cap(root: &Path, cold: bool) -> Result<Ready> {
+    let mut worker = None;
+    let reply = if cold {
+        wait_ready(root)?
+    } else {
+        wait_ready_with(STARTUP, Duration::from_millis(100), || {
+            let warm = Worker::open(root)?;
+            let before = reply(warm.exchange(&Request {
+                root: root.into(),
+                set: BTreeMap::new(),
+                disabled: None,
+                // Do not call UpdateProfiles or touch live state before persist.
+                reload: false,
+            })?)?;
+            worker = Some(warm);
+            Ok(before)
+        })?
+    };
+    Ok(Ready {
+        flags: reply.flags,
+        worker,
+    })
+}
+
+impl Ready {
+    pub fn apply(mut self, root: &Path, values: &BTreeMap<String, Option<u32>>) -> Result<Reply> {
+        apply_with_retry_delay(
+            root,
+            values,
+            Some(false),
+            profile_sdk(version(root)),
+            Duration::from_millis(150),
+            |request| match self.worker.take() {
+                Some(worker) if worker.worker.exit_code().ok() == Some(None) => {
+                    worker.finish(request)
+                }
+                _ => call(request),
+            },
+        )
+    }
 }
 pub fn write_profile(root: &Path, values: &BTreeMap<String, Option<u32>>) -> Result<()> {
     trust::write_profile_checked(root, values, profile_trust_mode())

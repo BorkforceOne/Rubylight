@@ -841,7 +841,8 @@ impl Page {
 /// The session's device as the console has it now, as the screen the session streams to: a
 /// second screen's menu ends or disconnects its own stream, not the first screen's.
 fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> {
-    h.paired
+    let mut client = h
+        .paired
         .read()
         .unwrap()
         .clients
@@ -851,14 +852,15 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
                 && client.uuid == butterpollo_session::state::device_uuid(&s.launch.client.uuid)
         })
         .cloned()
-        .map(|client| {
-            if client.uuid == s.launch.client.uuid {
-                client
-            } else {
-                client.second_screen()
-            }
-        })
-        .ok_or_else(|| Failure::new(ErrorCode::NotPaired, not_paired))
+        .ok_or_else(|| Failure::new(ErrorCode::NotPaired, not_paired))?;
+    if let Some(id) = h.device_guests.session_guest(h, s) {
+        h.device_guests.restrict_guest(&mut client, id);
+    }
+    Ok(if client.uuid == s.launch.client.uuid {
+        client
+    } else {
+        client.second_screen()
+    })
 }
 
 /// Runs a row's action with the same functions as the native API, checking
@@ -905,6 +907,10 @@ fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<()
                     .as_deref()
                     .unwrap_or(&strings.fail_command_changed),
             ))
+        }
+        Action::Disconnect if s.launch.guest().is_some() => {
+            s.stop();
+            Ok(())
         }
         Action::Disconnect => session_action(session_actions::Action::Disconnect),
         Action::EndSession => session_action(session_actions::Action::End),
@@ -1344,6 +1350,29 @@ fn preset_setting(config: &Config) -> Option<Setting> {
     })
 }
 
+/// Draw only the action and progress, never a file name or clipboard content.
+pub(crate) fn clipboard_progress(
+    h: &Shared,
+    s: &Session,
+    upload: bool,
+    done: u64,
+    total: u64,
+) -> Option<Frame> {
+    let mode = s.stream_mode();
+    let layout = Layout::for_stream(mode.width, mode.height).ok()?;
+    let key = if upload {
+        "couch_menu/clipboard_set"
+    } else {
+        "couch_menu/clipboard_read"
+    };
+    let label = i18n::catalogue(h.config.read().unwrap().get("locale", "en"), key)?;
+    let text = match done.saturating_mul(100).checked_div(total) {
+        Some(percent) => format!("{label}  {}%", percent.min(100)),
+        None => format!("{label}  {} KiB", done / 1024),
+    };
+    Some(render::warning(&layout, &text))
+}
+
 pub(crate) fn privacy_warning(h: &Shared, s: &Session) {
     let mode = s.stream_mode();
     if let Ok(layout) = Layout::for_stream(mode.width, mode.height) {
@@ -1372,6 +1401,24 @@ pub(crate) struct VideoOverlay {
 }
 
 impl VideoOverlay {
+    /// Refresh the cached overlay on the first converted picture, before
+    /// checking whether any effect on that picture needs RGB.
+    #[cfg(any(windows, test))]
+    pub(crate) fn follow_conversion(
+        &mut self,
+        shared: &menu::Shared,
+        direct: bool,
+        clear_encoder_overlay: impl FnOnce(),
+    ) {
+        if shared.set_direct_conversion(direct) {
+            self.poll(shared, self.target);
+        }
+        // The encoder still has the preceding RGB picture's overlay until
+        // submission. Clear it before it checks the first converted picture.
+        if direct && !self.has_overlay() {
+            clear_encoder_overlay();
+        }
+    }
     /// Two atomic loads while nothing changed. The worker draws at the
     /// session's mode, which can differ from the `target` encode size (a mode
     /// the client just asked for, or one the encoder refused): a panel laid

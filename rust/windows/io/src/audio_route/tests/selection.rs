@@ -399,6 +399,12 @@ fn pre_display_snapshot_preserves_hdmi_default_when_exclusive_display_falls_back
     );
     assert_eq!(after_all_steam, [None, None, None]);
 
+    // With no monitor disabled, keep the current roles. The same fallback
+    // after an exclusive switch must restore the HDMI device for all three.
+    assert_eq!(
+        prefer_pre_display(after_display.clone(), None),
+        after_display
+    );
     let merged = prefer_pre_display(after_display, Some(&pre));
     assert_eq!(
         merged,

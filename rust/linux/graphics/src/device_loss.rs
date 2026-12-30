@@ -4,7 +4,42 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceLost(pub i32);
 
+// A missing second logind signal must not leave the host asleep forever.
+// Serialise the fallback against a real wake and the next suspend.
+static SLEEP: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+fn change_power(preparing: bool, expected: Option<u64>) -> Option<u64> {
+    let mut sequence = SLEEP.lock().unwrap_or_else(|e| e.into_inner());
+    if expected.is_some_and(|ticket| ticket != *sequence) {
+        return None;
+    }
+    *sequence = sequence.wrapping_add(1);
+    rubylight_linux_encode::Card::power_changed(preparing);
+    crate::capture::prepared::power_change();
+    if !preparing {
+        crate::encoder::after_wake();
+    }
+    Some(*sequence)
+}
+
 impl DeviceLost {
+    /// Distinct from a real driver cancellation.
+    pub const SLEEP: Self = Self(-libc::ECANCELED);
+    pub fn power_changed(preparing: bool) {
+        let ticket = change_power(preparing, None);
+        if preparing {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                change_power(false, ticket);
+            });
+        }
+    }
+
+    pub fn interrupted_by_sleep() -> impl Fn() -> bool {
+        let cycle = rubylight_linux_encode::Card::default();
+        move || cycle.stale()
+    }
+
     /// Set only by our AMD stall watch, independent of a native EIO.
     pub const AMD_TIMEOUT: Self = Self(libc::ETIMEDOUT);
     /// An encoder I/O error can mean a video-ring reset. Never open another
@@ -14,7 +49,11 @@ impl DeviceLost {
     }
     pub fn latched(node: Option<&str>) -> Option<Self> {
         use rubylight_linux_encode::Card;
-        (Card::any_stopped() && Card::new(node).stopped()).then_some(Self(libc::EIO))
+        if !Card::any_stopped() {
+            return None;
+        }
+        let card = Card::new(node);
+        (card.stopped() && !card.stale()).then_some(Self(libc::EIO))
     }
 
     pub fn selected(config: &butterpollo_config::config::Config) -> Option<Self> {
@@ -25,9 +64,16 @@ impl DeviceLost {
         Self::latched(node.as_deref().and_then(std::path::Path::to_str))
     }
 
-    pub fn latch(node: Option<&str>) -> Self {
-        rubylight_linux_encode::Card::new(node).stop();
-        Self(libc::EIO)
+    /// The child process does not receive the parent's sleep notifications.
+    pub fn watch_probe() -> impl FnOnce(Option<&str>) {
+        use rubylight_linux_encode::Card;
+        let cycle = Card::default();
+        move |node| {
+            let card = Card::new(node);
+            if !cycle.stale() {
+                card.stop();
+            }
+        }
     }
 
     pub fn check(node: Option<&str>) -> anyhow::Result<()> {
@@ -63,6 +109,9 @@ impl DeviceLost {
 }
 impl std::fmt::Display for DeviceLost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if *self == Self::SLEEP {
+            return f.write_str("The PC was asleep. The picture will return in a moment.");
+        }
         if *self == Self::AMD_TIMEOUT {
             return f.write_str(crate::encoder::interrupted::messages::STOPPED);
         }
@@ -83,6 +132,41 @@ impl std::error::Error for DeviceLost {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_discards_a_late_child_fault_but_reports_a_fresh_one() {
+        // Exercise the real process-wide notification in an isolated test child.
+        if std::env::var_os("RUBYLIGHT_FAKE_CHILD_PROBE").is_none() {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("RUBYLIGHT_FAKE_CHILD_PROBE", "1")
+                .arg("resume_discards_a_late_child_fault")
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+                "{run:?}"
+            );
+            return;
+        }
+        let node = Some("renderD239");
+        let before = DeviceLost::watch_probe();
+        let cancelled = DeviceLost::interrupted_by_sleep();
+        let first = change_power(true, None);
+        assert!(cancelled());
+        DeviceLost::power_changed(false);
+        let fresh = DeviceLost::interrupted_by_sleep();
+        assert!(change_power(false, first).is_none());
+        assert!(!fresh());
+        let second = change_power(true, None);
+        assert!(DeviceLost::interrupted_by_sleep()());
+        assert!(change_power(false, second).is_some());
+        assert!(!DeviceLost::interrupted_by_sleep()());
+        before(node);
+        assert!(DeviceLost::latched(node).is_none());
+        DeviceLost::watch_probe()(node);
+        assert!(DeviceLost::latched(node).unwrap().fatal());
+        assert!(DeviceLost::latched(Some("renderD240")).is_none());
+    }
 
     #[test]
     fn a_loss_is_found_under_and_over_other_errors() {

@@ -129,8 +129,11 @@ public final class HostCapabilities {
         GAME_UPDATES(0),
         /** ScreenChangeVersion 1: the PC's virtual display takes a foldable's other screen's size too. */
         SCREEN_CHANGE(0),
+        GUESTS_CHANGED(0),
         /** Native audio.headphone_surround: the PC renders surround for headphones and takes a launch's choice of it. */
-        HEADPHONE_SURROUND(0);
+        HEADPHONE_SURROUND(0),
+        /** GuestLaunchVersion 1 applies guest approval to a launch by UUID alone. */
+        GUEST_LAUNCH(0);
 
         @StringRes public final int label;
 

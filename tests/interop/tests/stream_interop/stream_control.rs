@@ -21,7 +21,7 @@ use std::{
 };
 
 /// The host's control extensions Nightjar must know, in the order the host announces them.
-const CONTROL_EXTENSIONS: [u16; 20] = [
+const CONTROL_EXTENSIONS: [u16; 21] = [
     ptype::PHASE_LOCK_REPORT,
     ptype::DISPLAY_CAPS,
     ptype::RECONFIGURE,
@@ -44,6 +44,7 @@ const CONTROL_EXTENSIONS: [u16; 20] = [
     rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE,
     // For Nightjar's launch, which asks for it.
     ptype::INPUT_REPEAT,
+    ptype::GUESTS_CHANGED,
 ];
 
 /// Launch, the RTSP handshake and the control stream both ways: Nightjar's keyframe request

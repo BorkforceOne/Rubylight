@@ -41,6 +41,13 @@ fn the_hosts_sink_delivers_one_packet_per_cycle() {
     let late: Vec<_> = trace.captured.iter().skip(10).map(|c| c.frames).collect();
     assert!(late.iter().all(|frames| *frames == 240), "{late:?}");
 
+    // A second viewer must not replace the live stereo sink under the first capture.
+    let wider = Route::acquire(&config, directory.path(), false, 6).unwrap();
+    assert_eq!(wider.set_channels(6).unwrap(), 2);
+    capture.wait(Duration::from_millis(50));
+    capture.read_into(240, &mut packet).unwrap();
+    drop(wider);
+
     // A private game must keep its own monitor across a reconnect. Never open
     // the desktop sink by mistake, even if a stale route asks for it.
     let reservation = rubylight_linux_io::process::gamescope::reserve(1).unwrap();

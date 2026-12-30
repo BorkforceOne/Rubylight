@@ -289,6 +289,41 @@ fn turning_codec_off_stops_its_running_probe() {
     assert_eq!(offered(&f), 0);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sleep_cancels_the_check_and_a_child_crash_never_starts_the_next_mode() {
+    use butterpollo_win_graphics::device_loss::DeviceLost;
+    if std::env::var_os("RUBYLIGHT_FAKE_PACKED_WAKE").is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("RUBYLIGHT_FAKE_PACKED_WAKE", "1")
+            .arg("sleep_cancels_the_check")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+            "{run:?}"
+        );
+        return;
+    }
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, _: &Negotiated, stop: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        assert_eq!(CALLS.fetch_add(1, Ordering::AcqRel), 0);
+        assert!(!stop());
+        DeviceLost::power_changed(true);
+        assert!(stop());
+        DeviceLost::power_changed(false);
+        assert!(stop());
+        anyhow::bail!("child crashed while the PC woke up")
+    }
+    let f = off();
+    let config = packed_on(&f);
+    f.host.codecs.store(CODECS, Ordering::Release);
+    f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+    assert_eq!(CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(offered(&f), 0);
+    assert_ne!(f.host.packed_probe_pending.load(Ordering::Acquire), 0);
+}
+
 fn packed_on(f: &Fixture) -> Config {
     let mut config = f.host.config.write().unwrap();
     config.values.remove("hevc_mode");
@@ -299,7 +334,7 @@ fn packed_on(f: &Fixture) -> Config {
 /// A codec pass before anyone signs in, as when the host starts with
 /// Windows, leaves the packed modes pending instead of failing them,
 /// and they are probed and offered once a user is signed in. Other
-/// errors stay final.
+/// errors have a separate, bounded retry budget.
 #[test]
 fn a_probe_that_needs_a_signed_in_user_runs_again_after_sign_in() {
     static SIGNED_IN: AtomicBool = AtomicBool::new(false);
@@ -409,10 +444,10 @@ fn the_packed_probe_yields_to_a_launch_that_starts_meanwhile() {
     );
 }
 
-/// Only the modes that need a session wait: a mode that fails
-/// otherwise is final at once, and one that passes is offered.
+/// Sign-in and driver errors both leave work pending. Good modes
+/// are available immediately.
 #[test]
-fn only_modes_that_need_a_session_stay_pending() {
+fn modes_waiting_for_sign_in_and_driver_retry_stay_pending() {
     fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
         match (stream.codec, stream.sdr_10bit) {
             (1, false) => Err(SessionNotReady::new("helper needs a signed-in user").into()),
@@ -426,7 +461,7 @@ fn only_modes_that_need_a_session_stay_pending() {
     f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
     assert_eq!(
         f.host.packed_probe_pending.load(Ordering::Acquire),
-        mode_bit(1, false)
+        mode_bit(1, false) | mode_bit(1, true)
     );
     assert_eq!(offered(&f), mode_bit(2, false) | mode_bit(2, true));
 }
@@ -459,4 +494,184 @@ fn a_session_that_never_becomes_ready_fails_after_its_tries() {
     assert_eq!(CALLS.load(Ordering::Acquire), tries * 4);
     assert_eq!(offered(&f), 0);
     assert_eq!(log.matches("never became ready").count(), 1, "{log}");
+}
+
+#[test]
+fn a_transient_driver_failure_retries_only_the_missing_packed_mode() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        let n = CALLS.fetch_add(1, Ordering::AcqRel);
+        if n < 4 && stream.codec == 2 && !stream.sdr_10bit {
+            anyhow::bail!("driver warming up");
+        }
+        Ok(())
+    }
+    let f = off();
+    f.host.codecs.store(CODECS, Ordering::Release);
+    let config = packed_on(&f);
+    f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+    assert_eq!(
+        f.host.packed_probe_pending.load(Ordering::Acquire),
+        mode_bit(2, false)
+    );
+    // Disconnecting leaves Desktop as current_app. Only the live stream
+    // should defer the remaining check.
+    let desktop = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    let running =
+        crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    assert!(f.host.optional_probe_busy());
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&stream.launch.id);
+    assert!(!f.host.optional_probe_busy());
+    assert!(f.host.reprobe_packed_modes(probe));
+    assert_eq!(offered(&f), rubylight_protocol::packed444::ALL_MODES);
+    assert_eq!(CALLS.load(Ordering::Acquire), 5);
+}
+
+#[test]
+fn a_permanent_packed_failure_warns_once_and_leaves_working_modes_alone() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, stream: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        CALLS.fetch_add(1, Ordering::AcqRel);
+        anyhow::ensure!(stream.codec != 2, "driver refused");
+        Ok(())
+    }
+    let f = off();
+    f.host.codecs.store(CODECS, Ordering::Release);
+    let config = packed_on(&f);
+    let log = logged(&f.host.directory.join("failed-gpu.log"), || {
+        f.host.pass_packed_probe(&config, CODECS, &|| false, probe);
+        for _ in 0..10 {
+            f.host.reprobe_packed_modes(probe);
+        }
+    });
+    assert_eq!(offered(&f), mode_bit(1, false) | mode_bit(1, true));
+    assert_eq!(CALLS.load(Ordering::Acquire), 4 + 3 * 2);
+    assert_eq!(log.matches("failed after retries").count(), 1);
+}
+
+#[test]
+fn optional_checks_yield_to_launch_and_bound_persistent_errors() {
+    let f = off();
+    let launch = f.host.launch_transition.lock().unwrap();
+    assert!(f.host.optional_probe_busy());
+    drop(launch);
+    f.host.probing_codecs.store(false, Ordering::Release);
+    let mut attempts = Vec::new();
+    f.host.optional_check(
+        "test",
+        false,
+        0,
+        || true,
+        |stop, last| {
+            assert!(!stop());
+            attempts.push(last);
+            false
+        },
+    );
+    assert_eq!(attempts, [false, false, false, true]);
+    f.host.optional_check(
+        "removed",
+        false,
+        0,
+        || false,
+        |_, _| panic!("removed component"),
+    );
+    let mut recovered = 0;
+    f.host.optional_check(
+        "speed",
+        false,
+        1,
+        || true,
+        |_, _| {
+            recovered += 1;
+            true
+        },
+    );
+    assert_eq!(recovered, 1);
+}
+
+#[test]
+fn an_open_game_only_allows_the_checks_the_player_requested_after_disconnect() {
+    fn probe(_: &Config, stream: &Negotiated, stop: &dyn Fn() -> bool) -> anyhow::Result<()> {
+        assert_eq!(stream.codec, 1, "the background AV1 retry must wait");
+        assert!(!stop());
+        Ok(())
+    }
+    let f = off();
+    let h = &f.host;
+    let app = serde_json::from_value(serde_json::json!({"name":"Game"})).unwrap();
+    let mut game = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    game.mark_launching();
+    *h.current_app.lock().unwrap() = Some(game);
+    h.probing_codecs.store(false, Ordering::Release);
+    h.codecs.store(CODECS, Ordering::Release);
+    assert!(!h.probe_session_ready(false));
+    assert!(h.probe_session_ready(true));
+    let live = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    assert!(!h.probe_session_ready(true));
+    h.sessions.lock().unwrap().active.remove(&live.launch.id);
+    // An earlier driver retry may already be asleep with the game open.
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("av1_mode".into(), "0".into());
+    h.packed_probe_pending
+        .store(mode_bit(2, false), Ordering::Release);
+    h.start_packed_probe(probe);
+    save(&f, "hevc_mode", "0", probe);
+    until("the save probes HEVC with the game open", || {
+        offered(&f) == mode_bit(1, false) | mode_bit(1, true)
+    });
+    assert_eq!(
+        h.packed_probe_pending.load(Ordering::Acquire),
+        mode_bit(2, false)
+    );
+    let mut checked = false;
+    h.optional_check(
+        "installed component",
+        true,
+        0,
+        || true,
+        |stop, _| {
+            assert!(!stop());
+            checked = true;
+            true
+        },
+    );
+    assert!(checked);
+    h.stop.store(true, Ordering::Release);
+}
+
+#[test]
+fn rehearsal_rechecks_a_contended_app_but_never_waits_through_a_launch() {
+    let f = off();
+    let h = &f.host;
+    let config = h.config.read().unwrap().clone();
+    let mut read = Some(h.current_app.lock().unwrap());
+    assert!(!h.rehearsal_stop(&config, || drop(read.take())));
+    assert!(read.is_none());
+    let _read = h.current_app.lock().unwrap();
+    let mut waits = 0;
+    assert!(h.rehearsal_stop(&config, || waits += 1));
+    assert_eq!(waits, 4);
+    let mut launch = None;
+    assert!(h.rehearsal_stop(&config, || {
+        assert!(launch.is_none());
+        launch = Some(h.launch_transition.lock().unwrap());
+    }));
+    assert!(launch.is_some());
 }

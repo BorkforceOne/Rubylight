@@ -1122,6 +1122,9 @@ mod tests {
         assert!(curtain.snapshot(true).active);
         off_peer_joins_and_leaves(&curtain, dir.path());
 
+        // A journal write still under way would leave this one waiting, and the next
+        // write then takes its place.
+        assert!(curtain.writer.wait());
         let (writing, started) = mpsc::channel();
         let (release, blocked) = mpsc::channel();
         curtain.writer.submit("blocked-writer", move || {

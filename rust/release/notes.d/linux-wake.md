@@ -1,0 +1,1 @@
+- After a Linux PC wakes up, Rubylight opens the hardware encoder again. Intel and NVIDIA graphics cards can go to sleep about 30 seconds after the last stream or startup check.

@@ -14,45 +14,89 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
-/// The compositor's socket: the one the environment names, else the only one in the runtime
-/// folder, for a host started before the session's environment reached its service.
-pub(crate) fn display_socket() -> Option<PathBuf> {
-    if crate::game_mode::active() {
-        return crate::game_mode::socket();
-    }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
-    if let Some(name) = std::env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty()) {
-        // An absolute name replaces the folder.
-        let path = runtime.join(name);
-        return path.exists().then_some(path);
-    }
-    // A native X11 session can have a nested Wayland compositor (for example
-    // Gamescope) in the same runtime directory. It is not the user's desktop.
-    if crate::x11::native()
+fn native_x11() -> bool {
+    crate::x11::native()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("x11"))
-    {
-        return None;
-    }
-    let mut found: Vec<PathBuf> = std::fs::read_dir(runtime)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("wayland-"))
-                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty())
-        })
-        .filter(|path| UnixStream::connect(path).is_ok())
-        .collect();
-    if found.len() == 1 { found.pop() } else { None }
 }
+
+fn named() -> Option<std::ffi::OsString> {
+    std::env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty())
+}
+
+pub(crate) fn session() -> bool {
+    // Checking a session type is frequent. Only open a socket for discovery
+    // when the user service did not inherit a display name.
+    crate::game_mode::active() || named().is_some() || (!native_x11() && desktop().is_some())
+}
+
+fn display_socket(
+    runtime: &std::path::Path,
+    preferred: Option<&std::path::Path>,
+    x11: bool,
+) -> Option<UnixStream> {
+    crate::sockets::resolve(preferred, || {
+        // A nested Wayland compositor does not own the native X11 desktop.
+        if x11 {
+            return vec![];
+        }
+        crate::sockets::entries(runtime)
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_prefix("wayland-"))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .collect()
+    })
+}
+
+fn desktop() -> Option<UnixStream> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
+    let preferred = named().map(|name| runtime.join(name));
+    display_socket(&runtime, preferred.as_deref(), native_x11())
+}
+
 /// A new connection to the desktop's compositor.
 pub fn connect() -> Result<Connection> {
-    let path = display_socket().context("no Wayland compositor is running for this user")?;
-    let stream = UnixStream::connect(&path)
-        .with_context(|| format!("connecting to the compositor at {}", path.display()))?;
+    let socket = if crate::game_mode::active() {
+        crate::game_mode::socket("")
+    } else {
+        desktop()
+    };
+    let stream = socket.context("no Wayland compositor is running for this user")?;
     Connection::from_socket(stream).context("connecting to the compositor")
+}
+
+#[test]
+fn restarted_display_finds_one_live_socket_and_never_adopts_a_nested_x11_display() {
+    use std::os::unix::net::UnixListener;
+    let dir = std::env::temp_dir().join(format!("rl-display-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let first = dir.join("wayland-0");
+    let open = |x11| display_socket(&dir, Some(&first), x11);
+    let primary = UnixListener::bind(&first).unwrap();
+    assert!(open(false).is_some());
+    drop(primary);
+    assert!(open(false).is_none());
+    let _next = UnixListener::bind(dir.join("wayland-1")).unwrap();
+    let _nested = UnixListener::bind(dir.join("gamescope-0")).unwrap();
+    let game_mode = |suffix| crate::game_mode::session_socket(&dir, Some("gamescope-1"), suffix);
+    assert!(game_mode("").is_none());
+    std::fs::write(
+        dir.join("gamescope-environment"),
+        "GAMESCOPE_WAYLAND_DISPLAY=gamescope-2\n",
+    )
+    .unwrap();
+    let _game = UnixListener::bind(dir.join("gamescope-2")).unwrap();
+    let _input = UnixListener::bind(dir.join("gamescope-2-ei")).unwrap();
+    assert!(game_mode("").is_some() && game_mode("-ei").is_some());
+    assert!(open(false).is_some());
+    assert!(open(true).is_none());
+    std::fs::remove_file(&first).unwrap();
+    assert!(open(false).is_some());
+    let _second = UnixListener::bind(dir.join("wayland-2")).unwrap();
+    assert!(open(false).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 struct Known {

@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError, atomic::Ordering},
+    sync::{Mutex, MutexGuard, PoisonError, atomic::Ordering},
     time::Duration,
 };
 
@@ -245,10 +245,19 @@ pub fn component_for(profile: &Path) -> Result<Component> {
     })
 }
 
-/// Whether this PC has an NVIDIA GPU, asked once.
+/// Do not cache a negative result from the driver's startup forever.
 fn nvidia_gpu() -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(loader::has_nvidia_gpu)
+    use std::time::Instant;
+    static FOUND: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut cached = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((found, at)) = *cached
+        && (found || at.elapsed() < Duration::from_secs(60))
+    {
+        return found;
+    }
+    let found = loader::has_nvidia_gpu();
+    *cached = Some((found, Instant::now()));
+    found
 }
 
 /// The console's view of the component: the job's state (`missing`,
@@ -357,7 +366,7 @@ pub fn install(h: &Shared) -> Result<(), String> {
     let h = h.clone();
     tokio::spawn(async move {
         let result = fetch(&h).await;
-        let outcome = finish(&h, result).await;
+        let outcome = finish(&h, result, true).await;
         guard.finish(outcome.err());
     });
     Ok(())
@@ -374,11 +383,11 @@ pub fn remove(h: &Shared) -> Result<(), String> {
     }
     let guard = JobGuard::begin(h, "remove")?;
     loader::set_component(None);
-    h.nvidia_enhancements.store(0, Ordering::Release);
     h.nvidia_enhancement_errors
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    h.nvidia_enhancements.store(0, Ordering::Release);
     let root = root(h);
     let result = forget(&root).map_err(|error| format!("{error:#}"));
     match &result {
@@ -457,7 +466,7 @@ pub fn start(h: &Shared) {
                 return;
             }
         };
-        let activated = activate(&h).await;
+        let activated = activate(&h, false).await;
         if record.version == VERSION || activated.is_err() {
             guard.finish(activated.err());
             return;
@@ -494,7 +503,7 @@ async fn update(h: &Shared, installed: &str) {
                 continue;
             }
             let done = fetched.is_ok();
-            let outcome = finish(h, fetched).await;
+            let outcome = finish(h, fetched, false).await;
             guard.finish(outcome.err());
             if done {
                 return;
@@ -507,7 +516,7 @@ async fn update(h: &Shared, installed: &str) {
 
 /// Names the installed component to the loader and asks the GPU and driver
 /// what they offer with it (in a process of its own).
-async fn activate(h: &Shared) -> Result<(), String> {
+async fn activate(h: &Shared, requested: bool) -> Result<(), String> {
     let profile = h.directory.clone();
     let found = tokio::task::spawn_blocking(move || component_for(&profile))
         .await
@@ -525,7 +534,7 @@ async fn activate(h: &Shared) -> Result<(), String> {
         }
     }
     let probe = h.clone();
-    tokio::task::spawn_blocking(move || crate::nvidia_enhance::probe(&probe))
+    tokio::task::spawn_blocking(move || crate::nvidia_enhance::probe(&probe, requested))
         .await
         .map_err(|error| error.to_string())
 }
@@ -533,7 +542,7 @@ async fn activate(h: &Shared) -> Result<(), String> {
 /// After a download: the new component is checked with the GPU and driver
 /// (the job shows `check` meanwhile), and what it replaced or what a failed
 /// download left goes. The job's end is the caller's.
-async fn finish(h: &Shared, result: Result<Record>) -> Result<(), String> {
+async fn finish(h: &Shared, result: Result<Record>, requested: bool) -> Result<(), String> {
     let root = root(h);
     match result {
         Ok(record) => {
@@ -545,7 +554,7 @@ async fn finish(h: &Shared, result: Result<Record>) -> Result<(), String> {
             while crate::updater::streaming(h) {
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }
-            let activated = activate(h).await;
+            let activated = activate(h, requested).await;
             let cleaned =
                 tokio::task::spawn_blocking(move || clean(&root, Some(&record.folder))).await;
             if let Ok(Err(error)) = cleaned {

@@ -1355,6 +1355,73 @@ mod sign_in_tests {
     }
 
     #[test]
+    fn a_live_rate_change_during_the_first_apply_survives_its_completion() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("RTSS");
+        std::fs::create_dir(&root).unwrap();
+        for file in ["RTSS.exe", "RTSSHooks64.dll"] {
+            std::fs::write(root.join(file), []).unwrap();
+        }
+        let config = Config::parse(&format!("rtss_install_path={}", root.display())).unwrap();
+        let state = std::sync::Mutex::new(State::default());
+        let mut initial = sample_policy();
+        initial.enabled = true;
+        initial.provider = Provider::Rtss;
+        initial.rate = Rate(120_000);
+        let mut policy = initial.clone();
+        let mut generation = None;
+        let handed_off = std::cell::Cell::new(false);
+        Lease::acquire_with(
+            directory.path(),
+            &config,
+            &initial,
+            || handed_off.set(movable(&state.lock().unwrap())),
+            &state,
+            |_, _, root, cap, _| {
+                assert!(handed_off.get(), "the lease must accept changes at handoff");
+                assert_eq!(cap.0, Rate(120_000));
+                let mut change = |rate| {
+                    policy.rate = Rate(rate);
+                    begin_retarget(&mut state.lock().unwrap(), root, &policy, false, false).unwrap()
+                };
+                let old = change(90_000);
+                let latest = change(60_000);
+                assert_ne!(latest, old);
+                generation = Some(latest);
+                Ok(vec![])
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(state.lock().unwrap().rate, Some(Rate(120_000)));
+        let generation = generation.unwrap();
+        run_retarget_worker(
+            &state,
+            rtss_op(),
+            RetargetRequest {
+                generation,
+                root,
+                policy,
+                clamp_on: false,
+                explicit: false,
+            },
+            RetargetOps {
+                rtss_available: |_: &Path| true,
+                stand_down: |_: &Path, _: &Path| unreachable!(),
+                retarget_cap: |_: &Path, _: &Path, cap: (Rate, u32)| {
+                    assert_eq!(cap.0, Rate(60_000));
+                    Ok(vec![])
+                },
+                apply_from_none: |_: &Path, _: &Path, _, _: &mut ManagedProcess| unreachable!(),
+            },
+            || {},
+        );
+        let s = state.lock().unwrap();
+        assert_eq!(s.rate, Some(Rate(60_000)));
+        assert_eq!(s.policy.as_ref().unwrap().rate, Rate(60_000));
+    }
+
+    #[test]
     fn live_retarget_stand_down_clears_follow_and_from_none_failure_records_state() {
         use std::sync::Mutex;
 

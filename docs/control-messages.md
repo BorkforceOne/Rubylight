@@ -217,7 +217,7 @@ When Nightjar asks for `rlRateChange=1` and the ordinary automatic bitrate contr
 | 2 | 4 | Latest wire frame seen by the video receiver, little-endian. A partial picture counts. Zero means unknown. |
 | 6 | 2 | Bytes `52 01` in hex for a version 1 progress sample |
 
-Without an offer or before the first frame, Nightjar uses `04 00 00 00 00 00 00 00`. Legacy clients can keep doing that. Missing or unknown markers and frame zero still refresh the control heartbeat and supply no progress evidence. The host compares the arrival times of regular pings with its own frame send times. No synchronized clock or acknowledgment of display is implied.
+Without an offer or before the first frame, Nightjar uses `04 00 00 00 00 00 00 00`. Legacy clients can keep doing that. Missing or unknown markers and frame zero still refresh the control heartbeat and supply no progress evidence. A client that hands pictures to the decoder on the receive thread reports zero while its socket reader is over 50 ms behind. It uses the kernel arrival time when available. Otherwise it estimates how much decoder work exceeded the time between pictures. The host compares the arrival times of regular pings with its own frame send times. No synchronized clock or acknowledgment of display is implied.
 
 ## Long-term reference acknowledgements
 
@@ -256,6 +256,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 | `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
 | `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
+| `0x555F` | Guests changed | `guests_changed::NOTICE` | host to client | on a stream that asked with `rlGuestsChanged=1` | `GuestsChangedVersion` |
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 
@@ -266,8 +267,8 @@ The layouts below are little-endian; byte 0 is the version, `1`.
 | Offset | Type | Field | Rule |
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
-| 1 | u8 | flags | 0 (reserved) |
-| 2 | u16 | reserved | 0 |
+| 1 | u8 | flags | 1 while waiting for the first HEVC keyframe after two seconds of video traffic, otherwise 0 |
+| 2 | u16 | first skipped frame | With flags 1, the first whole frame skipped while waiting for a keyframe, or 0 if unknown. Otherwise 0. |
 | 4 | u32 | seq | 0 for the stream's first report, then +1 |
 | 8 | u32 | data_shards | data shards of the video FEC blocks finished in this interval whose fate the client could see: up to the last shard that arrived in a block that recovered, all of a block that did not, and whole blocks that never arrived |
 | 12 | u32 | parity_shards | parity shards of those blocks |
@@ -275,7 +276,7 @@ The layouts below are little-endian; byte 0 is the version, `1`.
 | 20 | u16 | unrecovered_blocks | blocks that lost more shards than they had parity |
 | 22 | u16 | interval_ms | the measured interval, 250-5000 (nominally 1000) |
 
-The client sends one every second while `0x5539` is offered, from its first video block on; a second without video sends one with zero shards, which keeps the host's reports fresh. The host acts on it only when the launch asked for `rlFecPercentage=auto`, and logs it otherwise.
+The client sends one every second while `0x5539` is offered, from its first video block on; a second without video sends one with zero shards, which keeps the host's reports fresh. Only `rlFecPercentage=auto` uses it to adjust FEC. The optional HEVC diagnostic uses bytes that older hosts ignore. A zero flag also covers older clients. A Quick Sync host uses the flag to show a warning and leaves the codec alone.
 
 ### 0x553A USB forwarding
 
@@ -469,6 +470,14 @@ The host applies an event once, whichever copy comes first: from a datagram only
 
 A client uses this only when serverinfo has `InputRepeatVersion`, it sent `rlInputRepeat=1`, and `DESCRIBE` lists both `0x5554` and `a=x-rl-direct-input:1`. All others keep `0x0206` and single-packet datagrams.
 
+### 0x555F guests changed (1 byte)
+
+A version 1 host advertises `GuestsChangedVersion=1` in serverinfo. A Nightjar client that recognizes that version asks for `rlGuestsChanged=1` on a full stream launch or resume. The host confirms only on a non-isolated stream by listing `0x555f` in `a=x-rl-control` in DESCRIBE. Without that agreement, the host sends nothing and the client keeps its usual polling schedule. The protocol version is unchanged.
+
+The host sends byte `01` on encrypted, reliable, ordered ENet channel 0 after a change to the guest list, invitations, paired device permissions or host configuration. The client ignores empty messages and unknown versions, and accepts extra bytes after `01`. The message carries no names, permissions or invite tokens. It asks for a fresh authenticated [guest list](native-api.md#session). Only that list can authorize the menu to offer guest actions. A notice after a pause prompts an immediate read. Changes during a read or in the two seconds after its reply schedule one more read after that interval. This leaves time to answer the Android prompt after its one-second input guard.
+
+Nightjar reads once at stream start. A `quiet` list waits for a notice. Otherwise a 30-second fallback read also runs while a guest could join or is present. Older hosts and older clients retain their regular checks every two seconds for the manager and ten for other devices.
+
 ### 0x555E screen change (12 bytes)
 
 A foldable that switches between its two screens during a stream asks the host to give its virtual display the other screen's size (`client/protocol/core/src/screen_change.rs`). `0x5532` stays the message for the picture; this one is for the PC's display, and both sizes are named before the stream starts, so Windows sees one mode change and nothing it did not know.
@@ -582,6 +591,7 @@ Each is absent until the host offers it.
 | serverinfo | `SecondScreenVersion` | the host reads `rlSecondScreen` |
 | serverinfo | `VirtualDisplayDefault` | `true` when this device gets a virtual display by default and the driver is ready. Nightjar uses this with `VirtualDisplayCapable` for rotation. Missing means no default advertised. A physical display choice still wins. |
 | serverinfo | `ScreenChangeVersion` | `1`: the installed virtual display driver makes a display with a second size, so a launch may name a foldable's two screens for `0x555E` |
+| serverinfo | `GuestsChangedVersion` | `1` lets a launch or resume request changes to the guest list with `rlGuestsChanged=1` |
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |

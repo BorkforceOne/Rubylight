@@ -291,15 +291,7 @@ impl Session {
                 codec.numFwdRefs = ref_l0;
                 codec.numBwdRefs = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT;
                 if self.api.modern_depth() {
-                    let av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
-                        self.stream.codec,
-                        self.api,
-                        self.stream.sdr_10bit,
-                        self.stream.hdr,
-                        self.stream.yuv444,
-                        self.chroma_packing,
-                    );
-                    codec.inputBitDepth = if av1_8_to_10 { 8 } else { depth };
+                    codec.inputBitDepth = depth;
                     codec.outputBitDepth = depth;
                     codec.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0;
                 } else if ten {

@@ -584,3 +584,17 @@ fn high_refresh_captures_still_advance_picture_counts_while_preserving_wgc_pairi
     assert_eq!((pictures, captures), (30, 60));
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_wake_message_clears_as_soon_as_video_returns() -> Result<()> {
+    let latest = Arc::new(Latest::new());
+    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    latest.device_lost(DeviceLost::SLEEP, &warnings, Instant::now())?;
+    assert!(warnings.snapshot().iter().any(|w| w.code == "gpu_recovery"));
+    latest.reopened();
+    latest.publish_captured(Arc::new(1u8), Instant::now())?;
+    latest.device_recovered(&warnings);
+    assert!(warnings.snapshot().is_empty());
+    Ok(())
+}

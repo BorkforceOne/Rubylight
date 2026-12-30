@@ -44,6 +44,8 @@ struct rl_linear {
 /* `device` is a Vulkan device of libavutil. On failure NULL, and the reason in `error`. */
 struct rl_convert *rl_convert_open(AVBufferRef *device, const struct rl_settings *s, enum AVPixelFormat to,
 				   enum rl_target target, uint32_t packing, char *error, size_t room);
+/* Number of conversion variants built now, or -1 on failure. Only for the PyroWave worker. */
+int rl_convert_prime(struct rl_convert *c);
 /* 0 when the GPU hangs: then what it was given must stay as it is. */
 int rl_convert_wait_inputs(struct rl_convert *c);
 int rl_convert_close(struct rl_convert *c);

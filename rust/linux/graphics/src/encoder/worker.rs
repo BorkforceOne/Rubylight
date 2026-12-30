@@ -106,6 +106,9 @@ impl Worker {
         let shared = Arc::new(shared);
         let state = shared.clone();
         let amd = active.lease.clone();
+        if let Some(lease) = &amd {
+            super::amd::track(lease);
+        }
         let thread = std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
@@ -166,7 +169,7 @@ impl Worker {
                         }
                         let result = encoding.run(job, lost, &state, &mut finished);
                         if let Some(record) = &state.recording {
-                            record.finished(result.is_err() && state.card.stopped());
+                            record.finished(result.is_err() && state.card.stopped() && !state.card.stale());
                         }
                         result
                     });
@@ -255,6 +258,9 @@ impl Worker {
     }
     pub fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
         self.shared.native_loss()
+    }
+    pub fn card(&self) -> native::Card {
+        self.shared.card
     }
     pub fn amd(&self) -> Option<&super::amd::Lease> {
         self.amd.as_deref()
@@ -393,9 +399,14 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
 }
 impl Shared {
     fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
-        self.card
-            .stopped()
-            .then_some(crate::device_loss::DeviceLost(libc::EIO))
+        use crate::device_loss::DeviceLost;
+        self.card.stopped().then(|| {
+            if self.card.stale() {
+                DeviceLost::SLEEP
+            } else {
+                DeviceLost(libc::EIO)
+            }
+        })
     }
     fn new(whole_frames: bool) -> Result<Self> {
         Ok(Self {

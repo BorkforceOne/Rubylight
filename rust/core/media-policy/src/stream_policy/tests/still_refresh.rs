@@ -243,3 +243,28 @@ fn a_keyframe_of_a_still_picture_is_sharpened_again() {
     still.changed(keyframe);
     assert!(still.due() - keyframe < MS * 17);
 }
+
+#[test]
+fn live_constant_frame_rate_returns_to_idle_without_a_new_picture() {
+    let stream = at_rate(60_000);
+    let mut now = Instant::now();
+    let mut still = StillRefresh::new(now, &stream, "", true);
+    still.changed(now);
+    let count = |still: &mut StillRefresh, end| {
+        let mut frames = 0;
+        while still.due() < end {
+            still.resent(still.due());
+            frames += 1;
+        }
+        frames
+    };
+    now += MS * 8000;
+    count(&mut still, now);
+    assert_eq!(count(&mut still, now + MS * 1000), 2);
+    now += MS * 1000;
+    still.retarget(now, &stream, "-1", true);
+    assert!((119..=120).contains(&count(&mut still, now + MS * 2000)));
+    now += MS * 2000;
+    still.retarget(now, &stream, "", true);
+    assert_eq!(count(&mut still, now + MS * 1000), 2);
+}

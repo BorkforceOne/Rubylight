@@ -200,3 +200,12 @@ fn steam_stick_touch_accepts_only_whole_percentages_through_thirty() {
         assert_eq!(config.steam_stick_touch_threshold(), valid.unwrap_or(10));
     }
 }
+
+#[test]
+fn playnite_fullscreen_accepts_automatic_and_saved_booleans() {
+    for value in ["auto", "true", "false", "invalid"] {
+        let config =
+            Config::parse(&format!("playnite_fullscreen_entry_enabled = {value}")).unwrap();
+        assert_eq!(config.validate_catalog_values().is_ok(), value != "invalid");
+    }
+}

@@ -2,6 +2,7 @@
 use super::{
     Key, Record,
     ei::Ei,
+    reconnect::Link,
     typing::{LEVEL_KEYS, Text},
     uinput::{
         Axis, Description, Device, EV_ABS, EV_KEY, EV_REL, Emit, LED_CAPSL, Report, SYN, available,
@@ -34,8 +35,8 @@ enum Backend {
         /// games that read relative motion must not see it.
         tablet: Device,
     },
-    Wayland(Virtual),
-    Gamescope(Box<Mutex<Ei>>),
+    Wayland(Box<Link<Virtual>>),
+    Gamescope(Box<Link<Ei>>),
 }
 pub(super) struct Devices {
     backend: Backend,
@@ -58,7 +59,11 @@ pub(super) fn acquire(game: Option<&Session>) -> Result<Lease> {
         return Ok(Lease(devices));
     }
     let backend = match game {
-        Some(game) => Backend::Gamescope(Box::new(Mutex::new(Ei::connect(game)?))),
+        Some(game) => Backend::Gamescope(Box::new(Link::new(
+            Ei::connect(game)?,
+            Ei::game_mode,
+            Ei::game_mode_ended,
+        ))),
         None => desktop_devices()?,
     };
     let devices = Arc::new(Devices::new(backend));
@@ -74,7 +79,13 @@ fn desktop_devices() -> Result<Backend> {
     );
     if game_mode::active() {
         match Ei::game_mode() {
-            Ok(ei) => return Ok(Backend::Gamescope(Box::new(Mutex::new(ei)))),
+            Ok(ei) => {
+                return Ok(Backend::Gamescope(Box::new(Link::new(
+                    ei,
+                    Ei::game_mode,
+                    Ei::game_mode_ended,
+                ))));
+            }
             Err(error) => tracing::warn!(
                 "Gamescope takes no input directly, so the mouse can't jump to a position: {error:#}"
             ),
@@ -91,7 +102,11 @@ fn desktop_devices() -> Result<Backend> {
                     reason = %format!("{uinput:#}"),
                     "input goes to the compositor's virtual devices"
                 );
-                Ok(Backend::Wayland(wayland))
+                Ok(Backend::Wayland(Box::new(Link::new(
+                    wayland,
+                    Virtual::open,
+                    Virtual::disconnected,
+                ))))
             }
             Err(wayland) => {
                 tracing::debug!(%wayland, "no virtual input through the compositor");
@@ -284,11 +299,8 @@ impl Devices {
                 }
                 Ok(())
             }
-            Backend::Wayland(wayland) => wayland.keys(events),
-            Backend::Gamescope(ei) => ei
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .keys(events),
+            Backend::Wayland(wayland) => wayland.send(|w| w.keys(events)),
+            Backend::Gamescope(ei) => ei.send(|e| e.keys(events)),
         }
     }
     /// Types the character that `unit` completes.
@@ -303,7 +315,7 @@ impl Devices {
         };
         text.follow(keyboard);
         if let Backend::Wayland(wayland) = &self.backend {
-            text.caps = wayland.caps();
+            text.caps = wayland.send(|w| Ok(w.caps()))?;
         }
         let Some(events) = text.events(c, self.held.load(Ordering::Relaxed)) else {
             return Ok(());
@@ -346,11 +358,10 @@ impl Devices {
                     Backend::Uinput { tablet, .. } => {
                         tablet.emit(&[Emit(EV_ABS, 0, x), Emit(EV_ABS, 1, y), SYN])?;
                     }
-                    Backend::Wayland(wayland) => wayland.absolute(x as u32, y as u32)?,
-                    Backend::Gamescope(ei) => ei
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .absolute(x, y)?,
+                    Backend::Wayland(wayland) => {
+                        wayland.send(|w| w.absolute(x as u32, y as u32))?
+                    }
+                    Backend::Gamescope(ei) => ei.send(|e| e.absolute(x, y))?,
                 }
             }
             Record::Relative { x, y } => {
@@ -400,8 +411,8 @@ impl Devices {
         }
         let result = match &self.backend {
             Backend::Uinput { mouse, .. } => mouse.emit(out),
-            Backend::Wayland(wayland) => wayland.mouse(out),
-            Backend::Gamescope(ei) => ei.lock().unwrap_or_else(PoisonError::into_inner).mouse(out),
+            Backend::Wayland(wayland) => wayland.send(|w| w.mouse(out)),
+            Backend::Gamescope(ei) => ei.send(|e| e.mouse(out)),
         };
         out.clear();
         result
@@ -451,7 +462,7 @@ impl Lease {
     /// Keep a game's handshake moving even before the first key arrives.
     pub(super) fn refresh(&self) -> Result<()> {
         if let Backend::Gamescope(ei) = &self.0.backend {
-            ei.lock().unwrap_or_else(PoisonError::into_inner).update()?;
+            ei.send(Ei::update)?;
         }
         Ok(())
     }

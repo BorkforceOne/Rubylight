@@ -250,8 +250,14 @@ pub fn artwork(app: &App, assets: &Path) -> PathBuf {
     }
 }
 /// The pictures Rubylight brings: `box.png` for an app without a cover and the ones its own
-/// entries, Desktop and Steam Big Picture, start with.
-const BUILT_IN: [&str; 4] = ["box.png", "desktop.png", "desktop-alt.png", "steam.png"];
+/// entries, Desktop, Steam Big Picture and Playnite Fullscreen, start with.
+const BUILT_IN: [&str; 5] = [
+    "box.png",
+    "desktop.png",
+    "desktop-alt.png",
+    "steam.png",
+    "playnite_boxart.png",
+];
 
 /// The cover somebody chose or a launcher brought, for Nightjar's library. `None` for an app that
 /// has only a picture Rubylight brings: Nightjar draws such an app itself, while other clients
@@ -654,6 +660,7 @@ mod tests {
             "desktop-alt.png",
             "steam.png",
             "./assets/steam.png",
+            "playnite_boxart.png",
         ] {
             assert_eq!(own(brought), None, "{brought:?}");
         }

@@ -46,6 +46,7 @@ impl<'a> App<'a> {
     /// The curtain's Cancel: the start ends, the game keeps what the PC made of it.
     pub(super) fn curtain_cancel(&mut self) {
         self.overlay.curtain = None;
+        self.cancel_start();
         self.end_stream(false, None);
     }
 
@@ -161,17 +162,17 @@ impl<'a> App<'a> {
         if !self.overlay.guests.start_read(Instant::now()) {
             return;
         }
-        let client = match self.hosts.client(&uuid) {
-            Ok(client) => client,
-            Err(_) => return self.overlay.guests.read_failed(),
-        };
-        let offered = self.overlay.guests.offered();
         let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            crate::guests::read(&client, offered, |answer| {
+        let guests = &mut self.overlay.guests;
+        if !guests.reader.request(
+            guests.offered().is_none(),
+            || self.hosts.client(&uuid).ok().map(std::sync::Arc::new),
+            move |answer| {
                 send_event(&tx, Event::Guests { session_id, answer });
-            });
-        });
+            },
+        ) {
+            guests.read_failed();
+        }
     }
 
     /// Whether this stream's PC tells what it knows of the stream (`GET /stream/doctor`).
@@ -340,7 +341,7 @@ impl<'a> App<'a> {
     pub(super) fn menu_disconnect(&mut self, answer: Option<bool>) {
         let quits = self.disconnect_quits();
         match disconnect_step(quits, self.overlay.open, answer) {
-            DisconnectStep::Leave => self.end_stream(quits, None),
+            DisconnectStep::Leave => self.leave_stream(quits),
             DisconnectStep::Show { page, open_menu } => {
                 if open_menu {
                     self.open_menu();
@@ -356,6 +357,12 @@ impl<'a> App<'a> {
             self.close_menu();
         }
         self.dirty = true;
+    }
+
+    /// A player who leaves immediately still had a successful start.
+    pub(super) fn leave_stream(&mut self, quit: bool) {
+        self.cancel_start();
+        self.end_stream(quit, None);
     }
 
     /// Ends the stream; `quit` also closes the game. `message` explains why, if it wasn't asked.
@@ -379,6 +386,7 @@ impl<'a> App<'a> {
         self.guide_check_until = None;
         self.close_menu();
         self.sync_stream_input_mode();
+        self.overlay.guests = Default::default();
         self.overlay.sample = None;
         self.overlay.poor = false;
         self.pads.stream_ended(self.sdl);
@@ -723,7 +731,7 @@ impl<'a> App<'a> {
         match exit {
             HostExit::End => self.session_action(ActionId::End),
             HostExit::CloseGame => self.session_action(ActionId::CloseGame),
-            HostExit::QuitApp => self.end_stream(true, None),
+            HostExit::QuitApp => self.leave_stream(true),
         }
     }
 
@@ -882,7 +890,7 @@ impl<'a> App<'a> {
             }
             send_event(&tx, Event::RefreshHost { uuid });
         });
-        self.end_stream(false, None);
+        self.leave_stream(false);
     }
 
     /// A control message to the PC, with a line on screen when it could not go.

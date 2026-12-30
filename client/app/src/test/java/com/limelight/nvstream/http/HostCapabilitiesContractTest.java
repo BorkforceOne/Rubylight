@@ -41,6 +41,7 @@ public class HostCapabilitiesContractTest {
             case SERVER_COMMANDS: return "server_commands";
             case APP_UUIDS: return "app_uuids";
             case LAUNCH_BY_UUID: return "launch_by_uuid";
+            case GUEST_LAUNCH: return "guest_launch";
             case VIRTUAL_DISPLAY: return "virtual_display";
             case VIRTUAL_DISPLAY_HDR: return "virtual_display_hdr";
             case HOST_DISPLAY_MODES: return "host_display_modes";
@@ -125,6 +126,7 @@ public class HostCapabilitiesContractTest {
             case WORKSTATION_AGENT: return "workstation_agent";
             case GAME_UPDATES: return "game_updates";
             case SCREEN_CHANGE: return "screen_change";
+            case GUESTS_CHANGED: return "guests_changed";
             default: return null;
         }
     }

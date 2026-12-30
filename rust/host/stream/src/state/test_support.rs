@@ -138,6 +138,23 @@ impl Fixture {
             warnings: Default::default(),
         }
     }
+    /// A guest stream with no keyboard grant, even for an all-permissions pairing.
+    pub fn guest_stream(&self, client: Client) -> Arc<Session> {
+        let mut launch = self.launch(client, Role::Stream);
+        launch.options.insert(
+            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+            "1".into(),
+        );
+        let guest = Session::new(launch, Negotiated::default());
+        self.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(guest.launch.id.clone(), guest.clone());
+        guest
+    }
+
     /// A stand-in stream without a worker. Nothing takes it off the host's list when it is
     /// stopped, so End session and Close game wait only briefly for it, and from then on for every
     /// stream of this host.

@@ -152,10 +152,10 @@ async fn monitor_switch_applies_override_updates_followers_and_enforces_guardrai
         .unwrap()
         .insert(owner.launch.id.clone(), Arc::downgrade(&ready));
 
-    // Guest cannot switch monitors (409 not_session_owner), even with Launch + Keyboard.
+    // Guest cannot switch monitors, even with Launch + Keyboard: the guest's grant has neither.
     switch_display(&s, &guest_conn, r#"{"name":"\\\\.\\DISPLAY2"}"#)
         .await
-        .assert_error(409, "not_session_owner");
+        .assert_error(403, "permission_required");
 
     // Unknown display fails with 404 not_found.
     switch_display(&s, &s.connection, r#"{"name":"\\\\.\\DISPLAY9"}"#)

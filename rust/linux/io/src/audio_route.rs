@@ -111,6 +111,7 @@ fn restore(directory: &Path, file: &str, source: bool) -> Result<()> {
 
 struct Active {
     directory: PathBuf,
+    keep_default: bool,
     sink: String,
     virtual_sink: bool,
     capture_only: bool,
@@ -119,7 +120,7 @@ struct Active {
     /// The host's own sink, gone when this drops.
     own: Option<(Arc<Connection>, VirtualSink, usize)>,
     users: usize,
-    /// Channels each live stream asked for; the sink has the most of them.
+    /// Requested layouts for recovery. Never replace a live shared sink to change layout.
     channels: BTreeMap<u64, usize>,
 }
 impl Active {
@@ -283,7 +284,7 @@ impl Route {
         if let Some(sink) = &self.private {
             return sink.warning(self.host_audio);
         }
-        (!host_audio && !self.capture_only && !self.virtual_sink).then_some(
+        (!host_audio && (!self.capture_only || self.host_audio) && !self.virtual_sink).then_some(
             "The selected output is not a virtual device, so game audio also plays on this PC.",
         )
     }
@@ -310,7 +311,7 @@ impl Route {
             sink: active.sink.clone(),
             private: None,
             directory: directory.into(),
-            keep_default: config.boolean("keep_sink_default", true),
+            keep_default: active.keep_default,
             capture_only: active.capture_only,
             virtual_sink: active.virtual_sink,
             host_audio: active.host_audio,
@@ -319,16 +320,20 @@ impl Route {
         };
         let id = NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(active) = slot.as_mut() {
+            // The desktop has one playback route. A second listener follows it,
+            // even if its own PC speaker preference differs. An explicitly
+            // isolated source may only be shared by listeners of that source.
+            let isolated = capture_only && !requested.is_empty();
+            let active_isolated = active.capture_only && !active.requested_sink.is_empty();
             ensure!(
                 active.directory == directory
-                    && active.capture_only == capture_only
-                    && active.requested_sink == requested
-                    && active.host_audio == host_audio,
+                    && ((!isolated && !active_isolated)
+                        || (isolated && active_isolated && active.requested_sink == requested)),
                 "another active session uses a different audio route"
             );
             // Before the game starts, or it plays on the PC until the stream asks for its sound.
             let gone = !matches!(&active.own, Some((_, sink, _)) if sink.alive());
-            if gone && !capture_only && active.sink == SPEAKERS {
+            if gone && !active.capture_only && active.sink == SPEAKERS {
                 let wanted = active.channels.values().copied().max().unwrap_or(channels);
                 active.renew(wanted)?;
             }
@@ -352,6 +357,7 @@ impl Route {
                 .context("no audio output is available")?;
             let virtual_sink = available.iter().any(|e| e.id == sink && e.virtual_sink);
             let active = slot.insert(Active {
+                keep_default: config.boolean("keep_sink_default", true),
                 directory: directory.into(),
                 sink,
                 virtual_sink,
@@ -398,6 +404,7 @@ impl Route {
             return Err(error);
         }
         let active = slot.insert(Active {
+            keep_default: config.boolean("keep_sink_default", true),
             directory: directory.into(),
             sink,
             virtual_sink,
@@ -456,8 +463,8 @@ impl Route {
         ensure!(present, "the streaming audio device {} is gone", self.sink);
         Ok(self.sink.clone())
     }
-    /// Gives the host's sink room for `channels` and returns the channels it now has: more when
-    /// another stream on it needs them.
+    /// A sole stream can change layout. While sharing, Loopback maps the
+    /// live mix into each stream's channels without dropping another capture.
     pub fn set_channels(&self, channels: usize) -> Result<usize> {
         if let Some(sink) = &self.private {
             return Ok(sink.channels());
@@ -474,6 +481,12 @@ impl Route {
                 .iter()
                 .find(|node| node.name == active.sink)
                 .map_or(channels, |node| node.positions().len()));
+        }
+        if active.users > 1
+            && let Some((_, sink, current)) = &active.own
+            && sink.alive()
+        {
+            return Ok(*current);
         }
         active.renew(wanted)?;
         Ok(wanted)

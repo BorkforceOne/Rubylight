@@ -155,11 +155,29 @@ pub fn permission_required(name: &str) -> Failure {
     )
 }
 
+pub(crate) const GUEST_SESSION: &str = "_guest_session";
+
+fn guest_refusal(client: &Client, code: ErrorCode) -> Option<Failure> {
+    client
+        .extra
+        .get(GUEST_SESSION)
+        .is_some_and(|v| v == true)
+        .then(|| {
+            let message = "This action is unavailable while you play as a guest.";
+            Failure::new(code, message).explained(message, None)
+        })
+}
+
+pub fn permission_required_for(client: &Client, name: &str) -> Failure {
+    guest_refusal(client, ErrorCode::PermissionRequired)
+        .unwrap_or_else(|| permission_required(name))
+}
+
 pub fn require(client: &Client, bits: u32, name: &str) -> Result<(), Failure> {
     client
         .allows(bits)
         .then_some(())
-        .ok_or_else(|| permission_required(name))
+        .ok_or_else(|| permission_required_for(client, name))
 }
 
 /// View streams or Launch apps: what seeing and leaving a session needs.
@@ -169,6 +187,9 @@ pub fn require_view_or_launch(client: &Client) -> Result<(), Failure> {
 
 pub fn require_host_control(client: &Client) -> Result<(), Failure> {
     native::host_control(client).then_some(()).ok_or_else(|| {
+        if let Some(refused) = guest_refusal(client, ErrorCode::HostControlRequired) {
+            return refused;
+        }
         Failure::new(
             ErrorCode::HostControlRequired,
             "Turn on Host control for this device in the Rubylight console.",
@@ -237,6 +258,38 @@ pub fn session_action_at(
     }
     let device = client.uuid.as_str();
     let disconnect = matches!(action, Action::Disconnect);
+    if h.device_guests.guest_id(h, device).is_some() {
+        if !disconnect {
+            return Err(Refusal::NotOwner.into());
+        }
+        let stream = target.as_ref().and_then(QuitTarget::stream_id);
+        let mut sessions = h.sessions.lock().unwrap();
+        let mut stopped = false;
+        for session in sessions.active.values() {
+            if !session.stopping()
+                && session.launch.client.uuid == device
+                && stream.map_or_else(
+                    || session.launch.guest().is_some(),
+                    |id| id == session.launch.id,
+                )
+            {
+                session.stop();
+                stopped = true;
+            }
+        }
+        // A named menu action must not cancel a newer reconnect. An API
+        // disconnect without a stream id also withdraws this screen's pending join.
+        let canceled: Vec<_> = sessions
+            .pending
+            .extract_if(.., |_, launch| {
+                stream.is_none() && launch.client.uuid == device && launch.guest().is_some()
+            })
+            .collect();
+        drop(sessions);
+        return (stopped || !canceled.is_empty())
+            .then_some(())
+            .ok_or_else(|| Refusal::NoSession.into());
+    }
     // End returns the PC's display to normal. Like Disconnect, it must
     // leave a background game open. Only an explicit Quit may close it.
     let keep_game = !matches!(action, Action::CloseGame);

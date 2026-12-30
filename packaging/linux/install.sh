@@ -88,7 +88,7 @@ main() {
 		else
 			$root rpm-ostree install --idempotent "$folder/$package"
 		fi
-		printf '\nRubylight %s is installed. Restart the PC, then open it from the applications menu.\n' "${tag#v}"
+		printf '\nRubylight %s is installed. Restart the PC and open Rubylight from the applications menu. If Steam starts in Game Mode, switch to Desktop Mode first.\n' "${tag#v}"
 		exit 0
 		;;
 	esac
@@ -102,8 +102,11 @@ main() {
 		systemctl --user restart rubylight.service
 		printf '\nRubylight %s is installed and running.\n' "${tag#v}"
 	elif [ "$(id -u)" != 0 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-		printf '\nRubylight %s is installed. Its console opens in your browser: https://localhost:47990\n' "${tag#v}"
+		printf '\nRubylight %s is installed. Opening the console in your browser.\n' "${tag#v}"
 		$start
+		if $new; then
+			printf 'On this PC, open https://localhost:47990 and set a password. Choose Devices → Pair a device, then open Desktop on your client.\n'
+		fi
 	else
 		printf '\nRubylight %s is installed. Open it from the applications menu.\n' "${tag#v}"
 	fi
