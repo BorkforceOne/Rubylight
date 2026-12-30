@@ -882,6 +882,10 @@ fn nvenc_high_refresh_folds_into_nvenc_twopass_without_shadowing_explicit_choice
         ("nvenc_high_refresh=true", Some("below_120")),
         ("nvenc_high_refresh=false", None),
         (
+            "nvenc_high_refresh=true\nstream_preset=Lowest Latency",
+            None,
+        ),
+        (
             "nvenc_high_refresh=true\nnvenc_twopass=full_res",
             Some("full_res"),
         ),

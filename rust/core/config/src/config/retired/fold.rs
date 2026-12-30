@@ -618,6 +618,7 @@ fn is_lowest_latency_preset(preset: Option<&str>) -> bool {
         let trimmed = unquote(value.trim()).trim();
         trimmed.eq_ignore_ascii_case("lowest_latency")
             || trimmed.eq_ignore_ascii_case("lowest-latency")
+            || trimmed.eq_ignore_ascii_case("lowest latency")
     })
 }
 
