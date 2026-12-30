@@ -97,8 +97,7 @@ pub struct Prepared {
     /// The scale the display showed once the stream set up, when the device keeps the scale
     /// the user picks (`remember_display_mode` and no configured scale).
     scale_baseline: Option<u32>,
-    /// How the stream's own display follows a stream that turns, when
-    /// `dd_rotation_option` is auto.
+    /// How the stream's own display follows a stream that turns, if it does.
     follow: Option<Follow>,
     /// Both screens of a foldable, when its own virtual display lists both sizes.
     screens: Option<[(u32, u32); 2]>,

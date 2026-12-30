@@ -1,0 +1,1 @@
+- **No black bars after turning a tablet to landscape.** When a stream started with the device held upright, its virtual display now takes the wide shape as soon as the device is turned. To get an upright desktop while the stream runs as well, choose **Match device** under **Settings → Picture → Streamed display → Display rotation**.

@@ -19,7 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 mod admission;
-pub(super) use admission::admitted;
+pub(super) use admission::{admitted, free_size};
 pub use admission::{launch_offers_screens, offered_screens};
 
 /// How often the display's lease is renewed while a change waits. The driver takes a display

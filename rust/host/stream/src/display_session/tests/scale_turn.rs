@@ -428,6 +428,73 @@ fn a_virtual_display_changes_shape_when_its_stream_turns() -> Result<()> {
 }
 
 #[test]
+fn a_virtual_display_leaves_portrait_with_its_stream_and_stays_in_landscape() -> Result<()> {
+    let unread = || -> Result<(u16, (u32, u32))> { panic!("a virtual display is not read") };
+    let display = |size| FakeLease {
+        size,
+        ..Default::default()
+    };
+    // Connected upright, then turned to landscape: the display takes that shape.
+    let mut lease = display(Some((1600, 2560)));
+    assert_eq!(
+        follow_turn(&mut lease, Follow::VirtualToLandscape, (2560, 1600), unread)?,
+        Some((2560, 1600))
+    );
+    assert_eq!(lease.reshaped.get(), Some((2560, 1600)));
+    assert!(lease.calls.is_empty(), "a virtual display is never turned");
+    for (size, to, why) in [
+        (Some((2560, 1600)), (1600, 2560), "turned upright"),
+        (Some((2560, 1600)), (2560, 1600), "back in landscape"),
+        (Some((1600, 2560)), (1200, 1920), "smaller, still upright"),
+        (Some((1600, 2560)), (1600, 1600), "square"),
+        (None, (2560, 1600), "shared by now, or at another size"),
+    ] {
+        let mut lease = display(size);
+        assert_eq!(
+            follow_turn(&mut lease, Follow::VirtualToLandscape, to, unread)?,
+            None,
+            "{why}"
+        );
+        assert_eq!(lease.reshaped.get(), None, "{why}");
+    }
+    let mut lease = FakeLease {
+        size: Some((1600, 2560)),
+        refuse_shape: true,
+        ..Default::default()
+    };
+    assert!(follow_turn(&mut lease, Follow::VirtualToLandscape, (2560, 1600), unread).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_a_virtual_display_of_the_devices_own_size_follows_without_the_option() {
+    let plan = |option, virtual_mode, free: bool| {
+        let config = rotation_config(option, "90");
+        plan_follow(config.dd_rotation_option(), true, virtual_mode, || free)
+    };
+    assert_eq!(
+        plan("disabled", true, true),
+        Some(Follow::VirtualToLandscape)
+    );
+    // A fixed size, a shared display and a monitor stay as they are.
+    assert_eq!(plan("disabled", true, false), None);
+    assert_eq!(plan("disabled", false, true), None);
+    for free in [true, false] {
+        assert_eq!(plan("auto", true, free), Some(Follow::Virtual));
+        assert_eq!(plan("auto", false, free), Some(Follow::Physical));
+        assert_eq!(plan("manual", true, free), None);
+        assert_eq!(plan("manual", false, free), None);
+    }
+    // Joined, retained or kept as it is: nothing follows.
+    for option in ["disabled", "auto", "manual"] {
+        let config = rotation_config(option, "90");
+        let planned =
+            |virtual_mode| plan_follow(config.dd_rotation_option(), false, virtual_mode, || true);
+        assert_eq!((planned(true), planned(false)), (None, None), "{option}");
+    }
+}
+
+#[test]
 fn a_physical_display_turns_with_its_stream_and_back() -> Result<()> {
     // Upright landscape; the phone turned to portrait.
     let reads = std::cell::RefCell::new(vec![(90, (1440, 2560)), (0, (2560, 1440))]);
