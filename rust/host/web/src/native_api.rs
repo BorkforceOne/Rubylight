@@ -201,7 +201,6 @@ pub fn router() -> Router<Shared> {
         )
         .route(&path("/wake"), get(wake::read))
         .route(&path("/stream/doctor"), get(doctor::read))
-        .route(&path("/stream/measurement"), get(measurement))
         .route(&path("/stream/doctor/apply"), post(doctor::apply))
         .route(&path("/dvr"), get(dvr::status))
         .route(&path("/dvr/clip"), post(dvr::clip))
@@ -308,16 +307,6 @@ pub fn router() -> Router<Shared> {
         .route(&path("/"), any(unknown))
         .route(&path("/{*rest}"), any(unknown))
 }
-async fn measurement(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
-    let client = caller(&h, &c)?;
-    require_view_or_launch(&client)?;
-    let facts = tokio::task::spawn_blocking(move || h.pc_facts(&client))
-        .await
-        .map_err(|e| Failure::internal("read encoder timings", e))?
-        .map_err(|e| Failure::internal("read encoder timings", e))?;
-    Ok(json(StatusCode::OK, &facts))
-}
-
 async fn unknown() -> ApiFailure {
     Failure::new(
         ErrorCode::NotFound,
@@ -590,7 +579,6 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
         // Stream Doctor 2.0, for a device that may see its stream.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
-        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MEASUREMENT))
         // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
@@ -670,39 +658,6 @@ mod tests {
     use axum::body::Body;
     use std::io::Cursor;
     use tokio_util::io::ReaderStream;
-
-    #[tokio::test]
-    async fn measurement_is_paired_permission_gated_and_no_store() {
-        use butterpollo_stream::state::test_support::Fixture;
-        for (perm, allowed) in [(LIST, false), (VIEW, true), (LAUNCH, true)] {
-            let f = Fixture::new();
-            let client = f.client(perm);
-            let caps = build_capabilities(&f.host, &client).await;
-            assert_eq!(
-                caps.features.iter().any(|v| v == feature::MEASUREMENT),
-                allowed
-            );
-            assert!(
-                measurement(State(f.host.clone()), Extension(f.connection(false)))
-                    .await
-                    .is_err()
-            );
-            let response = measurement(State(f.host.clone()), Extension(f.connection(true)))
-                .await
-                .into_response();
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-            if allowed {
-                assert_eq!(response.status(), StatusCode::OK);
-                let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
-                assert_eq!(
-                    bytes,
-                    serde_json::to_vec(&f.host.pc_facts(&client).unwrap()).unwrap()
-                );
-            } else {
-                assert_eq!(response.status(), StatusCode::FORBIDDEN);
-            }
-        }
-    }
 
     const LIMIT: usize = 64 * 1024;
 
