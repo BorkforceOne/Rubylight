@@ -53,7 +53,14 @@ pub(crate) fn software(config: &Config) -> bool {
 
 /// The optional probe owns its lease in the parent, including cancellation
 /// and reaping of the child. The child has a separate address space.
-pub fn child_check(config: &Config) -> Result<Option<impl Drop>> {
+pub struct ChildCheck(amd::Lease);
+pub use amd::CheckBusy;
+impl ChildCheck {
+    pub fn pause(&self) {
+        self.0.pause();
+    }
+}
+pub fn child_check(config: &Config) -> Result<Option<ChildCheck>> {
     let amd = !software(config)
         && crate::capture::stream_gpu_vendor(config)
             .is_some_and(butterpollo_media_policy::encoder_gpu::is_amd);
@@ -61,7 +68,7 @@ pub fn child_check(config: &Config) -> Result<Option<impl Drop>> {
         return Ok(None);
     }
     let node = crate::capture::stream_node(config)?;
-    amd::enter("amf", node.to_str(), true)
+    Ok(amd::enter("amf", node.to_str(), true)?.map(ChildCheck))
 }
 
 /// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.

@@ -294,8 +294,6 @@ pub(crate) fn probe_packed(
     if let Some(reason) = encoder_stop_reason(config) {
         anyhow::bail!(reason);
     }
-    #[cfg(target_os = "linux")]
-    let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
 }
 
@@ -308,8 +306,6 @@ pub fn check_graphics(
     if let Some(reason) = encoder_stop_reason(config) {
         anyhow::bail!(reason);
     }
-    #[cfg(target_os = "linux")]
-    let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
 }
 

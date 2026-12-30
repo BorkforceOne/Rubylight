@@ -69,6 +69,15 @@ pub(super) struct Active<T> {
     pub lease: Option<Arc<Lease>>,
 }
 
+#[derive(Debug)]
+pub struct CheckBusy;
+impl std::fmt::Display for CheckBusy {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("the AMD encoder check yielded to another session")
+    }
+}
+impl std::error::Error for CheckBusy {}
+
 impl Gate {
     fn enter(self: &Arc<Self>, check: bool, limit: Duration) -> Result<Lease> {
         let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
@@ -76,7 +85,7 @@ impl Gate {
         if check {
             ensure!(
                 !users.checking && users.waiting == 0 && users.streaming == 0,
-                "the AMD encoder check yielded to another session"
+                CheckBusy
             );
             users.checking = true;
         } else {
@@ -212,7 +221,10 @@ mod tests {
                 let _stream = gate.enter(false, Duration::from_secs(2)).unwrap();
                 log.lock().unwrap().push("stream");
                 let _second = gate.enter(false, Duration::ZERO).unwrap();
-                assert!(gate.enter(true, Duration::ZERO).is_err());
+                assert!(
+                    gate.enter(true, Duration::ZERO)
+                        .is_err_and(|e| e.is::<CheckBusy>())
+                );
             });
             assert_eq!(
                 log.into_inner().unwrap(),

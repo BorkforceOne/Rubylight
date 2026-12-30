@@ -21,6 +21,9 @@ use std::{
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 const PIPE_PREFIX: &str = r"\\.\pipe\Butterpollo.CodecProbe.";
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// A packed probe takes about 0.4 s per mode; a hardware encoder call over 2 s
@@ -370,6 +373,12 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     if stop() {
         return Err(Interrupted.into());
     }
+    #[cfg(target_os = "linux")]
+    let lease = if request.packed.is_some() || request.check.is_some() {
+        crate::encoder::child_check(&request.selection()).map_err(linux::admission)?
+    } else {
+        None
+    };
     // The pipe admits only the signed-in user, so it fails before sign-in.
     let (pipe, name) = launcher
         .pipe_server(PIPE_PREFIX)
@@ -386,6 +395,23 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
             ],
         )
         .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
+    let result = exchange(request, stop, &*worker, &*pipe);
+    #[cfg(target_os = "linux")]
+    if let Some(lease) = lease
+        && let Err(error) = &result
+    {
+        linux::finish(lease, worker, error);
+    }
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange(
+    request: &Request,
+    stop: &dyn Fn() -> bool,
+    worker: &dyn UserChild,
+    pipe: &dyn crate::user_helper::HelperPipe,
+) -> Result<Reply> {
     let pid = worker.pid();
     let deadline = Instant::now() + TIMEOUT;
     let check = |requested: Option<Instant>| -> Result<()> {
@@ -403,13 +429,13 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
         check(None)?;
     }
     pipe.send_json(request)
-        .map_err(|error| ended(&*worker, error))?;
+        .map_err(|error| ended(worker, error))?;
     let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
         match pipe.receive_json::<Reply>() {
             Ok(Some(reply)) => break reply,
             Ok(None) => check(requested)?,
-            Err(error) => return Err(ended(&*worker, error)),
+            Err(error) => return Err(ended(worker, error)),
         }
     };
     // Record a fatal reply before acknowledging it, even if the worker
