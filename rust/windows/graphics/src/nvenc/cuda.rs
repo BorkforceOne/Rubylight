@@ -292,8 +292,8 @@ impl Drop for Context {
 /// this lock only enqueues D3D11 work or waits on the GPU, never on the CUDA context or encoder.
 /// NGX likewise takes its own lock before this one and runs outside our holds. The one wait that
 /// is not measured is CUDA itself: whether a real driver's map or unmap blocks on GPU work while
-/// this lock is held is unknown without NVIDIA hardware. A synchronous copy on the default stream
-/// can wait for the GPU, so the lock is released around that copy and taken again for unmap.
+/// this lock is held. A synchronous copy on the default stream can wait for the GPU, so the lock is
+/// released around that copy and taken again for unmap.
 enum TextureLock {
     Direct3d(ID3D11Multithread),
     #[cfg(test)]
