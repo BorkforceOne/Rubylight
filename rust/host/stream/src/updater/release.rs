@@ -125,7 +125,7 @@ pub fn client(timeout: Duration) -> Result<reqwest::Client> {
 /// The release client, with a deadline for each whole request or none (`None`, for the
 /// installer download, which [`idle`] limits instead).
 pub(super) fn client_with(timeout: Option<Duration>) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::outbound::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15));
     if let Some(timeout) = timeout {

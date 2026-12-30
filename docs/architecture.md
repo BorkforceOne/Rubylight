@@ -70,7 +70,9 @@ streams, removes their controllers and stops their input; a locked screen does n
 
 A virtual stream can cover the other screens with black AppKit panels. The helper owns every
 window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
-Captured physical displays are refused. No brightness, power or display preference is written.
+The host counts all physical displays, including captured and mirrored screens, but covers only
+active, independent screens outside the stream. A click dismisses the curtain. A monitor change
+or helper exit resets coverage and triggers a retry. The curtain leaves display preferences alone.
 
 The shared clipboard protocol enforces the paired device permissions and transfer limits.
 Before reading a pasteboard payload the Mac checks every item for private markers and checks
@@ -280,6 +282,8 @@ Full-resolution chroma gives each pixel its own colour samples. Use [Nightjar](h
 ## Session, audio and input
 
 Pairing, app discovery and launch requests enter through the [Moonlight HTTP endpoints](../rust/host/stream/src/nvhttp.rs). An authorized launch lets the [RTSP server](../rust/host/stream/src/rtsp_server.rs) negotiate stream settings; the [stream host](../rust/host/stream/src/stream.rs) then manages display preparation, capture, encoding and media workers. The browser console has a separate [administration API](api.md). Paired clients that want more than Moonlight offers use the [native API](native-api.md) on the same HTTPS port: library, session state, and, with the device's host control permission, session actions and the graphics driver's settings (Radeon or NVIDIA).
+
+The host retries failed standard profiles after 5, 10 and 20 seconds while idle. If no standard codec works, retries continue at up to one minute apart. When only HEVC Main10 works, DESCRIBE carries `a=x-rl-hevc-main10:1` instead of the legacy HEVC offer. Nightjar also requires Main10 in ServerCodecModeSupport and in its decoder offer.
 
 The host keeps an explicit session state (idle, preparing, launching, streaming, suspended, stopping) that records what the stock Moonlight flows already do. Disconnect, End session and Close game are transitions between those states. Radeon or NVIDIA driver settings a client writes are journaled on disk and restored when the session ends, so a crash cannot leave them changed. [Session actions](configuration.md#session-actions) and [Radeon settings](configuration.md#radeon-settings-with-restore) describe the behaviour.
 

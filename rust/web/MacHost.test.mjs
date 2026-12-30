@@ -124,6 +124,7 @@ test('Mac settings offer picture, sound, input and controllers, but no controlle
   for (const key of ['updates', 'update_check_interval', 'sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
     'clipboard_image', 'clipboard_image_max_mb', 'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
   assert.deepEqual(schema.settings.find(({ key }) => key === 'audio_capture_mode').control.options.map(({ value }) => value), ['system', 'game']);
+  assert.ok(keys.has('privacy_curtain_required'));
   assert.deepEqual(schema.settings.find(({ key }) => key === 'privacy_curtain_mode').control.options.map(({ value }) => value), ['off', 'blank']);
   // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
   assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);

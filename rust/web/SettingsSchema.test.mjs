@@ -1327,7 +1327,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 290);
+  assert.equal(parts.length, 291);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {
@@ -1378,6 +1378,7 @@ test('stream-scoped Steam Big Picture and physical monitor privacy curtain defau
   assert.deepEqual([sbp.category, sbp.group], ['library', 'App behavior']);
 
   const curtain = shipped.get('privacy_curtain_mode');
+  assert.equal(shipped.get("privacy_curtain_required").default, false);
   assert.ok(curtain);
   assert.equal(curtain.default, 'off');
   assert.deepEqual(curtain.control.options.map(option => option.value), ['off', 'blank', 'poster']);

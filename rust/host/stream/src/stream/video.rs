@@ -1089,7 +1089,7 @@ impl Media {
                             &config.c,
                             Some(display.output.clone()),
                             &h.directory,
-                        )
+                        ).watch(&s, config.c.privacy_curtain_required())
                     }));
                     leases.app_window = timeline.step("app window", || {
                         session.start_app_window(&config.c, &display.prepared)

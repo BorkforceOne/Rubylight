@@ -164,6 +164,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_rotation_option",
     "dd_manual_rotation",
     "privacy_curtain_mode",
+    "privacy_curtain_required",
     "privacy_curtain_image",
     "gamescope",
     "gamescope_steam_profile",
@@ -818,6 +819,10 @@ impl Config {
                 PrivacyCurtainMode::Off
             }
         }
+    }
+    /// Stop a stream that requested a curtain after three seconds without verified full coverage.
+    pub fn privacy_curtain_required(&self) -> bool {
+        self.boolean("privacy_curtain_required", false)
     }
     /// Whether paired clients may read hardware metrics during a stream (`hardware_metrics`, on unless turned off).
     pub fn hardware_metrics(&self) -> bool {

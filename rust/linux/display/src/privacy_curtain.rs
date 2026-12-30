@@ -2,7 +2,7 @@
 //! cannot exclude a window from an ordinary desktop capture.
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::PrivacyCurtainMode;
-use butterpollo_session::privacy_curtain::{MonitorRect, select_target_monitors};
+use butterpollo_session::privacy_curtain::{Coverage, MonitorRect, select_target_monitors};
 use rubylight_linux_desktop as desktop;
 use std::{
     os::{
@@ -35,20 +35,17 @@ pub struct CurtainSpec {
 
 /// Display identifiers can be connector names or stable device paths. If
 /// even one is unresolved, covering the wrong display could hide the stream.
-fn targets(captured: &str) -> Result<Vec<MonitorRect>> {
-    if captured.trim().is_empty() {
-        return Ok(Vec::new());
-    }
+fn targets(captured: &str) -> Result<(u32, Vec<MonitorRect>)> {
     let monitors = crate::display::monitors()?;
+    let total = monitors.iter().filter(|m| m.is_known_physical()).count() as u32;
     let mut names = Vec::new();
     for hint in captured.lines().map(str::trim).filter(|s| !s.is_empty()) {
         if hint == desktop::gamescope::OUTPUT && desktop::gamescope::reserved() {
             names.push(hint);
         } else {
-            let monitor = monitors
-                .iter()
-                .find(|m| m.matches(hint))
-                .context("could not identify every captured output")?;
+            let Some(monitor) = monitors.iter().find(|m| m.matches(hint)) else {
+                return Ok((total, Vec::new()));
+            };
             names.push(&monitor.display_name);
         }
     }
@@ -79,12 +76,12 @@ fn targets(captured: &str) -> Result<Vec<MonitorRect>> {
                 && b.y < a.y.saturating_add_unsigned(a.height)
         })
     });
-    Ok(selected)
+    Ok((total, selected))
 }
 
 struct Stop {
     wake: UnixStream,
-    normal: AtomicBool,
+    emergency: AtomicBool,
 }
 impl Stop {
     fn dismiss(&self) {
@@ -116,7 +113,7 @@ fn wait(display: &impl AsFd, wake: &UnixStream) -> Result<bool> {
 }
 
 pub struct CurtainHandle {
-    count: u32,
+    coverage: Coverage,
     stop: Option<Arc<Stop>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -124,7 +121,6 @@ pub struct CurtainHandle {
 impl Drop for CurtainHandle {
     fn drop(&mut self) {
         if let Some(stop) = &self.stop {
-            stop.normal.store(true, Ordering::Release);
             stop.dismiss();
         }
         if let Some(worker) = self.worker.take() {
@@ -146,13 +142,24 @@ impl Ready {
 }
 
 impl CurtainHandle {
-    pub fn monitors_covered(&self) -> u32 {
-        self.count
+    pub fn coverage(&self) -> Coverage {
+        let mut sample = self.coverage;
+        if self.needs_retry() {
+            sample.covered = 0;
+        }
+        sample
+    }
+
+    pub fn needs_retry(&self) -> bool {
+        self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     pub fn dismiss_signal(&self) -> Option<impl Fn() + Send + 'static> {
         let stop = self.stop.clone()?;
-        Some(move || stop.dismiss())
+        Some(move || {
+            stop.emergency.store(true, Ordering::Release);
+            stop.dismiss();
+        })
     }
 
     pub fn show(spec: CurtainSpec, on_emergency: impl Fn() + Send + 'static) -> Result<Self> {
@@ -160,17 +167,20 @@ impl CurtainHandle {
             spec.mode != PrivacyCurtainMode::Off,
             "privacy curtain is off"
         );
-        let targets = targets(spec.captured_output.as_deref().unwrap_or_default())?;
+        let (total, targets) = targets(spec.captured_output.as_deref().unwrap_or_default())?;
         let mut handle = Self {
-            count: targets.len() as u32,
+            coverage: Coverage {
+                covered: targets.len() as u32,
+                total,
+            },
             stop: None,
             worker: None,
         };
-        if targets.is_empty() {
-            return Ok(handle);
-        }
+        // Keep listening to output events even if only the captured display is
+        // attached. A hotplug can then raise the first cover without a polling job.
         let poster = spec.poster.filter(|image| {
-            spec.mode == PrivacyCurtainMode::Poster
+            !targets.is_empty()
+                && spec.mode == PrivacyCurtainMode::Poster
                 && image.width > 0
                 && image.height > 0
                 && image
@@ -193,7 +203,7 @@ impl CurtainHandle {
         };
         let stop = Arc::new(Stop {
             wake,
-            normal: AtomicBool::new(false),
+            emergency: AtomicBool::new(false),
         });
         handle.stop = Some(stop.clone());
         handle.worker = Some(
@@ -205,7 +215,7 @@ impl CurtainHandle {
                     if let Some(waiting) = ready.0 {
                         let _ = waiting
                             .send(ended.and_then(|_| anyhow::bail!("privacy window closed")));
-                    } else if !stop.normal.load(Ordering::Acquire) {
+                    } else if stop.emergency.load(Ordering::Acquire) {
                         on_emergency();
                     }
                 })?,

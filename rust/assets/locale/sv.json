@@ -1459,7 +1459,9 @@
       "save_clip": "Spara klipp"
     },
     "curtain_blank": "Svart",
-    "curtain_poster": "Affisch"
+    "curtain_poster": "Affisch",
+    "curtain_warning": "Ofullständig täckning. Datorns skärm kan vara synlig.",
+    "curtain_unknown": "Täckning ej bekräftad"
   },
   "support": {
     "bundle_desc": "Supportpaketet innehåller värdens loggar och diagnostik för felsökning, med adresser, användar- och enhetsnamn och speltitlar ersatta av markörer.",

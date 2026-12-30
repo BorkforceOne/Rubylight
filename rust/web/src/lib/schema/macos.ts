@@ -10,7 +10,7 @@ const offered = new Set([
   'webrtc_server', 'webrtc_port', 'webrtc_media_port',
   'port', 'address_family', 'bind_address', 'enable_discovery', 'upnp',
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',
-  'virtual_display_mode', 'privacy_curtain_mode', 'output_name', 'hevc_mode', 'av1_mode', 'max_bitrate', 'bitrate_adaptation', 'fec_percentage',
+  'virtual_display_mode', 'privacy_curtain_mode', 'privacy_curtain_required', 'output_name', 'hevc_mode', 'av1_mode', 'max_bitrate', 'bitrate_adaptation', 'fec_percentage',
   'stream_audio', 'audio_capture_mode', 'play_audio_on_pc', 'audio_night_mode',
   'keyboard', 'mouse', 'high_resolution_scrolling',
   'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord',

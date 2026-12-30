@@ -1459,7 +1459,9 @@
       "save_clip": "Klip mentése"
     },
     "curtain_blank": "Fekete",
-    "curtain_poster": "Poszter"
+    "curtain_poster": "Poszter",
+    "curtain_warning": "Hiányos takarás. A számítógép képernyője látható lehet.",
+    "curtain_unknown": "A takarás nem igazolt"
   },
   "support": {
     "bundle_desc": "A támogatási csomag a gazdagép naplóit és diagnosztikai adatait tartalmazza a hibakereséshez; a címeket, a felhasználó- és eszközneveket és a játékcímeket jelölők helyettesítik.",

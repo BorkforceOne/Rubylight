@@ -197,6 +197,18 @@ impl Item for PrivacyCurtainItem {
         let label = |path: &str, fallback: &str| {
             i18n::catalogue(locale, path).unwrap_or_else(|| fallback.to_owned())
         };
+        let mode_label = |mode, text: String| {
+            if index == mode {
+                if snap.monitors_total == 0 {
+                    return format!(
+                        "{text} · {}",
+                        label("couch_menu/curtain_unknown", "Coverage unconfirmed")
+                    );
+                }
+                return format!("{text} · {}/{}", snap.monitors_covered, snap.monitors_total);
+            }
+            text
+        };
         Control::Choice {
             index,
             options: vec![
@@ -206,11 +218,11 @@ impl Item for PrivacyCurtainItem {
                 },
                 Choice {
                     value: "blank".into(),
-                    label: label("couch_menu/curtain_blank", "Blank"),
+                    label: mode_label(1, label("couch_menu/curtain_blank", "Blank")),
                 },
                 Choice {
                     value: "poster".into(),
-                    label: label("couch_menu/curtain_poster", "Poster"),
+                    label: mode_label(2, label("couch_menu/curtain_poster", "Poster")),
                 },
             ],
         }
