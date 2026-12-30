@@ -79,14 +79,17 @@ impl Desktop {
                 let mut device = open();
                 #[cfg(not(test))]
                 let _priority = crate::os_helpers::InputPriority::enter();
+                let mut progress = queue::Progress::default();
                 while let Some((next, refresh)) = receive.next(device.next_due()) {
+                    let started = Instant::now();
                     match next {
                         Some(Work::Update(update)) => update(&mut device),
                         Some(Work::Input(batch)) => {
-                            let started = Instant::now();
                             device.follow_keyboard_layout();
                             let result = Dispatch(&mut device)
-                                .apply_if_current(&batch.events, || batch.fresh(Instant::now()));
+                                .apply_if_current(&batch.events, || {
+                                    progress.current(batch.queued, Instant::now())
+                                });
                             let injected = Instant::now();
                             measured.record(batch.queued, started, injected);
                             if let Some(errors) = result {
@@ -108,6 +111,7 @@ impl Desktop {
                         Some(false) => device.refresh(),
                         None => device.due(),
                     };
+                    progress.finished(started, Instant::now());
                     if let Err(error) = tick {
                         device.warn_delivery(error);
                     }

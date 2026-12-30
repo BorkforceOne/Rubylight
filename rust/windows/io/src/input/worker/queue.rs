@@ -10,6 +10,30 @@ use std::sync::{Condvar, Mutex};
 const MAX_AGE: Duration = Duration::from_millis(250);
 const MAX_EVENTS: usize = 1024;
 const MAX_COMMANDS: usize = 256;
+const PART: usize = 64;
+
+/// An old queue timestamp alone cannot distinguish a long paste from a hang.
+/// Check service gaps, including time spent waiting for another injector.
+#[derive(Default)]
+pub(super) struct Progress {
+    last: Option<Instant>,
+    stalled_until: Option<Instant>,
+}
+
+impl Progress {
+    pub fn finished(&mut self, started: Instant, now: Instant) {
+        if now.saturating_duration_since(started) >= MAX_AGE {
+            self.stalled_until = Some(now);
+        }
+        self.last = Some(now);
+    }
+
+    pub fn current(&self, queued: Instant, now: Instant) -> bool {
+        self.stalled_until.is_none_or(|until| queued >= until)
+            && now.saturating_duration_since(self.last.map_or(queued, |last| last.max(queued)))
+                < MAX_AGE
+    }
+}
 
 pub(super) struct Input {
     pub events: Vec<Event>,
@@ -18,22 +42,24 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub fn fresh(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.queued) < MAX_AGE
-    }
-
-    fn extend(&mut self, events: Vec<Event>) {
-        for event in events {
-            // Only neighbours can merge. Wire rules check delta overflow,
-            // wheel axis, coordinate space and contact transitions.
-            if !self
-                .events
-                .last_mut()
-                .is_some_and(|last| last.merge(&event) == Batch::Merged)
-            {
-                self.events.push(event);
+    fn merge(&mut self, event: &Event) -> bool {
+        // Skip allows independent fingers in the same gesture to interleave.
+        // Keys, button edges and contact transitions always stop this search.
+        for prior in self.events.iter_mut().rev() {
+            match prior.merge(event) {
+                Batch::Merged => return true,
+                Batch::Skip => continue,
+                Batch::Stop => break,
             }
         }
+        false
+    }
+
+    fn edges(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|e| !matches!(e, Event::Text(_)))
+            .count()
     }
 }
 
@@ -46,6 +72,8 @@ pub(super) enum Work {
 struct Pending {
     commands: VecDeque<Work>,
     events: usize,
+    updates: usize,
+    active: Option<Instant>,
     // These are periodic maintenance, not barriers between moves.
     refresh: Option<bool>,
     closed: bool,
@@ -56,32 +84,77 @@ impl Pending {
         if self.closed {
             return false;
         }
-        if let Work::Input(input) = work {
-            if let Some(Work::Input(batch)) = self.commands.back_mut() {
-                self.events -= batch.events.len();
-                batch.extend(input.events);
-                self.events += batch.events.len();
-            } else {
-                self.events += input.events.len();
-                self.commands.push_back(Work::Input(input));
+        match work {
+            Work::Input(input) => {
+                // A paste may contain many thousands of packets. Let it drain
+                // in small parts for as long as the driver is progressing.
+                if self.commands.len() > MAX_EVENTS / PART + self.updates
+                    && self
+                        .active
+                        .is_some_and(|at| input.queued.saturating_duration_since(at) >= MAX_AGE)
+                {
+                    self.reset();
+                }
+                self.append(input);
             }
-        } else {
-            self.commands.push_back(work);
+            Work::Update(_) => {
+                self.updates += 1;
+                self.commands.push_back(work);
+            }
         }
-        if self.events > MAX_EVENTS || self.commands.len() > MAX_COMMANDS {
-            // Only a flood of unmergeable edges or state changes can reach
-            // this bound. Close and let the injector release its held state.
-            self.commands.clear();
-            self.closed = true;
-            return false;
+        if self.events > MAX_EVENTS || self.updates > MAX_COMMANDS {
+            self.reset();
         }
         true
     }
 
+    fn append(&mut self, input: Input) {
+        // Keep the producer's allocation on an idle queue.
+        if input.events.len() <= PART && !matches!(self.commands.back(), Some(Work::Input(_))) {
+            self.events += input.edges();
+            self.commands.push_back(Work::Input(input));
+            return;
+        }
+        for event in input.events {
+            if let Some(Work::Input(batch)) = self.commands.back_mut() {
+                if batch.merge(&event) {
+                    continue;
+                }
+                if batch.events.len() < PART {
+                    self.events += usize::from(!matches!(event, Event::Text(_)));
+                    batch.events.push(event);
+                    continue;
+                }
+            }
+            self.events += usize::from(!matches!(event, Event::Text(_)));
+            self.commands.push_back(Work::Input(Input {
+                events: vec![event],
+                received: input.received,
+                queued: input.queued,
+            }));
+        }
+    }
+
+    fn reset(&mut self) {
+        // Keep layout and permission updates when discarding a flood of
+        // presses. A flood of the updates themselves must also remain bounded.
+        if self.updates >= MAX_COMMANDS {
+            self.commands.clear();
+            self.updates = 0;
+        } else {
+            self.commands.retain(|cmd| matches!(cmd, Work::Update(_)));
+        }
+        self.events = 0;
+        self.commands
+            .push_front(Work::Update(Box::new(Injector::release_keyboard_mouse)));
+        self.updates += 1;
+    }
+
     fn next(&mut self) -> Option<Work> {
         let work = self.commands.pop_front()?;
-        if let Work::Input(input) = &work {
-            self.events -= input.events.len();
+        match &work {
+            Work::Input(input) => self.events -= input.edges(),
+            Work::Update(_) => self.updates -= 1,
         }
         Some(work)
     }
@@ -111,9 +184,9 @@ impl Queue {
             };
             batch.events.retain(|event| {
                 let need = required_permission(event);
-                !is_keyboard_mouse(need) && !(keyboard && need == KEYBOARD_PERMISSION)
+                !(is_keyboard_mouse(need) || keyboard && need == KEYBOARD_PERMISSION)
             });
-            remaining += batch.events.len();
+            remaining += batch.edges();
             !batch.events.is_empty()
         });
         pending.events = remaining;
@@ -135,6 +208,7 @@ impl Queue {
 
     pub fn next(&self, due: Option<Instant>) -> Option<(Option<Work>, Option<bool>)> {
         let mut pending = self.pending.lock().unwrap();
+        pending.active = None;
         while !pending.closed && pending.commands.is_empty() && pending.refresh.is_none() {
             if let Some(due) = due {
                 let left = due.saturating_duration_since(Instant::now());
@@ -149,6 +223,7 @@ impl Queue {
         if pending.closed && pending.commands.is_empty() {
             return None;
         }
+        pending.active = Some(Instant::now());
         Some((pending.next(), pending.refresh.take()))
     }
 }
@@ -192,7 +267,7 @@ mod tests {
                 {
                     let done = now + Duration::from_millis(delay);
                     assert!(done - batch.received.unwrap() <= Duration::from_millis(2 * delay));
-                    assert!(batch.fresh(done));
+                    assert!(Progress::default().current(batch.queued, done));
                     for event in batch.events {
                         match event {
                             Event::Relative { x, .. } => sum += i32::from(x),
@@ -245,6 +320,89 @@ mod tests {
         assert_eq!(batch.events, [position(2), scroll(7), key, scroll(5)]);
         assert_eq!(tick, Some(false));
         assert!(matches!(queue.next(Some(now)), Some((None, None))));
-        assert!(!batch.fresh(now + MAX_AGE));
+        assert!(!Progress::default().current(batch.queued, now + MAX_AGE));
+    }
+    #[test]
+    fn long_paste_advances_in_small_parts_while_a_three_ms_driver_makes_progress() {
+        let start = Instant::now();
+        let mut pending = Pending::default();
+        let expected = "aBこんにちは🚀𝄞"
+            .chars()
+            .cycle()
+            .take(5000)
+            .collect::<String>();
+        for ch in expected.chars() {
+            assert!(pending.push(input(Event::Text(ch.to_string()), start)));
+        }
+        let mut delivered = String::new();
+        let mut progress = Progress::default();
+        let mut now = start;
+        while let Some(Work::Input(batch)) = pending.next() {
+            assert!(batch.events.len() <= 64);
+            assert!(progress.current(batch.queued, now));
+            let started = now;
+            for event in batch.events {
+                let Event::Text(text) = event else { panic!() };
+                delivered.push_str(&text);
+                now += Duration::from_millis(3);
+            }
+            progress.finished(started, now);
+        }
+        assert_eq!(now - start, Duration::from_secs(15));
+        assert_eq!(delivered, expected);
+    }
+
+    #[test]
+    fn ten_fingers_during_three_seconds_of_stall_keep_the_latest_positions() {
+        let start = Instant::now();
+        let mut queue = Pending::default();
+        for tick in 0..360 {
+            for id in 0..10 {
+                assert!(queue.push(input(
+                    Event::Touch {
+                        event: 3,
+                        id,
+                        x: tick as f32 / 360.,
+                        y: 0.,
+                        pressure: 0.,
+                        major: 0.,
+                        minor: 0.,
+                        rotation: 0,
+                    },
+                    start + Duration::from_micros(tick * 1_000_000 / 120)
+                )));
+            }
+        }
+        let Some(Work::Input(batch)) = queue.next() else {
+            panic!()
+        };
+        assert_eq!(batch.events.len(), 10);
+        for (finger, event) in batch.events.iter().enumerate() {
+            assert!(
+                matches!(event,Event::Touch{id,x,..} if *id as usize == finger && *x == 359./360.)
+            );
+        }
+        assert!(queue.next().is_none());
+    }
+
+    #[test]
+    fn overflow_releases_and_accepts_fresh_input_without_reconnect() {
+        let now = Instant::now();
+        let mut queue = Pending::default();
+        for _ in 0..=MAX_EVENTS {
+            assert!(queue.push(input(
+                Event::MouseButton {
+                    button: 1,
+                    down: true
+                },
+                now
+            )));
+        }
+        assert!(queue.push(input(Event::Relative { x: 1, y: 0 }, now)));
+        assert!(matches!(queue.next(), Some(Work::Update(_))));
+        let Some(Work::Input(batch)) = queue.next() else {
+            panic!()
+        };
+        assert_eq!(batch.events, [Event::Relative { x: 1, y: 0 }]);
     }
 }
