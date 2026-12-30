@@ -8,5 +8,6 @@ Install Rubylight on Apple silicon, macOS 13 or later
    Open Anyway. Confirm and use your Mac login password if asked. If the button is
    missing, try opening the app again. It appears for about an hour.
 4. Use the menu bar icon to open the console or review screen and input permissions.
+5. To update, open Settings → This Mac → Updates in the console.
 
 Stop if the download is damaged or macOS reports malware.
