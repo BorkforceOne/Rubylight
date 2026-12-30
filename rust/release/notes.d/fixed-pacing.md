@@ -1,0 +1,1 @@
+- **A fixed packet pacing rate counts again.** Since 8.1.6, large pictures could leave at half the rate you chose when a device had a small receive buffer, and arrive too late. Now only repair pictures are still sent more gently ([#476](https://github.com/RamazanKara/Rubylight/issues/476)).

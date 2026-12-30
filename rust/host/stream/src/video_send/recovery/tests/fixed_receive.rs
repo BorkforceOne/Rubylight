@@ -67,11 +67,11 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
             (4, true, Some(346_390), large),
             (6, true, Some(275_638), large),
             (7, false, Some(repair), large),
-            (8, false, Some(128 * 1024 + 1), large),
-            (9, false, None, large),           // Already streaming in slices.
-            (10, true, Some(160_666), large),  // Rollover in the 8.1.6 run.
+            (8, false, Some(128 * 1024 + 1), ordinary),
+            (9, false, None, ordinary), // Already streaming in slices.
+            (10, true, Some(160_666), large), // Rollover in the 8.1.6 run.
             (11, false, Some(160_666), large), // Reference repair of the same size.
-            (12, false, Some(160_666), large), // An ordinary picture can finish faster.
+            (12, false, Some(160_666), ordinary),
             (3836, true, Some(297_748), large),
             (30_001, true, Some(295 * 1024), large),
             (30_002, false, Some(55 * 1024), ordinary),
@@ -94,17 +94,13 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
                 &mut pacer,
             );
             assert_eq!(picture.bps, expected, "{kib} KiB at {limit}, frame {frame}");
-            assert_eq!(
-                picture.tail.is_some(),
-                kib == 256 && limit == 200_000 && matches!(frame, 8 | 12),
-                "{kib} KiB at {limit}, frame {frame}"
-            );
+            assert!(picture.tail.is_none(), "frame {frame} keeps one rate");
         }
     }
 }
 
 #[test]
-fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
+fn recovery_pictures_count_the_ordinary_ones_before_them() {
     const FIXED: u64 = 200_000_000;
     const CAP: u64 = 98_304_000;
     const PACKET: usize = 1408;
@@ -133,29 +129,27 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
     let start = Instant::now();
     let mut pacer = network_pacing::Pacer::new(start);
     let mut receiver = network_pacing::RecvBurst::new(256, start);
-    // Each 83-packet picture is just under 120 KiB. It fits alone, but a
-    // pair exceeds the 192 KiB allowance even when one picture is an IDR.
+    // Each 83-packet picture is just under 120 KiB. An IDR of that size fits
+    // alone, but not within 16 ms of an ordinary picture: 192 KiB are allowed.
     for (frame, ready_ms, idr, packets, expected) in [
         (1, 0, false, 83, FIXED),
-        (2, 8, false, 83, CAP),
+        (2, 8, false, 83, FIXED),
         (3, 40, false, 83, FIXED),
         (4, 48, true, 83, CAP),
         (5, 80, true, 83, FIXED),
-        (6, 88, false, 83, CAP),
+        (6, 88, false, 83, FIXED),
         (7, 120, true, 235, CAP), // The 346,390-byte IDR in #291.
         (8, 170, false, 40, FIXED),
         (9, 186, false, 40, FIXED),
-        (10, 220, false, 109, CAP),
+        (10, 220, false, 109, FIXED),
         (11, 228, true, 109, CAP),
-        (12, 270, false, 109, CAP), // The socket refuses one packet in the prefix.
-        // At 120 Hz a batch of the first picture is still in the window when
-        // the third arrives, but expires by the time the second is paid for.
+        (12, 270, false, 109, FIXED), // The socket refuses one packet of it.
         (13, 320, false, 33, FIXED),
-        (14, 328, false, 91, CAP),
+        (14, 328, false, 91, FIXED),
         (15, 337, false, 42, FIXED),
         (16, 370, false, 33, FIXED),
-        (17, 378, false, 91, CAP),
-        (18, 387, true, 42, FIXED), // A small IDR can also fit after the wait.
+        (17, 378, false, 91, FIXED),
+        (18, 390, true, 42, FIXED), // A small IDR still fits behind a large picture.
     ] {
         let pace = if idr {
             recovery_pace_with(&session, pacing, &packetizer, period, peer, route)
@@ -175,10 +169,14 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
         );
         assert_eq!(picture.bps, expected, "frame {frame}");
         assert_eq!(picture.receiver_limited, expected == CAP);
-        assert_eq!(picture.capped_bps, (expected == FIXED).then_some(CAP));
-        if expected == CAP && packets == 83 {
-            assert!(pacer.due() > ready, "a capped picture waits out the burst");
-        }
+        assert_eq!(
+            picture.capped_bps,
+            (idr && expected == FIXED).then_some(CAP)
+        );
+        assert!(
+            pacer.due() <= ready,
+            "no picture waits for the one before it"
+        );
         let limit = network_pacing::startup_batch_payload_limit_for_period(
             frame,
             picture.bps,
@@ -189,20 +187,6 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
         ) / PACKET;
         let mut left = packets;
         let mut window_bytes = 0;
-        if frame == 11 {
-            assert!(pacer.due() >= start + Duration::from_millis(232));
-        }
-        if frame == 12 {
-            let mut small_packets = picture;
-            small_packets.after_batch(&mut receiver, &pacer, 1024, 66, 8, 8);
-            assert!(small_packets.tail.is_none());
-        }
-        if matches!(frame, 15 | 18) {
-            assert!(
-                pacer.due() > ready,
-                "the faster finish still owes pacing time"
-            );
-        }
         while left > 0 {
             let at = ready.max(pacer.due());
             let n = left.min(limit);
@@ -216,17 +200,79 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
             left -= n;
         }
         assert_eq!(picture.opening_bps(), expected);
-        if matches!(frame, 10 | 14 | 17) {
-            assert_eq!(picture.bps, FIXED);
-            assert!(pacer.due() < ready + Duration::from_millis(9));
-        } else {
-            assert_eq!(picture.bps, expected);
-        }
+        assert_eq!(picture.bps, expected);
         if packets == 235 {
             // A receiver stalled for one window previously had to absorb
             // this entire frame. Spreading it costs extra wire time.
             assert!(window_bytes < 256 * 1024);
             assert!(pacer.due() > ready + network_pacing::RECV_BUF_DRAIN_WINDOW);
         }
+    }
+}
+
+/// #476: a game's large pictures come in runs. Held to the receive window, all but the first of a
+/// run reached a 60 Hz screen one refresh late.
+#[test]
+fn ordinary_pictures_never_wait_for_the_receive_window() {
+    const PACKET: usize = 1408;
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = Session::new(
+        fixture.launch(fixture.client(0), Role::Stream),
+        butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            bitrate_kbps: 29_388,
+            client_recv_buf_kib: 256,
+            ..Default::default()
+        },
+    );
+    session.configure_fec(5);
+    let config = Config::parse("packet_pacing=200000").unwrap();
+    session.configure_keyframe_loss(configure(&session, &config));
+    let pacing = PacingConfig::from_config(&config, false);
+    let period = Duration::from_nanos(16_667_778);
+    let peer = "127.0.0.1:47998".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        ..Default::default()
+    };
+    let packetizer = reported_packetizer();
+    let start = Instant::now();
+    let mut pacer = network_pacing::Pacer::new(start);
+    let mut receiver = network_pacing::RecvBurst::new(256, start);
+    // 60, 110, 160 and 200 KB on the wire.
+    for (packets, frame) in [41, 75, 75, 41, 109, 109, 109, 41, 136, 136, 41]
+        .into_iter()
+        .zip(20u32..)
+    {
+        let ready = start + period * frame;
+        let mut picture = picture_pace(
+            &session,
+            pace_with(&session, pacing, &packetizer, period, peer, route),
+            false,
+            Some(packets as u64 * 1474),
+            (frame, false),
+            ready,
+            &mut receiver,
+            &mut pacer,
+        );
+        let limit = network_pacing::startup_batch_payload_limit_for_period(
+            frame,
+            picture.opening_bps(),
+            PACKET,
+            false,
+            network_pacing::recv_buf_batch_cap(256, 64 * 1024),
+            period,
+        ) / PACKET;
+        let (mut left, mut last) = (packets, ready);
+        while left > 0 {
+            last = ready.max(pacer.due());
+            let n = left.min(limit);
+            pacer.sent(last, n * PACKET, n, false, picture.bps);
+            receiver.sent(last, n * PACKET, n, false, picture.capped_bps);
+            picture.after_batch(&mut receiver, &pacer, PACKET, 66, n, n);
+            left -= n;
+        }
+        let at_the_fixed_rate = Duration::from_micros(packets as u64 * 1474 * 8 / 200);
+        assert!(last - ready <= at_the_fixed_rate, "{packets} packets");
     }
 }

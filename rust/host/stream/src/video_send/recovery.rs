@@ -155,7 +155,7 @@ pub(crate) struct Pace {
     /// does not report its port's speed (a roam forgets it), and for a stream whose
     /// pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
     pub burst_bps: Option<u64>,
-    /// Under fixed pacing, the pace when this picture cannot burst (#291, #339).
+    /// Under fixed pacing, the pace of a recovery picture that cannot burst (#291, #339).
     pub fixed_cap_bps: Option<u64>,
 }
 
@@ -533,8 +533,8 @@ fn select_with_outer(
 
 /// The sender thread and the inline sender charge the same receive window.
 /// Under automatic pacing only selected ordinary pictures can burst. A fixed
-/// limit permits a burst up to that rate for any picture the receiver can fit,
-/// even on an unknown link. Unknown-size slices keep the lower pace.
+/// limit is the rate of every ordinary picture; a recovery picture leaves at it
+/// when the receiver can fit it, even on an unknown link.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn picture_pace(
     session: &Session,
@@ -546,6 +546,16 @@ pub(crate) fn picture_pace(
     recv_burst: &mut network_pacing::RecvBurst,
     pacer: &mut network_pacing::Pacer,
 ) -> PicturePace {
+    // Only recovery pictures keep to the receive budget. Ordinary ones held to it missed their
+    // refresh, and no fewer of them were lost (#476).
+    if pace.fixed_cap_bps.is_some() && !recovery_frame {
+        return PicturePace {
+            bps: session.keyframe_loss_bps(pace.bps, pace.safe, wire_frame, idr),
+            capped_bps: None,
+            receiver_limited: false,
+            tail: None,
+        };
+    }
     let (base, burst_bps) = match pace.fixed_cap_bps {
         Some(cap) => (cap, Some(pace.bps)),
         None => (pace.bps, pace.burst_bps.filter(|_| !recovery_frame)),
