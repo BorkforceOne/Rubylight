@@ -186,6 +186,27 @@ fn cf_text_or_data(ptr: *const c_void) -> Option<String> {
 
 /// Reads the GPU model name from IOKit's `IOAccelerator` registry entries, when accessible.
 fn iokit_gpu_name() -> Option<String> {
+    accelerator_property("model", |value| cf_text_or_data(value.0))
+}
+
+/// Some drivers omit this dictionary or some of its entries. Never substitute
+/// renderer utilisation or shared memory use for whole-device utilisation.
+pub(crate) fn gpu_usage() -> Option<f64> {
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType};
+    accelerator_property("PerformanceStatistics", |value| {
+        // SAFETY: IOKit returned an owned CF object kept alive by value.
+        let property = unsafe { &*value.0.cast::<CFType>() };
+        let stats = property.downcast_ref::<CFDictionary>()?;
+        let key = CFString::from_str("Device Utilization %");
+        // SAFETY: IORegistry dictionaries have CFString keys and CF property list values.
+        let stats =
+            unsafe { &*(std::ptr::from_ref(stats).cast::<CFDictionary<CFString, CFType>>()) };
+        let number = stats.get(&key)?.downcast::<CFNumber>().ok()?.as_f64()?;
+        (0.0..=100.0).contains(&number).then_some(number)
+    })
+}
+
+fn accelerator_property<T>(key: &str, read: impl Fn(&CfRef) -> Option<T>) -> Option<T> {
     // SAFETY: `IOServiceMatching` returns a dictionary consumed by `IOServiceGetMatchingServices`.
     let matching = unsafe { IOServiceMatching(c"IOAccelerator".as_ptr()) };
     if matching.is_null() {
@@ -197,18 +218,18 @@ fn iokit_gpu_name() -> Option<String> {
         return None;
     }
     let iter = IoObject::take(iterator)?;
-    let model_key = CfRef::cf_string("model")?;
+    let key = CfRef::cf_string(key)?;
     loop {
         // SAFETY: `iter.0` is a live IOKit iterator.
         let service = IoObject::take(unsafe { IOIteratorNext(iter.0) })?;
         // SAFETY: `IORegistryEntryCreateCFProperty` returns an owned CF object or null.
         let Some(value) = CfRef::take(unsafe {
-            IORegistryEntryCreateCFProperty(service.0, model_key.0, ptr::null(), 0)
+            IORegistryEntryCreateCFProperty(service.0, key.0, ptr::null(), 0)
         }) else {
             continue;
         };
-        if let Some(name) = cf_text_or_data(value.0) {
-            return Some(name);
+        if let Some(sample) = read(&value) {
+            return Some(sample);
         }
     }
 }
