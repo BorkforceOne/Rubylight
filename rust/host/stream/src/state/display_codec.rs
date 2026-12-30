@@ -54,6 +54,14 @@ fn configured(config: &Config) -> bool {
     use_render_gpu(config, true, None, || true)
 }
 
+/// Whether the PC has different graphics cards. Windows lists a card a second time, with another
+/// local ID, for the virtual display it draws. Two cards of one model offer the same codecs.
+fn several_cards(gpus: &[capture::Gpu]) -> bool {
+    let model = |gpu: &capture::Gpu| (gpu.vendor, gpu.device, gpu.name.clone());
+    gpus.windows(2)
+        .any(|pair| model(&pair[0]) != model(&pair[1]))
+}
+
 pub(crate) fn prepared_output(launch: &Launch) -> Option<(bool, String)> {
     let preparing = launch.preparation.lock().unwrap();
     let prepared = preparing.as_ref()?.prepared();
@@ -99,7 +107,7 @@ impl Host {
     pub(super) fn check_saved_display(self: &Arc<Self>, before: &Config) {
         if display::virtual_display_os()
             && configured(before) != configured(&self.config.read().unwrap())
-            && capture::gpus().is_ok_and(|gpus| gpus.len() >= 2)
+            && capture::gpus().is_ok_and(|gpus| several_cards(&gpus))
         {
             self.schedule_display_probe();
         }
@@ -128,7 +136,7 @@ impl Host {
         let (config, requested) = (config.clone(), stream.clone());
         let result = tokio::task::spawn_blocking(move || {
             // Never queue a one-card launch behind an optional hardware probe.
-            if capture::gpus()?.len() < 2 {
+            if !several_cards(&capture::gpus()?) {
                 return Ok(());
             }
             if virtual_mode && configured(&host.config.read().unwrap()) {
@@ -204,6 +212,26 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_recheck_counts_a_card_listed_twice_once() {
+        let gpu = |name: &str, vendor, device, luid| capture::Gpu {
+            name: name.into(),
+            vendor,
+            dedicated_memory: 0,
+            device,
+            luid: (luid, 0),
+            pnp_id: None,
+            preference: None,
+        };
+        let card = |luid| gpu("AMD Radeon RX 7900 XT", 0x1002, 0x744c, luid);
+        assert!(!several_cards(&[]));
+        assert!(!several_cards(&[card(1)]));
+        // As Windows lists it beside the virtual display's driver.
+        assert!(!several_cards(&[card(2), card(1)]));
+        let chip = gpu("AMD Radeon(TM) Graphics", 0x1002, 0x164e, 3);
+        assert!(several_cards(&[card(2), card(1), chip]));
+    }
+
     #[test]
     fn display_override_compares_with_the_published_probe_even_after_a_save() {
         let default = Config::default();
