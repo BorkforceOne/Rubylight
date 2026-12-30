@@ -1,0 +1,1 @@
+- On NVIDIA PCs, a slow viewer could freeze the picture for everyone sharing the screen. The host now frees old capture frames as soon as the encoders finish reading them.
