@@ -129,6 +129,28 @@ fn hdr_text_chroma_averages_the_three_columns_in_light() {
 }
 
 #[test]
+fn pq_highlights_are_reduced_before_sdr_tone_mapping() {
+    // Two pixels at PQ 192/255 and two black give 505 nits. BT.2446
+    // Method B at a 1000-nit peak maps this grey to limited-range Y 224.
+    let stripes = [[192; 3], [0; 3]].repeat(SIZE * 2);
+    for buffer in [false, true] {
+        let view = ffi::View {
+            source_pq: 1,
+            tone_map_peak: 1000,
+            ..Default::default()
+        };
+        let raw = target(WIDTH, SIZE / WIDTH, buffer);
+        let Some(out) = converted_with(&raw, &stripes, WIDTH * 2, view, 1) else {
+            return;
+        };
+        for &y in &out[..SIZE] {
+            assert!(y.abs_diff(224) <= 1, "Y {y}");
+        }
+        assert_eq!(&out[SIZE..SIZE * 3 / 2], &[128; SIZE / 2]);
+    }
+}
+
+#[test]
 fn pq_four_to_three_reduction_keeps_each_columns_share_of_light() {
     // At 4:3 each output column gets 3:1, 2:2 then 1:3. A white,
     // black, white, black sequence gives 758, 505 then 253 nits.
