@@ -719,6 +719,13 @@ Composite descriptors use HIDMaestro's MIT profile, Copyright 2026 HIDMaestro
 Contributors. Original notices remain in rust/core/input-policy/src/dualsense/descriptors.rs;
 the complete MIT terms are also included in rust/THIRD_PARTY.md.
 
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) connected Nightjar's desktop quick wheel to Guide and Start
+in client/protocol/desktop/src/app/session.rs, session/runtime.rs, split.rs and
+client/protocol/desktop-media/src/stream/direct_motion.rs, gamepad.rs,
+gamepad/{controls,protocol}.rs and steam_controller_2026/{controller,manager,
+mapping,reports}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
+
 Steam Controller (2026)
 
 The virtual Steam Controller is jlobue10's profile in libvirtualgamepad v0.1.0-beta.10
