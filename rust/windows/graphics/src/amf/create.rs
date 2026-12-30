@@ -2,6 +2,15 @@
 //! properties set before Init, and the checks of what Init applied.
 use super::*;
 
+/// A missing codec is conclusive at component creation or initialization.
+/// Device, runtime and property failures can be transient.
+pub(super) fn check_encoder(result: AMF_RESULT) -> Result<()> {
+    if result == AMF_RESULT_AMF_CODEC_NOT_SUPPORTED {
+        return Err(crate::encoder::NotOnThisGpu(amf_error_text(result)).into());
+    }
+    check(result)
+}
+
 /// ISO/IEC 23001-8 / `AMF_COLOR_MATRIX_COEFFICIENTS_ENUM` value for
 /// `Negotiated::color_matrix()`: 6 = BT.601, 1 = BT.709, 9 = BT.2020 NCL.
 pub(super) fn matrix_coefficients(color_matrix: u8) -> i64 {
@@ -187,6 +196,7 @@ impl Encoder {
         av1_alignment: i64,
         compute: Option<std::sync::Arc<crate::compute::Compute>>,
     ) -> Result<Self> {
+        let _opening = OPENING.enter()?;
         let (encoder, fallback) = intra_refresh::initialize(|allow_hevc_intra_refresh| {
             Self::create_attempt(
                 config,
@@ -240,7 +250,10 @@ impl Encoder {
         // VCN encodes 4:2:0 only: neither AMF nor D3D12 video encoding offers a
         // 4:4:4 profile or input format (rust/PERFORMANCE.md, October 7).
         if config.yuv444 {
-            bail!("AMD's video encoder supports only 4:2:0; PyroWave can stream 4:4:4");
+            return Err(crate::encoder::NotOnThisGpu(
+                "AMD's video encoder supports only 4:2:0; PyroWave can stream 4:4:4".into(),
+            )
+            .into());
         }
         if config.chroma_packing != 0 {
             config.validate()?;
@@ -381,7 +394,7 @@ impl Encoder {
                     2 => "AMFVideoEncoderHW_AV1",
                     _ => bail!("unsupported AMF codec"),
                 };
-                check(((*(*factory).pVtbl).CreateComponent.unwrap())(
+                check_encoder(((*(*factory).pVtbl).CreateComponent.unwrap())(
                     factory,
                     context,
                     to_wide(name).as_ptr(),
@@ -709,7 +722,7 @@ impl Encoder {
             if e.config.chroma_packing != 0 {
                 e.validate_packed_capacity()?;
             }
-            let initialized = check(timed("AMF Init", || {
+            let initialized = check_encoder(timed("AMF Init", || {
                 ((*(*e.component).pVtbl).Init.unwrap())(
                     e.component,
                     if config.ten_bit() {

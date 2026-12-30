@@ -60,6 +60,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairStatus>1</PairStatus>\
              <currentgame>0</currentgame>\
              <currentgameuuid></currentgameuuid>\
+             <GuestLaunchVersion>1</GuestLaunchVersion>\
              <state>SUNSHINE_SERVER_FREE</state>\
              <LocalIP>127.0.0.1</LocalIP>\
              <mac>01:02:03:04:05:06</mac>\
@@ -147,6 +148,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <PairStatus>0</PairStatus>\
              <currentgame>0</currentgame>\
              <currentgameuuid></currentgameuuid>\
+             <GuestLaunchVersion>1</GuestLaunchVersion>\
              <state>SUNSHINE_SERVER_FREE</state>\
              <LocalIP>127.0.0.1</LocalIP>\
              <mac>00:00:00:00:00:00</mac>\

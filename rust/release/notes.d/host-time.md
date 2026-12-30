@@ -1,0 +1,1 @@
+- The host processing time shown in Moonlight now covers everything from capturing a picture until it is ready to send. The number can look higher than in 8.2, but the stream is not slower.

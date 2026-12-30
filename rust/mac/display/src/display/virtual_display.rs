@@ -83,6 +83,7 @@ pub struct VirtualOptions {
     pub render_resolver: Option<RenderResolver>,
     pub joins: bool,
     pub mode_list_mhz: u32,
+    pub relaunch_client: Option<String>,
     pub skip_hotplug_settle: bool,
     pub screens: Option<[(u32, u32); 2]>,
 }
@@ -96,6 +97,7 @@ impl Default for VirtualOptions {
             render_resolver: None,
             joins: false,
             mode_list_mhz: 0,
+            relaunch_client: None,
             skip_hotplug_settle: false,
             screens: None,
         }

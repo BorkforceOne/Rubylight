@@ -3,8 +3,8 @@ use super::lifecycle::{Ready, StreamPreparation};
 use super::mode_report::ModeReport;
 use super::policy::{
     client_display, display_ask, display_changes, display_is_fixed, frame_policy, inherited_layout,
-    joined_hdr_mismatch, joined_report, joining_physical_game, layout_owner, layout_reason,
-    physical_output, profile_choice, stream_mode,
+    joined_hdr_mismatch, joined_hdr_request, joined_report, joining_physical_game, layout_owner,
+    layout_reason, physical_output, profile_choice, stream_mode,
 };
 use super::scale::{
     holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, render_scales,
@@ -518,6 +518,12 @@ impl Prepared {
                 .then(|| crate::win_bridge::render_resolver(config, Some(launch.warnings.clone()))),
             joins: joined_mode.is_some(),
             mode_list_mhz: stream.fps_millihz(),
+            #[cfg(target_os = "macos")]
+            relaunch_client: (virtual_mode
+                && launch.role == Role::Stream
+                && !joined_any
+                && !background)
+                .then(|| launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),
@@ -667,7 +673,10 @@ impl Prepared {
             "stream display selection"
         );
         let requested = if leaves_display {
-            joined_report(own_rate, request.hdr)
+            joined_report(
+                own_rate,
+                joined_hdr_request(config, virtual_mode, stream.hdr, request.hdr),
+            )
         } else if virtual_mode {
             (
                 Some((width, height)),
@@ -701,7 +710,7 @@ impl Prepared {
         let applied = applied_mode(&output);
         if let Some(wanted) = joined_hdr_mismatch(
             leaves_display,
-            request.hdr,
+            requested.2,
             applied.as_ref().ok().map(|actual| actual.3),
         ) {
             tracing::warn!(

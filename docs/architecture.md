@@ -62,6 +62,12 @@ width a virtual display is at double density, because macOS halves it otherwise.
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
 
+After an unshared stream ends, the owner can keep its virtual display connected for 250 ms
+without a sleep assertion or a lease that other streams can join. An immediate relaunch by the
+same device can reuse it after checking the display identity and mode. A different device, a
+lock, a user switch, sleep or host shutdown ends the wait. The main-display helper still exits
+as soon as the stream ends.
+
 The stream's display is the main one, where macOS shows the lock screen and new windows. A process
 that changes the arrangement never again sees displays come and go, so a helper process
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
@@ -70,7 +76,12 @@ host. When it can't, the stream goes on without.
 ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
 10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
-displays stay SDR. VideoToolbox scales and converts to the negotiated range and chroma.
+displays stay SDR. For matching 8-bit BT.709 video-range 4:2:0 streams, the capture key
+includes native picture size. ScreenCaptureKit can supply 420v directly. All viewers
+of one capture may borrow up to three surfaces in total. Further submissions and
+menus use private copies. If native capture fails, the worker stays on BGRA across
+reopens. It checks the current viewer sizes when the display mode is checked.
+Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 

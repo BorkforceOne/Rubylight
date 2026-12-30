@@ -106,6 +106,8 @@ pub(crate) fn capture_env() -> CaptureEnv {
         #[cfg(windows)]
         vdd: Some(vdd::bridge()),
         user_launcher: Some(user_launcher()),
+        #[cfg(target_os = "macos")]
+        yuv: Default::default(),
     }
 }
 
@@ -169,6 +171,40 @@ pub fn install_hooks() {
                 .map(|m| m.display_name)
         },
     });
+}
+
+/// Settings for the startup probe, its helpers, and the driver controls.
+/// Give them the same adapter name and PnP identity as a virtual display,
+/// without changing the saved settings or a physical capture's adapter.
+pub fn probe_config(
+    config: &Config,
+    prepared_virtual: Option<bool>,
+) -> std::borrow::Cow<'_, Config> {
+    probe_selection(config, prepared_virtual).0
+}
+
+/// Record the choice with the codec offer. A failed driver or adapter
+/// query leaves the display owner's settings in effect for this pass.
+pub(crate) fn probe_selection(
+    config: &Config,
+    prepared_virtual: Option<bool>,
+) -> (std::borrow::Cow<'_, Config>, bool) {
+    #[cfg(windows)]
+    if butterpollo_media_policy::display_policy::use_render_gpu(
+        config,
+        display::virtual_display_os(),
+        prepared_virtual,
+        display::virtual_display_available,
+    ) && let Ok(gpus) = capture::gpus()
+        && !gpus.is_empty()
+    {
+        let selected = capture::render_probe_config(config, &gpus)
+            .map_or(std::borrow::Cow::Borrowed(config), std::borrow::Cow::Owned);
+        return (selected, true);
+    }
+    #[cfg(not(windows))]
+    let _ = prepared_virtual;
+    (std::borrow::Cow::Borrowed(config), false)
 }
 
 /// The GPU a virtual display renders on: the one the Graphics card setting
@@ -294,7 +330,12 @@ pub(crate) fn probe_packed(
     if let Some(reason) = encoder_stop_reason(config) {
         anyhow::bail!(reason);
     }
-    butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
+    butterpollo_win_graphics::codec_probe::packed_with(
+        &probe_config(config, None),
+        stream,
+        stop,
+        &HostUserLauncher,
+    )
 }
 
 /// Tries one stream of the graphics card check (`state::graphics_check`).
@@ -306,12 +347,21 @@ pub fn check_graphics(
     if let Some(reason) = encoder_stop_reason(config) {
         anyhow::bail!(reason);
     }
-    butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
+    butterpollo_win_graphics::codec_probe::check_with(
+        &probe_config(config, None),
+        case,
+        stop,
+        &HostUserLauncher,
+    )
 }
 
 pub(crate) fn probe_pyrowave(config: &Config, stop: &dyn Fn() -> bool) -> Result<u32> {
     anyhow::ensure!(!hardware_stopped(config), GPU_STOPPED);
-    butterpollo_win_graphics::codec_probe::pyrowave_with(config, stop, &HostUserLauncher)
+    butterpollo_win_graphics::codec_probe::pyrowave_with(
+        &probe_config(config, None),
+        stop,
+        &HostUserLauncher,
+    )
 }
 
 pub fn open_capture(
@@ -320,8 +370,12 @@ pub fn open_capture(
     hdr: bool,
     config: &Config,
     warnings: Arc<Warnings>,
+    #[cfg(target_os = "macos")] yuv: capture::YuvRequest,
 ) -> Result<Capture> {
-    Capture::open_for_stream_with_env(target, kind, hdr, config, warnings, &capture_env())
+    let env = capture_env();
+    #[cfg(target_os = "macos")]
+    let env = CaptureEnv { yuv, ..env };
+    Capture::open_for_stream_with_env(target, kind, hdr, config, warnings, &env)
 }
 
 pub(crate) fn switch_capture(

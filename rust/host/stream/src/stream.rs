@@ -1135,7 +1135,10 @@ impl Media {
     ) -> Result<(&'a mut Arc<Source>, Arc<capture::Consumer>)> {
         let switch_scope = Self::switch_scope(h, s, c, prepared);
         let latest = latest.insert(self.capture(
+            #[cfg(not(target_os = "macos"))]
             s.config.hdr,
+            #[cfg(target_os = "macos")]
+            s,
             c,
             butterpollo_media_policy::framegen::Rate(s.config.fps_millihz()),
             &s.launch.id,

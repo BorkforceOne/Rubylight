@@ -30,10 +30,11 @@ pub(super) fn refuse_native_444(coded: &Negotiated) -> Result<()> {
         return Ok(());
     }
     match butterpollo_media_policy::nvenc::sdk_444_refusal(coded.codec) {
-        Some(reason) => bail!(
+        Some(reason) => Err(crate::encoder::NotOnThisGpu(format!(
             "NVENC cannot encode {} 4:4:4: {reason}",
             codec_name(coded.codec)
-        ),
+        ))
+        .into()),
         None => Ok(()),
     }
 }

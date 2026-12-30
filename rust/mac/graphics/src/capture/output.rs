@@ -26,7 +26,7 @@ const STALL: Duration = Duration::from_secs(3);
 
 struct Slot {
     latest: Option<GpuImage>,
-    failure: Option<String>,
+    failure: Option<anyhow::Error>,
     /// Since when the display is blank or suspended.
     interrupted: Option<Instant>,
     last_ticks: u64,
@@ -111,7 +111,10 @@ impl Frames {
         Ok(())
     }
 
-    fn fail(&self, error: String) {
+    fn fail(&self, error: anyhow::Error) {
+        if self.gpu.yuv.is_some() && error.is::<super::stream::FormatError>() {
+            self.gpu.request.decline();
+        }
         let mut slot = self.slot();
         slot.failure.get_or_insert(error);
         slot.latest = None;
@@ -121,7 +124,7 @@ impl Frames {
     fn take(&self, now: Instant) -> Result<Option<GpuImage>> {
         let mut slot = self.slot();
         if let Some(error) = &slot.failure {
-            bail!("{error}");
+            bail!("{error:#}");
         }
         if slot
             .interrupted
@@ -167,7 +170,7 @@ define_class!(
             if kind == SCStreamOutputType::Screen {
                 autoreleasepool(|_| {
                     if let Err(error) = self.ivars().receive(sample) {
-                        self.ivars().fail(format!("{error:#}"));
+                        self.ivars().fail(error);
                     }
                 });
             }
@@ -179,8 +182,10 @@ define_class!(
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _stream: &SCStream, error: &NSError) {
             autoreleasepool(|_| {
-                self.ivars()
-                    .fail(format!("ScreenCaptureKit stopped: {error}"))
+                self.ivars().fail(super::stream::capture_error(
+                    "ScreenCaptureKit stopped",
+                    error,
+                ))
             });
         }
     }
@@ -213,7 +218,13 @@ impl Output {
     pub(super) fn ready(&self) -> Result<()> {
         let slot = self.ivars().slot();
         if let Some(error) = &slot.failure {
-            bail!("{error}");
+            if let Some(reason) = error.downcast_ref::<super::stream::Unavailable>() {
+                bail!(reason.clone());
+            }
+            if let Some(format) = error.downcast_ref::<super::stream::FormatError>() {
+                bail!(*format);
+            }
+            bail!("{error:#}");
         }
         ensure!(
             slot.latest.is_some(),
@@ -223,7 +234,7 @@ impl Output {
     }
 
     pub(super) fn fail(&self, error: String) {
-        self.ivars().fail(error);
+        self.ivars().fail(anyhow::Error::msg(error));
     }
 }
 

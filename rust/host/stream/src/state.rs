@@ -20,6 +20,8 @@ mod auth;
 mod codec_probe;
 mod config_version;
 mod desktop_sound;
+#[cfg(windows)]
+pub(crate) mod display_codec;
 pub mod encoder_starts;
 pub mod graphics_check;
 mod library_file;
@@ -200,6 +202,8 @@ pub struct Host {
     /// One optional child probe at a time: packed 4:4:4 at startup or after
     /// a save, and PyroWave probed again.
     optional_probe: Mutex<()>,
+    #[cfg(windows)]
+    display_codecs: display_codec::DisplayCodecs,
     /// The encoder focus check per codec and bit depth, indexed by
     /// [`butterpollo_media_policy::encoder_focus::support_index`].
     focus_support: Mutex<[butterpollo_media_policy::encoder_focus::Support; 5]>,
