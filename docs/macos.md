@@ -104,8 +104,8 @@ off HDR on the device. You can still use 10-bit SDR over HEVC.
 For sharp coloured text, choose HEVC with native 4:4:4 if both devices support it.
 The host checks each profile by encoding a picture. AV1 requires a hardware encoder
 that can send a complete 8-bit picture with its sequence header. An AV1 decoder alone
-cannot do this. For high resolutions at 120 Hz, prefer HEVC and reduce the refresh
-rate if frames arrive unevenly.
+cannot do this. For high resolutions at 120 Hz, choose HEVC: the H.264 encoder of an
+Apple M5 reaches about 75 pictures a second at 3456×2170, and HEVC reaches 120.
 
 A stream wakes the Mac's screen output, which can turn on a monitor or TV connected to it. The virtual
 display is the main display meanwhile, so the menu bar, new windows and the lock screen's password
@@ -133,9 +133,8 @@ Rubylight skips background reads. A Mac can share plain text, PNG or TIFF images
 and files also need their own settings and permissions. Items marked as concealed or transient by
 a password manager are skipped. Unmarked passwords look like ordinary text.
 
-Windows keys act as Command, Alt as Option and Ctrl as Control. Client layout reports support US,
-US International, UK, German and French AZERTY positions. Select the corresponding input source on
-the Mac to type the expected characters. The host also passes relative mouse movement, horizontal
+Windows keys act as Command, Alt as Option and Ctrl as Control. The Mac types with its own keyboard
+layout: select the input source that matches your device's keyboard. The host also passes relative mouse movement, horizontal
 and vertical scrolling, volume, play/pause and track changes. Touch and pen act as a pointer.
 Mac apps expecting native multitouch contacts or a tablet with pressure need a local device.
 

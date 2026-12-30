@@ -28,7 +28,7 @@ fn open(directory: &Path) -> Result<File> {
         .open(directory.join("audio.lock"))?)
 }
 
-fn exclusive(directory: &Path) -> Result<File> {
+pub(super) fn exclusive(directory: &Path) -> Result<File> {
     let file = open(directory)?;
     file.try_lock()
         .context("another Rubylight host is using this Mac's sound output")?;
@@ -47,12 +47,17 @@ pub(super) struct Guard {
 
 impl Guard {
     pub(super) fn start(profile: &Path) -> Result<Self> {
-        let lock = lock()?;
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg("--watch-mac-audio")
+            .arg(profile.canonicalize()?);
+        Self::run(lock()?, command)
+    }
+
+    pub(super) fn run(lock: File, mut command: Command) -> Result<Self> {
         let (connection, other) = UnixStream::pair()?;
         connection.set_read_timeout(Some(Duration::from_secs(3)))?;
-        let helper = Command::new(std::env::current_exe()?)
-            .arg("--watch-mac-audio")
-            .arg(profile.canonicalize()?)
+        let helper = command
             .stdin(Stdio::from(OwnedFd::from(other)))
             // Duplicate the lock rather than reopening it under another PID.
             .stdout(Stdio::from(lock.try_clone()?))

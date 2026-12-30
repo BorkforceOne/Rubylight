@@ -42,6 +42,54 @@ use std::{
 #[cfg(test)]
 use submit::{acknowledge_keyframe, frame_cap_target};
 use windows::core::Interface;
+// A stream (including the D3D11 retry), rehearsal and startup checks
+// all reach Encoder::create. The parent takes the same lock on behalf
+// of a packed or graphics check running in a separate process.
+type WaitForExit = Box<dyn Fn() -> Result<()> + Send>;
+pub(crate) static OPENING: Opening = Opening(std::sync::Mutex::new(None));
+#[derive(Default)]
+pub(crate) struct Opening(std::sync::Mutex<Option<WaitForExit>>);
+
+#[derive(Debug)]
+pub(crate) struct OpeningBusy;
+impl std::fmt::Display for OpeningBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Another AMD video encoder is still opening or closing. Try again, or restart Rubylight if this continues.")
+    }
+}
+impl std::error::Error for OpeningBusy {}
+
+impl Opening {
+    pub(crate) fn enter(&self) -> Result<std::sync::MutexGuard<'_, Option<WaitForExit>>> {
+        self.enter_for(Duration::from_secs(20))
+    }
+
+    fn enter_for(&self, limit: Duration) -> Result<std::sync::MutexGuard<'_, Option<WaitForExit>>> {
+        use std::sync::TryLockError;
+        let deadline = Instant::now() + limit;
+        let mut guard = loop {
+            match self.0.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(OpeningBusy.into());
+                    }
+                    std::thread::sleep(left.min(Duration::from_millis(5)));
+                }
+            }
+        };
+        if let Some(wait) = guard.as_ref() {
+            // TerminateJobObject only requested exit. A timeout must leave the
+            // process handle here so the next attempt also checks for exit.
+            wait().context(OpeningBusy)?;
+            *guard = None;
+        }
+        Ok(guard)
+    }
+}
+
 /// A call this slow held the stream thread: a stalled VCN or compute queue
 /// blocks inside the driver, where nothing can time it out.
 const SLOW_CALL: Duration = Duration::from_millis(50);

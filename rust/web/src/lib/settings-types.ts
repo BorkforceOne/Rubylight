@@ -106,6 +106,8 @@ export interface Setting {
   description: string;
   /** The finer points (limits, interactions, measurements), behind "More". */
   details?: string;
+  /** Something to paste into another program, with a copy button. Hidden while the setting is off. */
+  paste?: { text: string; value: string };
   category: CategoryId;
   /** A heading within the category, for grouping related settings. */
   group?: string;

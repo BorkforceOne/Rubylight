@@ -50,6 +50,17 @@ export const settings: Setting[] = [
     advanced: true,
   },
   {
+    key: 'stream_gpu_priority',
+    label: 'GPU priority of the stream',
+    description: 'Automatic lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more.',
+    details: 'High also asks for it when Rubylight converts pictures itself, with every codec, if the graphics driver allows that. The hardware encoders keep their own priority. A change counts from the next stream.',
+    category: 'encoders',
+    group: 'Encoder',
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'normal', label: 'Normal' }, { value: 'high', label: 'High' }] },
+    default: 'auto',
+    advanced: true,
+  },
+  {
     key: 'encoder_focus',
     label: 'Static area sharpening',
     description: 'Allocates more bitrate to static text and HUDs and less to motion. Increases scene-cut frame sizes; best for text-heavy desktop work.',

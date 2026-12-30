@@ -692,6 +692,15 @@ async fn connection(
                             h.stream_asks_pyrowave();
                         }
                     } else {
+                        #[cfg(windows)]
+                        if let Some(detail) = h.display_codec_refusal(&launch, &config, &negotiated).await? {
+                            code = 406;
+                            reason = "Requested codec is unavailable on this display";
+                            tracing::warn!(%detail, "refusing stream on a different graphics card");
+                            h.record_launch_failure(&launch.client.uuid, &detail);
+                            note_codec_refusal(&launch.warnings, Some(detail));
+                            return Ok(());
+                        }
                         let mut packed_refusal: Option<String> = None;
                         if negotiated.chroma_packing != 0 {
                             let mode = rubylight_protocol::packed444::mode_bit(
@@ -710,7 +719,17 @@ async fn connection(
                                 let probe_host = h.clone();
                                 let probe_config = config.clone();
                                 let probe_negotiated = negotiated.clone();
+                                #[cfg(windows)]
+                                let prepared = crate::state::display_codec::prepared_output(&launch);
                                 match tokio::task::spawn_blocking(move || {
+                                    #[cfg(windows)]
+                                    let probe_config = {
+                                        let mut selected = crate::win_bridge::probe_config(&probe_config, prepared.as_ref().map(|p| p.0)).into_owned();
+                                        if let Some((_, output)) = prepared {
+                                            selected.values.insert("output_name".into(), output);
+                                        }
+                                        selected
+                                    };
                                     probe_host.probe_packed_for_announce(
                                         &probe_config,
                                         &probe_negotiated,

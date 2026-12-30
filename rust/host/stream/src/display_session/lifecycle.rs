@@ -5,7 +5,8 @@ use super::apply::{applied_mode, retry_refused_layout};
 use super::mode_report::ModeReport;
 use super::monitor_override::{MonitorOverride, PreparedTarget};
 use super::policy::{
-    frame_policy, joined_report, profile_choice, resumed_profile, stream_mode, take_profile,
+    frame_policy, joined_hdr_request, joined_report, profile_choice, resumed_profile, stream_mode,
+    take_profile,
 };
 use super::scale::holds_layout_while_paused;
 use super::screen_change::{DisplayWorker, ScreenSlot};
@@ -1762,7 +1763,8 @@ pub fn retime(
         };
         let (applied, requested) = if prepared.joined {
             let applied = applied_mode(&prepared.output).map_or(rate.0, |actual| actual.2);
-            (applied, joined_report(rate, request.hdr))
+            let hdr = joined_hdr_request(config, prepared.virtual_mode, stream.hdr, request.hdr);
+            (applied, joined_report(rate, hdr))
         } else {
             let Some(guard) = &prepared.display else {
                 return Ok(Raise::NotOwned);

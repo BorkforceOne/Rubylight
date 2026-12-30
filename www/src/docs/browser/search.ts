@@ -26,7 +26,7 @@ interface Index {
 
 const folder = '/docs/search/'
 /** So many pages are looked at, and so many are shown. */
-const considered = 22
+const considered = 30
 const shown = 8
 
 /** Starts the script that comes with the index. */

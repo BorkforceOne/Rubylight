@@ -399,6 +399,10 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
             ],
         )
         .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
+    #[cfg(windows)]
+    let opening = (request.packed.is_some() || request.check.is_some())
+        .then(|| crate::amf::OPENING.enter())
+        .transpose()?;
     let mut dispatched = false;
     let result = exchange(
         request,
@@ -409,6 +413,14 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
         #[cfg(target_os = "linux")]
         lease.as_ref(),
     );
+    #[cfg(windows)]
+    if let Some(mut pending) = opening
+        && dispatched
+        && result.is_err()
+    {
+        let _ = worker.terminate();
+        *pending = Some(Box::new(move || worker.wait(HANG).map(|_| ())));
+    }
     #[cfg(target_os = "linux")]
     if let Some(lease) = lease {
         return result.map_err(|error| {
@@ -450,7 +462,6 @@ fn exchange(
     }
     #[cfg(target_os = "linux")]
     let latch = crate::device_loss::DeviceLost::watch_probe();
-    #[cfg(target_os = "linux")]
     if stop() {
         return Err(Interrupted.into());
     }

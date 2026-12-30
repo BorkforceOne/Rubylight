@@ -3,7 +3,10 @@
 
 use crate::state::{Launch, Session, Shared};
 use butterpollo_win_graphics::capture::{ahead, prepared};
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 /// How long a launch waits for GPU devices older than the display it is about to make. They go as
 /// soon as the driver comes back: at once in a normal start, after 16 s at the most in what users
@@ -55,6 +58,29 @@ fn older_devices(
     Ok(())
 }
 
+/// Launches that began to make their GPU devices. Only the one that has the launch turn adds to it.
+static PREPARED: AtomicU64 = AtomicU64::new(0);
+
+/// Tells a refused launch whether the prepared GPU devices are its own.
+pub(crate) struct OwnGpu(u64);
+impl OwnGpu {
+    /// Call it once the launch has its turn.
+    pub(crate) fn before() -> Self {
+        Self(PREPARED.load(Ordering::Acquire))
+    }
+    /// The launch failed. No stream follows that would take its devices. Those of another device,
+    /// whose launch went well and which connects in a moment, stay; and without the `turn` they
+    /// belong to a later launch.
+    pub(crate) fn failed(self, turn: bool) {
+        if turn && self.made_by(PREPARED.load(Ordering::Acquire)) {
+            prepared::release();
+        }
+    }
+    fn made_by(&self, prepared: u64) -> bool {
+        prepared != self.0
+    }
+}
+
 /// Makes the GPU devices the stream will capture and encode with, while the launch goes on to the
 /// controllers and the game and the client negotiates. Call it once the display is in place
 /// ([`prepared`] says why not before).
@@ -78,6 +104,7 @@ pub(crate) fn prepare_gpu(
     let timeline = launch.timeline.clone();
     #[cfg(windows)]
     let host = std::sync::Arc::downgrade(h);
+    PREPARED.fetch_add(1, Ordering::AcqRel);
     Some(prepared::prepare(
         &output,
         &config,

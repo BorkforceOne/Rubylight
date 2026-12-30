@@ -585,7 +585,10 @@ async fn run_logged(
         Some(
             tokio::task::spawn_blocking(move || {
                 butterpollo_win_graphics::nvidia_profile::apply_configured(&nvidia_config);
-                butterpollo_win_graphics::capture::panel_driver(&nvidia_config)
+                butterpollo_win_graphics::capture::panel_driver(&win_bridge::probe_config(
+                    &nvidia_config,
+                    None,
+                ))
             })
             .await
             .unwrap_or_default(),

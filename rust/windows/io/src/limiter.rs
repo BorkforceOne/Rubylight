@@ -147,6 +147,8 @@ struct State {
     retarget_gen: u64,
     /// `true` while a `retarget_rate` worker is executing RTSS I/O outside [`state()`].
     retarget_busy: bool,
+    /// The first stream's cap is on its way to RTSS: neither missing nor refused.
+    applying: bool,
     /// RTSS cap deferred because the stream started before a Windows user signed in.
     pending_sign_in: Option<PendingSignIn>,
     /// The cap the stream that opened the lease wants.
@@ -571,14 +573,15 @@ fn limiter_warning(
 }
 
 /// Warning describing the active frame limiter state for a stream with `policy`.
-/// Returns `None` while the limiter is cleanly deferred waiting for a Windows user to sign in.
+/// Returns `None` while RTSS still takes the cap, or the limiter is cleanly deferred waiting for a
+/// Windows user to sign in.
 pub fn current_warning(policy: &Policy, explicit: bool) -> Option<String> {
     let state = state().lock().unwrap();
     warning_for_state(&state, policy, explicit)
 }
 
 fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<String> {
-    if state.pending_sign_in.is_some() && state.message.is_empty() {
+    if state.applying || (state.pending_sign_in.is_some() && state.message.is_empty()) {
         return None;
     }
     let explicit = policy.provider != Provider::None
@@ -780,6 +783,7 @@ impl Lease {
                     lease_gen: state.lease_gen,
                     retarget_gen: state.retarget_gen,
                     retarget_busy: false,
+                    applying: false,
                     pending_sign_in: None,
                     policy: None,
                     driver: None,
@@ -960,6 +964,7 @@ impl Lease {
         guard.message = message;
         guard.follow = follow;
         guard.process = process;
+        guard.applying = false;
         guard.pending_sign_in = pending_sign_in;
         guard.users = 1;
         sync_flags(&guard);
@@ -1105,6 +1110,8 @@ struct RetargetOps<Avail, StandDown, RetargetCap, ApplyFromNone> {
 fn start_apply(state: &mut State) {
     debug_assert_eq!(state.users, 0);
     state.users = 1;
+    // Without this RTSS looks missing, and the driver caps every game that starts meanwhile.
+    state.applying = true;
     sync_flags(state);
 }
 
@@ -1577,6 +1584,8 @@ pub fn status(config: &Config) -> Json {
         (
             if driver::holds(&state) {
                 "nvidia".into()
+            } else if state.applying {
+                "rtss".into()
             } else {
                 state.active.clone()
             },

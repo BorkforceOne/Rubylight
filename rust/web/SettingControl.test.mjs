@@ -224,6 +224,24 @@ test('a settings row shows its caution under the control', async () => {
   assert.doesNotMatch(render(SettingRow, { props }).body, /data-caution/);
 });
 
+test('the Linux frame limiter hands over the launch option for a Steam that was open', async () => {
+  const { default: SettingRow } = await server.ssrLoadModule('/src/components/settings/SettingRow.svelte');
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const windows = schema.settings.find((item) => item.key === 'frame_limiter_enable');
+  const [linux] = linuxSettings([windows]);
+  const row = (setting, value, more = {}) => render(SettingRow, { props: { setting, value, stored: true, changed: false,
+    resetting: false, differs: false, onchange() {}, onreset() {}, onundo() {}, oninvalid() {}, ...more } }).body;
+  const option = /<code[^>]*>RUBYLIGHT_LIMITER=1 %command%<\/code>/;
+  for (const value of ['auto', 'always']) {
+    const shown = row(linux, value);
+    assert.match(shown, option);
+    assert.match(shown, /aria-label="Copy the command"/);
+  }
+  assert.doesNotMatch(row(linux, 'off'), option);
+  assert.doesNotMatch(row(linux, 'auto', { unavailable: 'Not available on this PC' }), option);
+  assert.doesNotMatch(row(windows, 'auto'), /RUBYLIGHT_LIMITER/);
+});
+
 test('a setting read only at the start says beside it that it waits for a restart (#329)', async () => {
   const { default: SettingRow } = await server.ssrLoadModule('/src/components/settings/SettingRow.svelte');
   const { awaitingRestart, settingsOnly } = await server.ssrLoadModule('/src/components/settings/values.ts');

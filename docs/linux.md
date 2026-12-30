@@ -107,8 +107,10 @@ where available.
 If the package is incomplete or does not get as far as opening its display
 within 6 seconds, Rubylight logs the reason and tries system Gamescope once if
 installed. To use
-system Gamescope directly, set `RUBYLIGHT_GAMESCOPE=0` in the host's environment
-and restart the host.
+system Gamescope directly, choose **Settings → Games → App behavior → Gamescope to use →
+The system’s Gamescope**. It counts from the next game start. `RUBYLIGHT_GAMESCOPE=0` in the
+host's environment still does the same and wins over the setting; any other value there means
+Automatic.
 For HDR, enable HDR on the client before starting
 the game. The game needs a compatible Vulkan layer and the capture path must
 negotiate 10-bit BT.2020 PQ buffers.
@@ -264,10 +266,12 @@ Work opens all the same, and Rubylight's start page says why:
   draws fewer frames, because the stream really gets its pictures. Only that worker
   gets `CAP_SYS_NICE`, and it drops the capability once the GPU is open. It takes
   the pictures the desktop hands over on the graphics card (DMA-BUF). Where it
-  cannot start or the pictures come another way, the host encodes as before. Start the host with
-  `RUBYLIGHT_GPU_PRIORITY=normal` to switch it off. `high` also asks for the
-  higher priority inside the host itself, for drivers that give it to everybody.
-  VA-API and NVENC keep their own priorities.
+  cannot start or the pictures come another way, the host encodes as before. To give the game
+  those frames back, choose **Settings → Expert → Encoder → GPU priority of the stream → Normal**.
+  **High** also asks for the higher priority inside the host itself, for drivers that give it to
+  everybody. VA-API and NVENC keep their own priorities. A change counts from the next stream.
+  `RUBYLIGHT_GPU_PRIORITY=normal` or `high` in the host's environment still works and wins over
+  the setting.
 
 - Choose a GPU with VA-API on AMD or Intel, or NVENC on NVIDIA. For CPU encoding,
   choose **Software** explicitly. Automatic reports an unavailable hardware encoder.
@@ -318,8 +322,10 @@ Work opens all the same, and Rubylight's start page says why:
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
-  pass a frame cap to its Vulkan layer. When Steam is already open, use
-  `RUBYLIGHT_LIMITER=1 %command%` in the game's launch options. Set
+  pass a frame cap to its Vulkan layer. A Steam that is already open
+  starts games without it, even when the client launches them. Use
+  `RUBYLIGHT_LIMITER=1 %command%` in the game's launch options then; **Settings → Picture →
+  Frame limiter** has it ready to copy. Set
   `DISABLE_RUBYLIGHT_LIMITER=1` for games with their own limiter. Use the game's controls
   with OpenGL, 32-bit games and containers that cannot see the layer.
 

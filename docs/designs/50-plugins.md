@@ -43,7 +43,7 @@ A choice the player made in the View menu beats the plugin. High contrast switch
 
 ```json
 { "format": 1, "id": "showcase", "version": 1, "name": "Showcase",
-  "author": "RamazanKara", "license": "CC0-1.0", "best": ["tv", "handheld"],
+  "author": "RamazanKara", "idea": "freender", "license": "CC0-1.0", "best": ["tv", "handheld"],
   "summary": "One game, one big Play button.", "description": "…",
   "palettes": [{ "id": "ruby", "name": "Ruby", "night": { "canvas": "#060608", "surface": "#141419",
     "control": "#23232B", "selected": "#33333D", "text": "#FFFFFF", "quiet": "#CFCFD8", "accent": "#CE1E49" } }],
@@ -115,7 +115,7 @@ Ticket numbers are from the nightjar repository.
 
 | Plugin | Idea | Ticket |
 | --- | --- | --- |
-| **Showcase** | The last game fills the TV, one big round Play. Down brings one row of wide covers, Up the bar. Ruby, Amber, Teal | #507. Ask freender before naming them for the idea and offer to build on their prototype |
+| **Showcase** | The last game fills the TV, one big round Play. Down brings one row of wide covers, Up the bar. Ruby, Amber, Teal | #507. freender agreed to be named for the idea on 30 December 2026: the `idea` field, shown as "Idea" under the author |
 | **Almanac** | A reference book: serif titles, paper by day, ratings, time to finish, similar games you own | #520, the half that needs no new source |
 | **High Score** | An arcade at night: thick frames, pixel titles, a glowing floor, square covers | |
 | **Pebble** | Soft and round with big covers, for a family tablet | |
