@@ -35,8 +35,7 @@ const rest = [
       <div class="ask">
         <Choice lang={lang} address>
           <p class="next">
-            <Button href={to('pc', lang)} kind="primary" size="large" lang={lang} data-start>{t.button}</Button>
-            <Button href={to('nightjar', lang)} kind="primary" size="large" lang={lang} data-start="whole" hidden>{t.nightjar}</Button>
+            <Button href={to('pc', lang)} kind="primary" size="large" lang={lang}>{t.button}</Button>
             <Send link="" lang={lang} />
           </p>
         </Choice>
@@ -151,8 +150,6 @@ const rest = [
   onChoice(({ card, screen }) => {
     const [pc, device] = [document.getElementById(card), document.getElementById(screen)]
     mine = [pc, device]
-    const whole = !!pc && 'whole' in pc.dataset
-    for (const button of document.querySelectorAll<HTMLElement>('[data-start]')) button.hidden = (button.dataset['start'] === 'whole') !== whole
     const send = document.querySelector<HTMLElement>('.next [data-link]')
     if (send) send.dataset['link'] = write('', { card, screen })
     if (device) follow(device)

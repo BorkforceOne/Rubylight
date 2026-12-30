@@ -23,9 +23,9 @@ export const glance = {
 }
 
 const en = {
-  title: 'Rubylight for Windows and Linux: PC games on every screen',
-  description: 'Get Rubylight free for Windows and Linux, and play your PC games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
-  heading: 'The PC your whole house plays on.',
+  title: 'Rubylight for Windows, Mac and Linux',
+  description: 'Get Rubylight free for Windows, Mac and Linux and play your games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
+  heading: 'Your games on every screen.',
   lead: 'Install Rubylight once, and your games are on every screen: smooth and with little delay, in up to 8K and HDR, with the controller you already have.',
   picture: 'A paper house, cut open. The PC glows in the attic, and somebody plays in every room.',
 
@@ -34,6 +34,7 @@ const en = {
   fits: [
     { title: 'Windows 10 and 11', text: 'With Radeon, GeForce or Intel graphics.', link: 'Find your card' },
     { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS: one line installs it.', link: 'The line for it', card: 'mac-linux' },
+    { title: 'Mac', text: 'Apple silicon and macOS 13 or later. Give each device a display of its own.', link: 'Set up your Mac', card: 'mac-pc' },
     { title: 'Windows 11, from 23H2 on', text: 'Every device gets a display made for it, and the PC’s own monitors go dark while you play.' },
     {
       title: 'Windows Pro, Education or Enterprise',
@@ -41,16 +42,16 @@ const en = {
     },
   ],
   phone: {
-    one: 'On your PC: Rubylight',
-    send: 'Send the link to my PC',
-    copy: 'Copy the link for my PC',
+    one: 'On your PC or Mac: Rubylight',
+    send: 'Send the link',
+    copy: 'Copy the link',
     copied: 'Link copied',
     or: 'Or open this address there:',
     there: 'Open this address there:',
-    share: 'Open this on the PC with your games.',
+    share: 'Open this on the PC or Mac with your games.',
     two: 'On this device: Nightjar',
     twoApple: 'On this device: Moonlight',
-    already: 'Sunshine, Apollo or Vibepollo already running on your PC? Nightjar works with them, too.',
+    already: 'Pair Nightjar with your PC or Mac to start playing.',
     next: 'What comes next',
   },
   linux: {
@@ -62,10 +63,10 @@ const en = {
     nightjar: 'Get Nightjar for Linux',
   },
   other: {
-    needs: 'Rubylight goes on the PC with your games, with Windows or Linux.',
+    needs: 'Rubylight goes on the computer with your games, on Windows, macOS or Linux.',
     arm: 'Rubylight goes on a PC with an Intel or AMD processor.',
     there: 'Open rubylight.de/pc there.',
-    mac: 'And you can play on this Mac, with Nightjar.',
+    mac: 'Stream games or your desktop from this Mac.',
     deck: 'And you can play on this Steam Deck, with Nightjar.',
     steamos: 'Rubylight installs on SteamOS 3.8 or newer, too, and streams its games to your other screens.',
     line: 'The line for it',
@@ -73,7 +74,7 @@ const en = {
     file: 'Download the Windows file here',
   },
 
-  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, then three with the device you play on. On Linux, one line does the first two.' },
+  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, then three with the device you play on. On Linux, one line does the first two. On a Mac, start with the Mac guide, then skip to step 3.' },
 
   open: {
     title: 'Open the file',
@@ -108,7 +109,7 @@ const en = {
     asks: 'What it asks',
     questions: [
       { says: 'Install the virtual gamepad driver for controllers', means: 'With it, you play with a controller. The box is checked already.' },
-      { says: 'Install USB audio and haptics support', means: 'For the fine vibration and the sound of a DualSense or Steam Deck.' },
+      { says: 'Install USB audio and haptics support', means: 'For your microphone without Steam, and for fine vibration and sound on a DualSense or Steam Deck.' },
       { says: 'Turn on Wake-on-LAN', means: 'Your device wakes the PC over its network cable, so you can start from the sofa.' },
     ],
   },
@@ -235,10 +236,10 @@ const en = {
 export type PcText = typeof en
 
 const de: PcText = {
-  title: 'Rubylight für Windows und Linux: PC-Spiele im ganzen Haus',
+  title: 'Rubylight für Windows, Mac und Linux',
   description:
-    'Rubylight kostenlos für Windows und Linux: Spiel deine PC-Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
-  heading: 'Der PC, auf dem das ganze Haus spielt.',
+    'Rubylight kostenlos für Windows, Mac und Linux. Spiel deine Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
+  heading: 'Deine Spiele auf jedem Bildschirm.',
   lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: flüssig und mit wenig Verzögerung, in bis zu 8K und HDR, mit dem Controller, den du hast.',
   picture: 'Ein aufgeschnittenes Papierhaus. Unter dem Dach leuchtet der PC, und in jedem Zimmer spielt jemand.',
 
@@ -246,6 +247,7 @@ const de: PcText = {
   fits: [
     { title: 'Windows 10 und 11', text: 'Mit Radeon-, GeForce- oder Intel-Grafik.', link: 'Deine Karte finden' },
     { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS: Eine Zeile installiert es.', link: 'Zur Zeile', card: 'mac-linux' },
+    { title: 'Mac', text: 'Apple-Chip und macOS ab 13. Gib jedem Gerät ein eigenes Display.', link: 'Mac einrichten', card: 'mac-pc' },
     { title: 'Windows 11 ab 23H2', text: 'Jedes Gerät bekommt ein Display nach Maß, und die Monitore am PC bleiben dunkel, solange du spielst.' },
     {
       title: 'Windows Pro, Education oder Enterprise',
@@ -253,16 +255,16 @@ const de: PcText = {
     },
   ],
   phone: {
-    one: 'Auf deinem PC: Rubylight',
-    send: 'Link an meinen PC senden',
-    copy: 'Link für meinen PC kopieren',
+    one: 'Auf deinem PC oder Mac: Rubylight',
+    send: 'Link senden',
+    copy: 'Link kopieren',
     copied: 'Link kopiert',
     or: 'Oder öffne dort diese Adresse:',
     there: 'Öffne dort diese Adresse:',
-    share: 'Auf dem PC mit deinen Spielen öffnen.',
+    share: 'Auf dem PC oder Mac mit deinen Spielen öffnen.',
     two: 'Auf diesem Gerät: Nightjar',
     twoApple: 'Auf diesem Gerät: Moonlight',
-    already: 'Läuft auf deinem PC schon Sunshine, Apollo oder Vibepollo? Damit funktioniert Nightjar auch.',
+    already: 'Kopple Nightjar mit deinem PC oder Mac und spiel los.',
     next: 'So geht’s weiter',
   },
   linux: {
@@ -274,10 +276,10 @@ const de: PcText = {
     nightjar: 'Nightjar für Linux holen',
   },
   other: {
-    needs: 'Rubylight kommt auf den PC mit deinen Spielen, mit Windows oder Linux.',
+    needs: 'Rubylight kommt auf den Rechner mit deinen Spielen, mit Windows, macOS oder Linux.',
     arm: 'Rubylight kommt auf einen PC mit einem Prozessor von Intel oder AMD.',
     there: 'Öffne dort rubylight.de/pc.',
-    mac: 'Und auf diesem Mac kannst du spielen, mit Nightjar.',
+    mac: 'Streame Spiele oder deinen Desktop von diesem Mac.',
     deck: 'Und auf diesem Steam Deck kannst du spielen, mit Nightjar.',
     steamos: 'Rubylight gibt es auch für SteamOS ab 3.8. Dann streamst du die Spiele von dort auf deine anderen Bildschirme.',
     line: 'Zur Zeile',
@@ -285,7 +287,7 @@ const de: PcText = {
     file: 'Die Windows-Datei hier herunterladen',
   },
 
-  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, dann drei mit dem Gerät, auf dem du spielst. Unter Linux erledigt eine Zeile die ersten zwei.' },
+  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, dann drei mit dem Gerät, auf dem du spielst. Unter Linux erledigt eine Zeile die ersten zwei. Am Mac folgst du zuerst der Mac-Anleitung und machst bei Schritt 3 weiter.' },
 
   open: {
     title: 'Öffne die Datei',
@@ -321,7 +323,7 @@ const de: PcText = {
     asks: 'Was es fragt',
     questions: [
       { says: 'Install the virtual gamepad driver for controllers', means: 'Damit spielst du mit einem Controller. Das Häkchen ist schon gesetzt.' },
-      { says: 'Install USB audio and haptics support', means: 'Für die feine Vibration und den Ton von DualSense und Steam Deck.' },
+      { says: 'Install USB audio and haptics support', means: 'Für dein Mikrofon ohne Steam und für die feine Vibration und den Ton von DualSense und Steam Deck.' },
       { says: 'Turn on Wake-on-LAN', means: 'Dein Gerät weckt den PC über sein Netzwerkkabel, und du startest vom Sofa aus.' },
     ],
   },
