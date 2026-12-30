@@ -71,7 +71,17 @@ int rl_qp_read(struct rl_qp *q, const uint8_t *data, size_t bytes, uint32_t *val
 int rl_x264_bitrate(struct rl_x264 *e, int32_t kbps, int32_t vbv_kbits);
 int rl_x264_invalidate(struct rl_x264 *e, int64_t from);
 
-/* A failed GPU submission is terminal in this process, including child checks. */
+/* Terminal I/O errors belong to one DRM render node. Each public entry
+ * selects its card for nested Vulkan, CUDA and codec calls, restoring the
+ * previous one even when an output callback re-enters the library. */
+unsigned rl_gpu_node(const char *node);
+int rl_gpu_failed(unsigned card);
+void rl_gpu_fail(unsigned card);
+int rl_gpu_any_failed(void);
+unsigned rl_gpu_current(void);
+unsigned rl_gpu_enter(unsigned card);
+void rl_gpu_leave(unsigned *previous);
+#define RL_GPU_SCOPE(card) unsigned previous_card __attribute__((cleanup(rl_gpu_leave))) = rl_gpu_enter(card)
 int rl_gpu_stopped(void);
 void rl_gpu_stop(void);
 struct rl_av;

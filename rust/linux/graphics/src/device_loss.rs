@@ -8,22 +8,30 @@ impl DeviceLost {
     /// Set only by our AMD stall watch, independent of a native EIO.
     pub const AMD_TIMEOUT: Self = Self(libc::ETIMEDOUT);
     /// An encoder I/O error can mean a video-ring reset. Never open another
-    /// context on the affected process, unlike a disconnected render node.
+    /// context on the affected node until the host restarts.
     pub fn fatal(self) -> bool {
         self.0 == libc::EIO || self == Self::AMD_TIMEOUT
     }
-    pub fn fatal_latched() -> bool {
-        rubylight_linux_encode::hardware_stopped()
+    pub fn latched(node: Option<&str>) -> Option<Self> {
+        use rubylight_linux_encode::Card;
+        (Card::any_stopped() && Card::new(node).stopped()).then_some(Self(libc::EIO))
     }
-    pub fn latched() -> Option<Self> {
-        Self::fatal_latched().then_some(Self(libc::EIO))
+
+    pub fn selected(config: &butterpollo_config::config::Config) -> Option<Self> {
+        if !rubylight_linux_encode::Card::any_stopped() {
+            return None;
+        }
+        let node = crate::capture::stream_node(config).ok();
+        Self::latched(node.as_deref().and_then(std::path::Path::to_str))
     }
-    pub fn latch() -> Self {
-        rubylight_linux_encode::stop_hardware();
+
+    pub fn latch(node: Option<&str>) -> Self {
+        rubylight_linux_encode::Card::new(node).stop();
         Self(libc::EIO)
     }
-    pub fn check() -> anyhow::Result<()> {
-        if let Some(loss) = Self::latched() {
+
+    pub fn check(node: Option<&str>) -> anyhow::Result<()> {
+        if let Some(loss) = Self::latched(node) {
             return Err(loss.into());
         }
         Ok(())
@@ -32,7 +40,7 @@ impl DeviceLost {
     /// The render node can disappear when an external GPU is disconnected. Driver errors
     /// on a node which still exists are reported by the encoder or capture itself.
     pub fn capture(gpu: &crate::capture::Device) -> Option<Self> {
-        if let Some(loss) = Self::latched() {
+        if let Some(loss) = Self::latched(gpu.node.as_deref().and_then(std::path::Path::to_str)) {
             return Some(loss);
         }
         gpu.node

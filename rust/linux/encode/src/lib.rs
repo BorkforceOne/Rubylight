@@ -326,15 +326,29 @@ unsafe extern "C" fn emit(context: *mut c_void, piece: *const ffi::Piece) {
     }
 }
 
-/// Stop all further GPU work in this process, including when a codec child
-/// reports a fatal driver error. This state has no reset short of a restart.
-pub fn stop_hardware() {
-    // SAFETY: this only stores to the native process-wide atomic.
-    unsafe { ffi::rl_gpu_stop() }
-}
-pub fn hardware_stopped() -> bool {
-    // SAFETY: this only reads the same atomic.
-    unsafe { ffi::rl_gpu_stopped() != 0 }
+/// A native I/O failure is terminal for this render node until restart.
+/// The index is resolved once, before the worker starts.
+#[derive(Clone, Copy, Default)]
+pub struct Card(u32);
+
+impl Card {
+    pub fn new(node: Option<&str>) -> Self {
+        let path = node.and_then(|path| CString::new(path).ok());
+        // SAFETY: the name remains valid while the native parser reads it.
+        Self(unsafe { ffi::rl_gpu_node(path.as_ref().map_or(ptr::null(), |s| s.as_ptr())) })
+    }
+    pub fn stop(self) {
+        // SAFETY: only the native parser or the default slot can construct a card.
+        unsafe { ffi::rl_gpu_fail(self.0) }
+    }
+    pub fn stopped(self) -> bool {
+        // SAFETY: the index is valid for the lifetime of the process.
+        unsafe { ffi::rl_gpu_failed(self.0) != 0 }
+    }
+    pub fn any_stopped() -> bool {
+        // SAFETY: reads only the native summary flag.
+        unsafe { ffi::rl_gpu_any_failed() != 0 }
+    }
 }
 
 /// Opens what NVENC needs to take GPU buffers from the render node `device`, and keeps it for the

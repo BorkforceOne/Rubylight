@@ -240,7 +240,7 @@ fn amd_integrated(slot: &str, node: &Path) -> Option<bool> {
     if let Some((_, integrated)) = known.iter().find(|(name, _)| name == slot) {
         return Some(*integrated);
     }
-    if crate::device_loss::DeviceLost::fatal_latched()
+    if crate::device_loss::DeviceLost::latched(node.to_str()).is_some()
         || node
             .to_str()
             .and_then(crate::encoder::interrupted::reason)

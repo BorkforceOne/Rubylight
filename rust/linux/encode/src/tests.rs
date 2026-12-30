@@ -1317,3 +1317,15 @@ fn vaapi_query_requires_an_encode_profile_entrypoint_and_coded_size() {
     // SAFETY: only the fake attribute query is reached.
     assert_eq!(unsafe { rl_test_vaapi_supports() }, 1);
 }
+
+#[test]
+fn vaapi_fatal_error_stops_only_its_render_node() {
+    unsafe extern "C" {
+        fn rl_test_two_cards() -> i32;
+    }
+    // SAFETY: the fixture uses synthetic node numbers and no driver.
+    assert_eq!(unsafe { rl_test_two_cards() }, 1);
+    assert!(Card::new(Some("/dev/dri/renderD249")).stopped());
+    assert!(!Card::new(Some("/dev/dri/renderD250")).stopped());
+    assert!(!Card::default().stopped());
+}

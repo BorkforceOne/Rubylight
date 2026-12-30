@@ -40,6 +40,7 @@
 enum kind { SOFTWARE, VAAPI, NVENC, VULKAN };
 
 struct rl_av {
+	unsigned card;
 	struct rl_settings s;
 	char *codec_name, *device_name, *preset, *options;
 	const AVCodec *codec;
@@ -101,13 +102,44 @@ static int fail(char *error, size_t room, const char *what, int code)
 	return code < 0 ? code : AVERROR_UNKNOWN;
 }
 
-/* A hardware encoder returning EIO can mean a kernel video-ring reset. Nothing
- * else in this process may submit another picture. Ordinary import refusals
- * and software-codec failures do not trip the latch. */
-static atomic_int gpu_stopped;
+/* DRM's render nodes have distinct minor numbers below 256. The
+ * unnamed/default device has its own slot. No locks on submissions. */
+static atomic_int failed[257], any_failed;
+static _Thread_local unsigned current_card;
 _Thread_local int rl_out_of_memory;
-int rl_gpu_stopped(void) { return atomic_load(&gpu_stopped); }
-void rl_gpu_stop(void) { atomic_store(&gpu_stopped, 1); }
+
+unsigned rl_gpu_node(const char *node)
+{
+	if (!node) return 0;
+	const char *base = strrchr(node, '/');
+	base = base ? base + 1 : node;
+	if (strncmp(base, "renderD", 7) || !base[7]) return 0;
+	unsigned id = 0;
+	for (base += 7; *base; ++base) {
+		if (*base < '0' || *base > '9') return 0;
+		id = 10 * id + (*base - '0');
+		if (id >= 256) return 0;
+	}
+	return id + 1;
+}
+
+int rl_gpu_failed(unsigned card) { return atomic_load(&failed[card]); }
+void rl_gpu_fail(unsigned card)
+{
+	atomic_store(&failed[card], 1);
+	atomic_store(&any_failed, 1);
+}
+int rl_gpu_any_failed(void) { return atomic_load(&any_failed); }
+unsigned rl_gpu_current(void) { return current_card; }
+unsigned rl_gpu_enter(unsigned card)
+{
+	unsigned previous = current_card;
+	current_card = card;
+	return previous;
+}
+void rl_gpu_leave(unsigned *previous) { current_card = *previous; }
+int rl_gpu_stopped(void) { return rl_gpu_failed(current_card); }
+void rl_gpu_stop(void) { rl_gpu_fail(current_card); }
 
 static int stopped(char *error, size_t room)
 {
@@ -357,6 +389,7 @@ static int memory_input(struct rl_av *e, char *error, size_t room)
 
 void *rl_vaapi_open(const char *node, char *error, size_t room)
 {
+	RL_GPU_SCOPE(rl_gpu_node(node));
 	AVBufferRef *device = NULL;
 	if (rl_gpu_stopped()) { stopped(error, room); return NULL; }
 	start_log();
@@ -374,6 +407,7 @@ void rl_vaapi_close(void *device)
 
 struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, size_t room)
 {
+	RL_GPU_SCOPE(rl_gpu_node(s->device));
 	struct rl_av *e = av_mallocz(sizeof(*e));
 	enum AVHWDeviceType type = AV_HWDEVICE_TYPE_NONE;
 	int ret;
@@ -381,6 +415,7 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	if (!e) return NULL;
 	start_log();
 	log_line[0] = 0;
+	e->card = current_card;
 	e->s = *s;
 	e->codec_name = av_strdup(s->codec);
 	e->s.codec = e->codec_name;
@@ -449,6 +484,7 @@ static const struct rl_codec_io codec_io = { avcodec_send_frame, avcodec_receive
 
 int rl_av_supports(struct rl_av *e)
 {
+	RL_GPU_SCOPE(e->card);
 	if (e->kind != VAAPI || !e->device || rl_gpu_stopped()) return -1;
 	return rl_vaapi_supports(e->device, &e->s);
 }
@@ -463,6 +499,7 @@ int rl_av_pipeline(struct rl_av *e)
 
 int rl_av_wait_inputs(struct rl_av *e)
 {
+	RL_GPU_SCOPE(e->card);
 	if (rl_convert_wait_inputs(e->convert)) return 1;
 	rl_gpu_stop();
 	return 0;
@@ -470,6 +507,7 @@ int rl_av_wait_inputs(struct rl_av *e)
 
 int rl_av_drain(struct rl_av *e, rl_emit emit, void *context, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	if (!e->pipeline.held) return 0;
 	int ret = rl_gpu_stopped() ? AVERROR(EIO) :
 		rl_pipeline_step(&e->pipeline, e->ctx, NULL, e->packet, emit, context);
@@ -492,6 +530,7 @@ void rl_av_close_codec(struct rl_av *e)
 
 void rl_av_close(struct rl_av *e)
 {
+	RL_GPU_SCOPE(e->card);
 	rl_worker_close(e->worker);
 	rl_av_close_codec(e);
 	avfilter_graph_free(&e->graph);
@@ -517,6 +556,7 @@ void rl_av_close(struct rl_av *e)
 
 int rl_av_planes(struct rl_av *e, struct rl_plane planes[3], char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	int ret, i;
 
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
@@ -606,6 +646,7 @@ static int shared_vulkan(struct rl_av *e)
 
 static int prepare(const char *device, int require_high, char *error, size_t room)
 {
+	RL_GPU_SCOPE(rl_gpu_node(device));
 	if (rl_gpu_stopped()) return stopped(error, room);
 	struct rl_av e = { .device_name = (char *)device };
 	int ret;
@@ -642,6 +683,7 @@ static enum AVPixelFormat wave_format(const struct rl_settings *s)
  * No captured buffer is borrowed while the host encodes locally. */
 int rl_worker_prime(struct rl_av *e)
 {
+	RL_GPU_SCOPE(e->card);
 	char error[256];
 	static const uint8_t black[64 * 64 * 4];
 	AVFrame *rgb = av_frame_alloc(), *planes = av_frame_alloc();
@@ -914,6 +956,7 @@ static int imported(int ret)
  * the first stream picture, without starting a second VCN encode session. */
 int rl_av_check_import(struct rl_av *e, const struct rl_dmabuf *image, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	if (rl_gpu_stopped()) return stopped(error, room);
 	if (e->kind != VAAPI || e->ctx || e->input) return fail(error, room, "expected a new VA-API device", AVERROR(EINVAL));
 	AVFrame *frame = av_frame_alloc();
@@ -951,6 +994,7 @@ struct rl_av *rl_warp_open(const char *node)
 
 int rl_warp_run(struct rl_av *e, const struct rl_dmabuf *image, const struct rl_warp *pass, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	if (rl_gpu_stopped()) return stopped(error, room);
 	e->warp = pass;
 	int ret = from_dmabuf(e, image, NULL, error, room);
@@ -961,6 +1005,7 @@ int rl_warp_run(struct rl_av *e, const struct rl_dmabuf *image, const struct rl_
 int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, size_t boundary,
 	       size_t *bytes, size_t *count, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	int ret;
 	if (rl_gpu_stopped()) return stopped(error, room);
 	if (!e->wave || !boundary || budget < 16) return fail(error, room, "invalid PyroWave request", AVERROR(EINVAL));
@@ -991,6 +1036,7 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packets, void *bytes, size_t size,
 		    char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	if (rl_gpu_stopped()) return stopped(error, room);
 	if (rl_worker_copy(e->worker, count, packets, bytes, size)) return 0;
 	return rl_wave_packetize(e->wave, boundary, count, packets, bytes, size, error, room);
@@ -1042,6 +1088,7 @@ int rl_av_can_repeat(const struct rl_av *e)
 int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number, int keyframe, int repeat,
 		 rl_emit emit, void *context, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->wave) return fail(error, room, "PyroWave requires a frame budget", AVERROR(EINVAL));
 	if (repeat && !rl_av_can_repeat(e)) return fail(error, room, "the encoder still holds the picture", AVERROR(EBUSY));
@@ -1144,6 +1191,7 @@ int rl_av_live_bitrate(const struct rl_av *e)
 
 int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error, size_t room)
 {
+	RL_GPU_SCOPE(e->card);
 	AVBufferRef *frames;
 	int ret;
 
@@ -1240,6 +1288,7 @@ done:
 int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width, int height, const struct rl_view *view,
 		    uint8_t *out, size_t length, int times, char *error, size_t room)
 {
+	RL_GPU_SCOPE(rl_gpu_node(s->device));
 	if (rl_gpu_stopped()) return stopped(error, room);
 	AVBufferRef *device = NULL, *frames = NULL;
 	AVFrame *memory = av_frame_alloc(), *rgb = av_frame_alloc(), *planes = av_frame_alloc(), *back = av_frame_alloc();
@@ -1452,4 +1501,20 @@ int rl_test_nvenc_close(const struct rl_codec_io *io, void *opaque, int flush)
 	}
 	rl_av_close(e);
 	return ret;
+}
+
+/* Fake render nodes only. Exercise the same fatal paths as submission,
+ * including a nested operation on a healthy second card. */
+int rl_test_two_cards(void)
+{
+	unsigned a = rl_gpu_node("/dev/dri/renderD249"), b = rl_gpu_node("/dev/dri/renderD250");
+	RL_GPU_SCOPE(a);
+	gpu_result(AVERROR(EIO));
+	if (!rl_gpu_stopped()) return 0;
+	{
+		RL_GPU_SCOPE(b);
+		gpu_result(AVERROR(EAGAIN));
+		if (rl_gpu_stopped()) return 0;
+	}
+	return rl_gpu_stopped() && !rl_gpu_failed(b);
 }

@@ -160,10 +160,10 @@ fn takes_buffer(image: &GpuImage) -> bool {
 }
 /// Prepare only the backend selected by this launch. A failed preparation never changes it.
 pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
-    crate::device_loss::DeviceLost::check()?;
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
     let node = device.render_node()?;
+    crate::device_loss::DeviceLost::check(Some(node))?;
     let _launch = amd::enter(backend, Some(node), false)?;
     if backend == "nvenc" {
         native::prepare_nvenc(Some(node))?;
@@ -189,9 +189,9 @@ fn check_import<T>(
 /// Admission is separate from the import result. A busy check can
 /// delay or refuse this start, never teach capture to leave the GPU.
 pub(crate) fn import_check(image: &GpuImage) -> Result<impl FnOnce() -> Result<()> + '_> {
-    crate::device_loss::DeviceLost::check()?;
     let backend = encoder_policy::backend("auto", image.gpu.vendor, &image.gpu.display.adapter)?;
     let node = image.gpu.render_node()?;
+    crate::device_loss::DeviceLost::check(Some(node))?;
     let mut launch = amd::enter(backend, Some(node), false)?;
     let settings = native::Settings {
         backend: match backend {
@@ -270,7 +270,9 @@ fn open(
     let wave = stream.codec == 3;
     let in_software = !wave && software(tuning);
     if !in_software {
-        crate::device_loss::DeviceLost::check()?;
+        crate::device_loss::DeviceLost::check(
+            device.node.as_deref().and_then(std::path::Path::to_str),
+        )?;
     }
     let backend = encoder_policy::for_stream(
         tuning.get("encoder", "auto"),
@@ -376,7 +378,9 @@ fn open(
     let encoder = ready.and_then(|()| native::Encoder::open_prepared(&settings, prepared.as_ref()));
     let mut encoder = encoder.map_err(|error| {
         let error = anyhow::Error::new(error);
-        if !in_software && let Some(loss) = crate::device_loss::DeviceLost::latched() {
+        if !in_software
+            && let Some(loss) = crate::device_loss::DeviceLost::latched(settings.device.as_deref())
+        {
             return error.context(loss);
         }
         match backend {
@@ -853,7 +857,7 @@ impl Encoder {
         } else if self.worker.amd().is_some_and(amd::Lease::paused) {
             Some(crate::device_loss::DeviceLost::AMD_TIMEOUT)
         } else {
-            crate::device_loss::DeviceLost::latched()
+            self.worker.native_loss()
         }
     }
     pub fn adapter(&self) -> Option<&str> {
@@ -923,9 +927,6 @@ impl Encoder {
         tuning: &Config,
         shared: &mut SharedDevice,
     ) -> Result<Self> {
-        if config.codec == 3 || !software(tuning) {
-            crate::device_loss::DeviceLost::check()?;
-        }
         let device = shared.open(display, tuning)?;
         open(
             config,

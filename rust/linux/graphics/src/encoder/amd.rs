@@ -173,7 +173,7 @@ pub(super) fn enter(backend: &str, node: Option<&str>, check: bool) -> Result<Op
         .or_default()
         .clone();
     let lease = gate.enter(check, Duration::from_secs(2))?;
-    crate::device_loss::DeviceLost::check()?;
+    crate::device_loss::DeviceLost::check(Some(node))?;
     Ok(Some(lease))
 }
 

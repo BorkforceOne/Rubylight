@@ -272,6 +272,18 @@ fn checked(reply: Result<Reply>) -> Result<Outcome> {
 }
 
 impl Request {
+    #[cfg(target_os = "linux")]
+    fn selection(&self) -> Config {
+        let mut config = Config::default();
+        config.values.clone_from(&self.encoder_options);
+        config
+            .values
+            .insert("adapter_name".into(), self.adapter_name.clone());
+        config
+            .values
+            .insert("adapter_pnp_id".into(), self.adapter_pnp_id.clone());
+        config
+    }
     /// A request for the GPU a stream with `config` encodes on.
     fn on_gpu_of(config: &Config) -> Self {
         Self {
@@ -351,7 +363,9 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, _: &dyn UserLauncher) -> Resu
 #[cfg(not(target_os = "macos"))]
 fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
     #[cfg(target_os = "linux")]
-    crate::device_loss::DeviceLost::check()?;
+    if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+        return Err(loss.into());
+    }
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
@@ -402,7 +416,8 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     // then crashes or the pipe closes during shutdown.
     #[cfg(target_os = "linux")]
     if matches!(reply, Reply::Lost { fatal: true, .. }) {
-        crate::device_loss::DeviceLost::latch();
+        let node = capture::stream_node(&request.selection()).ok();
+        crate::device_loss::DeviceLost::latch(node.as_deref().and_then(std::path::Path::to_str));
     }
     pipe.send_json(&())?;
     ensure!(
@@ -410,7 +425,9 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
         "optional codec probe failed during shutdown"
     );
     #[cfg(target_os = "linux")]
-    crate::device_loss::DeviceLost::check()?;
+    if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+        return Err(loss.into());
+    }
     Ok(reply)
 }
 
@@ -463,7 +480,7 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
                         Some(_) => Reply::Lost {
                             message,
                             #[cfg(target_os = "linux")]
-                            fatal: crate::device_loss::DeviceLost::fatal_latched(),
+                            fatal: crate::device_loss::DeviceLost::selected(&gpu).is_some(),
                         },
                         None => Reply::Error { message },
                     }
@@ -502,7 +519,9 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
         (true, true, 0x0400_0000),
     ] {
         #[cfg(target_os = "linux")]
-        crate::device_loss::DeviceLost::check()?;
+        if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+            return Err(loss.into());
+        }
         let mode = Negotiated {
             width: 640,
             height: 480,
@@ -627,7 +646,7 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
         message: format!("{error:#}").chars().take(600).collect(),
     });
     #[cfg(target_os = "linux")]
-    let reply = match crate::device_loss::DeviceLost::latched() {
+    let reply = match crate::device_loss::DeviceLost::selected(&request.selection()) {
         Some(loss) => Reply::Lost {
             message: loss.to_string(),
             fatal: true,

@@ -462,7 +462,7 @@ impl Host {
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
     /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
-        if crate::win_bridge::hardware_stopped()
+        if crate::win_bridge::hardware_stopped(config)
             || !matches!(
                 *self.probed_encoder.lock().unwrap(),
                 "nvenc" | "amf" | "videotoolbox"
@@ -901,7 +901,7 @@ impl Host {
         }
         let mut retry_pyrowave = None;
         if !self.stop.load(std::sync::atomic::Ordering::Acquire)
-            && !crate::win_bridge::hardware_stopped()
+            && !crate::win_bridge::hardware_stopped(config)
             && !cfg!(target_os = "macos")
         {
             let (optional, retry) = self.pass_pyrowave_probe(
@@ -1167,7 +1167,7 @@ impl Host {
         let mut soon = (delay < PYROWAVE_AGAIN).then_some(delay);
         let mut attempts = 0;
         loop {
-            if crate::win_bridge::hardware_stopped()
+            if crate::win_bridge::hardware_stopped(&self.config.read().unwrap())
                 || self.pyrowave_crashed_out()
                 || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0
             {

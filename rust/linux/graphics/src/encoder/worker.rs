@@ -66,6 +66,7 @@ struct Shared {
     drawing: AtomicBool,
     recording: Option<Arc<super::interrupted::Recording>>,
     amd_warnings: Option<Arc<dyn WarningSink>>,
+    card: native::Card,
     /// Slices are put together into whole pictures.
     joined: AtomicBool,
     /// Last completed rate request and the corresponding encoder rate.
@@ -94,6 +95,7 @@ impl Worker {
         warnings: Arc<dyn WarningSink>,
     ) -> Result<Self> {
         let mut shared = Shared::new(settings.whole_frames)?;
+        shared.card = native::Card::new(settings.device.as_deref());
         shared.recording = active
             .lease
             .as_ref()
@@ -164,7 +166,7 @@ impl Worker {
                         }
                         let result = encoding.run(job, lost, &state, &mut finished);
                         if let Some(record) = &state.recording {
-                            record.finished(result.is_err() && native::hardware_stopped());
+                            record.finished(result.is_err() && state.card.stopped());
                         }
                         result
                     });
@@ -183,7 +185,7 @@ impl Worker {
                         let loss = if settings.backend == native::Backend::Software {
                             None
                         } else {
-                            crate::device_loss::DeviceLost::latched()
+                            state.native_loss()
                         };
                         if let Some(loss) = loss {
                             let mut input = lock(&state.input);
@@ -250,6 +252,9 @@ impl Worker {
     }
     pub fn backlog(&self) -> usize {
         self.shared.backlog.load(Ordering::Acquire)
+    }
+    pub fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
+        self.shared.native_loss()
     }
     pub fn amd(&self) -> Option<&super::amd::Lease> {
         self.amd.as_deref()
@@ -387,6 +392,11 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
     true
 }
 impl Shared {
+    fn native_loss(&self) -> Option<crate::device_loss::DeviceLost> {
+        self.card
+            .stopped()
+            .then_some(crate::device_loss::DeviceLost(libc::EIO))
+    }
     fn new(whole_frames: bool) -> Result<Self> {
         Ok(Self {
             input: Mutex::default(),
@@ -397,6 +407,7 @@ impl Shared {
             drawing: AtomicBool::new(false),
             recording: None,
             amd_warnings: None,
+            card: native::Card::default(),
             joined: AtomicBool::new(whole_frames),
             rate: AtomicU64::default(),
         })
@@ -908,7 +919,7 @@ impl Encoding {
             if let Err(error) = result {
                 let maker = job.image.texture.maker();
                 retire_failed_input(job.image.texture, || self.active.encoder.wait_for_inputs());
-                if !native::hardware_stopped()
+                if !shared.card.stopped()
                     && !*finished
                     && self.spent.pictures == 0
                     && shared.retry_in_memory(&job.image.gpu, maker)
