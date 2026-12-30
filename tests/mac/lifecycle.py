@@ -7,12 +7,12 @@ import time
 from start import Client, owner, stop
 
 
-def until(read, description, timeout=12):
+def until(read, description, timeout=12, interval=.15):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if read():
             return
-        time.sleep(.15)
+        time.sleep(interval)
     raise RuntimeError(f'timed out waiting for {description}')
 
 
@@ -44,19 +44,24 @@ def exercise(args, work, launch_host, motion):
     try:
         web, session, enter = owner(args.port)
         device.pair(enter)
-        app = device.apps()['Desktop']
+        apps = device.apps()
+        app = apps['Desktop']
 
-        def run(name, url, mode, codec, *, kill=False, clip=False):
+        def run(name, url, mode, codec, *, kill=False, clip=False, began=None):
             nonlocal host
             w, h, fps = mode
-            first = work / (name + '.yuv')
+            first = work / (name + '.frame')
+            first.unlink(missing_ok=True)
             env = dict(os.environ, BUTTERPOLLO_TEST_HOST='127.0.0.1', BUTTERPOLLO_TEST_PORT=str(args.port),
                        BUTTERPOLLO_TEST_FIRST_FRAME=str(first), BUTTERPOLLO_TEST_MIN_FPS=str(round(fps * args.min_fps_share)))
-            command = [args.client, url, codec, str(w), str(h), str(fps), '8' if clip else '5', str(args.bitrate), '4']
+            command = [args.client, url, codec, str(w), str(h), str(fps), '8' if clip else '2' if args.relaunch else '5', str(args.bitrate), '4']
             log = work / (name + '.log')
             with log.open('w') as out, subprocess.Popen(command, env=env, stdout=out, stderr=subprocess.STDOUT) as receiver:
                 try:
-                    until(lambda: first.exists() and first.stat().st_size > 0, name + ' first decoded picture')
+                    until(lambda: first.exists() and first.stat().st_size > 0, name + ' first picture', interval=.005)
+                    if began is not None:
+                        # First compressed frame arrival, verified below by the receiver's decoder.
+                        print(f'{name} first_picture_ms={(time.monotonic() - began) * 1000:.1f}', flush=True)
                     if kill:
                         host.kill()
                         host.wait(10)
@@ -82,14 +87,32 @@ def exercise(args, work, launch_host, motion):
             return not (profile / 'audio-recovery.json').exists() and subprocess.check_output([motion, '--state']) == before
 
         small, large = (1280, 720, 60), (1920, 1080, 60)
+        if args.relaunch:
+            mode = small
+            run('warmup', device.launch(app, *mode), mode, 'h264')
+            for n in range(5):
+                for label in ('same', 'resize'):
+                    if label == 'resize':
+                        mode = large if mode == small else small
+                    began = time.monotonic()
+                    device.cancel()
+                    url = device.launch(app, *mode)
+                    run(f'{label}-{n}', url, mode, 'h264', began=began)
+            # The receiver disconnected normally. Replace the app without a quit.
+            began = time.monotonic()
+            run('replace', device.launch(apps['Second'], *small), small, 'h264', began=began)
+            assert device.info().findtext('currentgame') == apps['Second']
+            device.cancel()
+            stop(host)
+            until(restored, 'shutdown immediately after cancel')
+            print('PASS immediate relaunch, app replacement and stop during release')
+            return
         run('start', device.launch(app, *small), small, 'h264', clip=True)
         assert device.info().findtext('currentgame') == app
         resumed = device._get('/resume', rikey=bytes(range(16)).hex(), rikeyid='123',
                               surroundAudioInfo='196610', corever='1').findtext('sessionUrl0')
         run('reconnect', resumed, small, 'h264')
         device.cancel()
-        until(lambda: device.info().findtext('currentgame') == '0', 'quit')
-        until(restored, 'virtual display and sound release before changing size')
         run('resize', device.launch(app, *large), large, 'hevc', clip=True)
         device.cancel()
         stop(host)
@@ -100,6 +123,7 @@ def exercise(args, work, launch_host, motion):
         until(restored, 'display and sound restoration after crash')
         run('recovered', device.launch(app, *large), large, 'hevc')
         device.cancel()
+        until(lambda: device.info().findtext('currentgame') == '0', 'quit')
     finally:
         if host.poll() is None:
             stop(host)
