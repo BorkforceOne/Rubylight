@@ -243,7 +243,12 @@ impl<P: Platform> Owner<P> {
     ) -> Result<(View, bool)> {
         ensure!(!self.stopping, "virtual displays are shutting down");
         ensure!(valid_mode(mode), "invalid virtual display mode");
-        if let Some(view) = self.live.get(&key).map(|live| live.view) {
+        let client = options
+            .relaunch_client
+            .as_deref()
+            .filter(|id| !id.is_empty() && !options.joins && options.screens.is_none())
+            .map(identity);
+        if let Some((view, owner)) = self.live.get(&key).map(|live| (live.view, live.client)) {
             ensure!(!view.resizing, "the virtual display is changing size");
             if !options.joins {
                 let now = view.mode;
@@ -253,10 +258,19 @@ impl<P: Platform> Owner<P> {
                     now.0,
                     now.1
                 );
-                if mode.2 > now.2
+                // The device quit and started again before its last stream let go of the display.
+                // It is this stream's alone, as if that had been in time.
+                let takes_over = client.is_some() && client == owner && view.users == 1;
+                if (mode.2 > now.2 || takes_over && mode.2 != now.2)
                     && let Err(error) = self.change(key, mode)
                 {
                     tracing::warn!(%error, "the shared virtual display keeps its refresh");
+                }
+                if takes_over {
+                    let live = self.lease_mut(key)?;
+                    live.view.users += 1;
+                    tracing::info!("took over the previous stream's virtual display");
+                    return Ok((live.view, false));
                 }
             }
             let live = self.lease_mut(key)?;
@@ -264,11 +278,6 @@ impl<P: Platform> Owner<P> {
             live.view.users += 1;
             return Ok((live.view, true));
         }
-        let client = options
-            .relaunch_client
-            .as_deref()
-            .filter(|id| !id.is_empty() && !options.joins && options.screens.is_none())
-            .map(identity);
         if let Some(view) = self.reclaim(key, client, mode) {
             return Ok((view, false));
         }

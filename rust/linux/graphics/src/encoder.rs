@@ -51,6 +51,19 @@ pub(crate) fn software(config: &Config) -> bool {
     encoder_policy::canonical_name(config.get("encoder", "auto")) == "software"
 }
 
+fn gpu_priority(config: &Config) -> native::GpuPriority {
+    match config.get("stream_gpu_priority", "auto") {
+        "normal" => native::GpuPriority::Normal,
+        "high" => native::GpuPriority::High,
+        _ => native::GpuPriority::Automatic,
+    }
+}
+
+/// Before a stream opens the graphics card. The setting is the PC's, so every stream agrees.
+pub(crate) fn apply_gpu_priority(config: &Config) {
+    native::set_gpu_priority(gpu_priority(config));
+}
+
 /// The optional probe owns its lease in the parent, including cancellation
 /// and reaping of the child. The child has a separate address space.
 pub struct ChildCheck(amd::Lease);
@@ -303,6 +316,7 @@ fn open(
     let wave = stream.codec == 3;
     let in_software = !wave && software(tuning);
     if !in_software {
+        apply_gpu_priority(tuning);
         crate::device_loss::DeviceLost::check(
             device.node.as_deref().and_then(std::path::Path::to_str),
         )?;

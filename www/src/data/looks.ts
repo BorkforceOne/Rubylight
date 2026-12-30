@@ -11,6 +11,8 @@ interface Recipe {
   id: string
   name: string
   author: string
+  /** Who suggested the design, with their permission. */
+  idea?: string
   best: Device[]
   summary: string
   description: string

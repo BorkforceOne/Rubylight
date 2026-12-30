@@ -508,7 +508,13 @@ impl Media {
         let mut upkeep: Option<RouteUpkeep> = None;
         let mut upkeep_dead_warned = false;
         let mut dvr_passthrough_warned = false;
+        #[cfg(not(target_os = "macos"))]
         let mut bursts = butterpollo_media_policy::audio_burst::BurstSchedule::default();
+        #[cfg(target_os = "macos")]
+        let mut bursts =
+            butterpollo_media_policy::audio_burst::BurstSchedule::for_double_deliveries(
+                Duration::from_millis(u64::from(butterpollo_win_io::audio::DELIVERY_MS)),
+            );
         let timer = butterpollo_win_graphics::timing::Timer::new()?;
         let silence = couch.silence(frames);
         // Each pass's packets, in room kept from pass to pass.

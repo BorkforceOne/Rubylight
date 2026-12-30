@@ -16,6 +16,9 @@ const windowsOnly = new Set([
   'library_ea_enabled', 'ea_exclude_games', 'library_ubisoft_enabled', 'ubisoft_exclude_games',
 ]);
 
+// Hidden on other hosts, like the private Gamescope display.
+export const linuxOnly = (key: string): boolean => key.startsWith('gamescope') || key === 'stream_gpu_priority';
+
 // The Linux NVENC backend consumes these options. AMF's controls do not apply to VA-API.
 const nvenc = new Set(['nvenc_preset', 'nvenc_twopass', 'nvenc_split_encode', 'nvenc_vbv_increase']);
 

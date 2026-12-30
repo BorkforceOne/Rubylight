@@ -450,6 +450,36 @@ fn the_same_device_can_resize_the_panel_in_place_and_cancel_again() {
 }
 
 #[test]
+fn a_restart_ahead_of_the_last_release_has_the_display_to_itself() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("shared");
+    let options = stream_options("phone");
+    let first = owner.acquire(key, INITIAL, &options).unwrap().0;
+    let slower = (INITIAL.0, INITIAL.1, 60_000);
+    // The last stream's release is still queued behind this.
+    let (next, attached) = owner.acquire(key, slower, &options).unwrap();
+    assert!(!attached);
+    assert_eq!((next.id, next.mode), (first.id, slower));
+    assert_eq!(owner.platform.shown(first.id), Some(slower));
+    owner.release(key);
+    assert_eq!(owner.view()[&key].users, 1);
+    // And the next restart still finds the panel.
+    owner.release(key);
+    let (again, attached) = owner.acquire(key, SMALLER, &options).unwrap();
+    assert!(!attached);
+    assert_eq!(again.id, first.id);
+    // Another device only joins, and never slows the display down.
+    let tablet = stream_options("tablet");
+    let (_, attached) = owner.acquire(key, SMALLER, &tablet).unwrap();
+    assert!(attached);
+    let (_, attached) = owner
+        .acquire(key, (SMALLER.0, SMALLER.1, 30_000), &options)
+        .unwrap();
+    assert!(attached);
+    assert_eq!(owner.view()[&key].mode, SMALLER);
+}
+
+#[test]
 fn another_identity_or_device_and_a_stale_mode_never_claim_the_panel() {
     for case in ["identity", "device", "mode", "serial", "expired", "gone"] {
         let mut owner = Owner::new(Fake::default());

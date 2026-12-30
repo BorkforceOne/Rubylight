@@ -190,7 +190,8 @@ only for Rubylight and no other service needs it, also run `loginctl disable-lin
 - For private game sessions install Gamescope, libei and Xwayland where
   available (`gamescope`, `libei` and `xorg-xwayland` on Arch).
   Enable Gamescope for the game in the console. Close any already-running
-  desktop copy of its launcher first.
+  desktop copy of its launcher first. With the Rubylight Gamescope package installed too,
+  **Settings → Games → App behavior → Gamescope to use** chooses between the two.
 - The Vulkan limiter loads only for opted-in games. Set
   `DISABLE_RUBYLIGHT_LIMITER=1` for a game with its own limiter.
 - [Virtual displays via DKMS](linux-vdisplay-install.md) are optional and

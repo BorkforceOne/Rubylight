@@ -9,13 +9,16 @@ use std::time::{Duration, Instant};
 /// which Moonlight clients throw packets away.
 const AT_ONCE: Duration = Duration::from_millis(20);
 
-/// A pass that spans more than this is not paced at all, and one whose newest packet is later than
-/// this behind the schedule (a long stall, another device, a quiet endpoint) starts a new one.
+/// A pass that spans more than this is not paced at all (longer only for
+/// [`BurstSchedule::for_double_deliveries`]), and one whose newest packet is later than this behind
+/// the schedule (a long stall, another device, a quiet endpoint) starts a new one.
 const SPAN: Duration = Duration::from_millis(25);
 
 /// The slots of an audio thread's packets, carried from pass to pass.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct BurstSchedule {
+    /// The longest pass that is paced.
+    span: Duration,
     /// The slot of the last packet of the last pass; the next one belongs an interval after it.
     last: Option<Instant>,
 }
@@ -31,7 +34,26 @@ pub struct BurstPass {
     at_once: usize,
 }
 
+impl Default for BurstSchedule {
+    fn default() -> Self {
+        Self {
+            span: SPAN,
+            last: None,
+        }
+    }
+}
+
 impl BurstSchedule {
+    /// For a source that hands over `delivery` of sound at a time, and two of them together as a
+    /// matter of course: macOS cuts 20 ms out of a device's 21.3 ms periods, so every sixteenth
+    /// period completes two. Sent at once, that much sound overruns a client's queue.
+    pub fn for_double_deliveries(delivery: Duration) -> Self {
+        Self {
+            span: SPAN.max(delivery * 2),
+            last: None,
+        }
+    }
+
     /// The pass at `now` that read `packets` packets of `interval` each. An ordinary pass of one
     /// or two is never delayed. No packet is sent later than `now` plus an interval for each
     /// packet before it in the same pass. An endpoint whose period is not a whole number of
@@ -46,7 +68,7 @@ impl BurstSchedule {
             return pass;
         }
         let span = interval.saturating_mul((packets - 1) as u32);
-        if packets < 3 || span > SPAN {
+        if packets < 3 || span > self.span {
             self.last = Some(now);
             return pass;
         }

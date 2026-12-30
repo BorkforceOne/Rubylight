@@ -2,6 +2,7 @@
 //! launch ends its display, game and launchers together, even across a disconnect.
 mod compositor;
 
+use compositor::launch;
 pub(super) use compositor::private_environment;
 
 use super::{Job, Lifetime, Process};
@@ -288,7 +289,7 @@ impl Process {
         let hdr = environment
             .get("SUNSHINE_CLIENT_HDR")
             .is_some_and(|s| s == "true");
-        let (child, gate) = compositor::launch(rate, hdr, cancel, |mut command, layer, limit| {
+        let (child, gate) = launch(app, rate, hdr, cancel, |mut command, layer, limit| {
             let job = Job::gamescope()?;
             command
                 .args(["--backend", "headless", "--expose-wayland"])
