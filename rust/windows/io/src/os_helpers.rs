@@ -54,14 +54,20 @@ pub(crate) fn windows_build() -> Option<u32> {
         })
 }
 
-pub(crate) fn system_library(name: &str) -> Result<libloading::Library> {
+pub(crate) fn system_directory() -> Result<std::path::PathBuf> {
     let mut directory = [0u16; 32768];
     // SAFETY: `directory` is a live writable UTF-16 buffer.
     let length = unsafe { GetSystemDirectoryW(Some(&mut directory)) } as usize;
     if length == 0 || length >= directory.len() {
         bail!("cannot locate the Windows system directory");
     }
-    let path = std::path::PathBuf::from(String::from_utf16(&directory[..length])?).join(name);
+    Ok(std::path::PathBuf::from(String::from_utf16(
+        &directory[..length],
+    )?))
+}
+
+pub(crate) fn system_library(name: &str) -> Result<libloading::Library> {
+    let path = system_directory()?.join(name);
     // SAFETY: `path` is an absolute System32 path; loading runs the installed driver's initialisers.
     Ok(unsafe {
         libloading::os::windows::Library::load_with_flags(path, LOAD_LIBRARY_SEARCH_SYSTEM32.0)?
