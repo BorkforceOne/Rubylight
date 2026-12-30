@@ -334,7 +334,7 @@ impl Injector {
         if let Some(worker) = &self.desktop
             && self.input.policy.guide_button_hotkey.is_some()
         {
-            let pads = gamepads.clone();
+            let pads = std::sync::Arc::downgrade(&gamepads);
             worker.update(move |i| i.input.share_for_guide(pads));
         }
         self.input.use_gamepads(gamepads)

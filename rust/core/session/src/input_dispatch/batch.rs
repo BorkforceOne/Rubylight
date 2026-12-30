@@ -72,7 +72,11 @@ impl<T: Target> Dispatch<T> {
     /// Pre-initializes `self.gamepads` outside `SEND_ORDER` when `events` will press
     /// `guide_button_hotkey`.
     pub(super) fn ensure_gamepads_for_guide(&mut self, events: &[Event]) {
-        if self.gamepads.is_some() || !self.policy.controller || !self.client_controller_allowed {
+        if self.gamepads.is_some()
+            || self.guide_pads.is_some()
+            || !self.policy.controller
+            || !self.client_controller_allowed
+        {
             return;
         }
         let Some(binding) = self.policy.guide_button_hotkey else {
@@ -352,21 +356,15 @@ impl<T: Target> Dispatch<T> {
                         .on_key(guide_binding, *key, *modifiers, *down)
                     {
                         GuideAction::PressGuide => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(true);
-                            }
+                            self.set_guide(true);
                             return Ok(None);
                         }
                         GuideAction::ReleaseGuideSwallow => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(false);
-                            }
+                            self.set_guide(false);
                             return Ok(None);
                         }
                         GuideAction::ReleaseGuideAndPass => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(false);
-                            }
+                            self.set_guide(false);
                         }
                         GuideAction::Swallow => return Ok(None),
                         GuideAction::Pass => {}

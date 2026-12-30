@@ -566,3 +566,19 @@ fn guide_hotkey_preinitializes_gamepads_before_send_order() {
     assert!(injector.gamepads.is_some());
     assert!(injector.guide_hotkey.is_pressed());
 }
+
+#[cfg(windows)]
+#[test]
+fn desktop_guide_does_not_hold_the_controller_across_reconnect() {
+    let mut owner = recording();
+    let mut worker = recording();
+    let pads = owner.gamepads().unwrap();
+    let count = Arc::strong_count(pads);
+    worker.share_for_guide(Arc::downgrade(pads));
+    worker.set_guide(true);
+    worker.set_guide(false);
+    assert_eq!(Arc::strong_count(pads), count);
+    owner.detach_gamepads();
+    worker.set_guide(false);
+    assert!(worker.gamepads.is_none());
+}
