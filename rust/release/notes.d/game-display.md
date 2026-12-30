@@ -1,0 +1,1 @@
+- Custom display settings for a game now take effect even if you previously chose a different display for it. Reset also clears settings saved by older versions.
