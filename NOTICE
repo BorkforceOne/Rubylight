@@ -718,6 +718,8 @@ On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
 formerly Butterpollo) separated Nightjar camera motion from desktop pointer movement
 in client/app/src/main/java/com/limelight/GameOnscreenControls.java, split from the
 Moonlight Android stream activity by Cameron Gutman and contributors (GPL-3.0).
+The same day's changes also keep a secondary or split stream from overwriting
+the camera reference saved by the main stream.
 
 Moonlight iOS/tvOS (Apple TV controller selection)
 
