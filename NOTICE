@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar fixed controller navigation in the First row editor
+in GameMenuActions.java and ui/{StreamMenu,ControlCenterFavorites}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar fixed HDR10 delivery for OpenGL in binding/video/
 {MediaCodecDecoderRenderer,MediaCodecHdrControl,MediaCodecSession}.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
