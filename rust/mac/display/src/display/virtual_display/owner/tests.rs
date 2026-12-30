@@ -19,6 +19,10 @@ struct Fake {
     next_id: Cell<u32>,
     linger: Cell<bool>,
     refused_mode: Cell<Option<Timing>>,
+    /// As on macOS, a mode with a broken rate shows its whole one and is in no list.
+    whole_rates: Cell<bool>,
+    /// macOS lists no mode to pick.
+    unlisted: Cell<bool>,
     lost_apply: Cell<Option<Timing>>,
     stuck: Cell<Option<u32>>,
     /// What macOS shows whatever is applied, until a mode is picked.
@@ -40,6 +44,8 @@ impl Default for Fake {
             modes: RefCell::default(),
             next_id: Cell::new(200),
             linger: Cell::new(false),
+            whole_rates: Cell::default(),
+            unlisted: Cell::default(),
             refused_mode: Cell::default(),
             lost_apply: Cell::default(),
             stuck: Cell::default(),
@@ -106,7 +112,10 @@ impl Platform for Fake {
             "fake refused the mode"
         );
         if self.lost_apply.get() != Some(mode) && self.stuck.get() != Some(*id) {
-            let shown = self.remembered.get().unwrap_or(mode);
+            let mut shown = self.remembered.get().unwrap_or(mode);
+            if self.whole_rates.get() {
+                shown.2 = (shown.2 + 500) / 1000 * 1000;
+            }
             self.modes.borrow_mut().insert(*id, shown);
         }
         Ok(())
@@ -119,6 +128,7 @@ impl Platform for Fake {
             self.now.set(until + Duration::from_millis(500));
             anyhow::bail!("fake helper hangs");
         }
+        ensure!(!self.unlisted.get(), "fake lists no mode");
         ensure!(self.stuck.get() != Some(id), "stuck on the previous mode");
         ensure!(self.lost_apply.get() != Some(mode), "fake lists no mode");
         self.modes.borrow_mut().insert(id, mode);
@@ -546,4 +556,78 @@ fn a_stuck_panel_leaves_time_for_an_ordinary_launch() {
     assert_eq!(owner.platform.shown(fresh.id), Some(SMALLER));
     assert!(owner.platform.now() - began <= handoff::RESIZE + POLL);
     assert!(handoff::RESIZE + DISAPPEAR + 2 * APPEAR + CHANGE < super::super::COMMAND_BUDGET);
+}
+
+/// The rates devices measure on their own screens, and 59.94, with what macOS shows for them.
+const MEASURED: [(u32, u32); 8] = [
+    (119_988, 120_000),
+    (120_028, 120_000),
+    (59_940, 60_000),
+    (59_951, 60_000),
+    (90_000, 90_000),
+    (143_998, 144_000),
+    (165_003, 165_000),
+    (239_760, 240_000),
+];
+
+#[test]
+fn a_measured_refresh_launches_changes_and_returns_at_the_whole_rate_macos_shows() {
+    for (asked, shown) in MEASURED {
+        let mut owner = Owner::new(Fake::default());
+        owner.platform.whole_rates.set(true);
+        let key = identity("client");
+        let (first, _) = owner
+            .acquire(key, (2560, 1600, asked), &VirtualOptions::default())
+            .unwrap();
+        assert_eq!(first.mode, (2560, 1600, shown), "launch at {asked}");
+        // A paused stream comes back, and so does the mode after a new layout.
+        owner.repair_mode(key).unwrap();
+        assert_eq!(owner.feed(key).unwrap().mode, first.mode);
+        // The device measures again while it streams, then turns.
+        assert_eq!(owner.rate(key, asked, true).unwrap(), shown);
+        assert_eq!(owner.rate(key, asked, false).unwrap(), shown);
+        owner.set_mode(key, (1600, 2560, asked)).unwrap();
+        owner.reshape(key, (2560, 1600), false).unwrap();
+        assert_eq!(owner.view()[&key].mode, first.mode);
+        assert_eq!(owner.platform.shown(first.id), Some(first.mode));
+        assert!(owner.platform.picked.borrow().is_empty(), "{asked}");
+        assert_eq!(owner.view()[&key].id, first.id, "one display throughout");
+    }
+}
+
+#[test]
+fn a_measured_refresh_reuses_the_display_of_the_stream_before() {
+    let mut owner = Owner::new(Fake::default());
+    owner.platform.whole_rates.set(true);
+    let key = identity("client");
+    let options = VirtualOptions {
+        relaunch_client: Some("device".into()),
+        ..VirtualOptions::default()
+    };
+    let (first, _) = owner.acquire(key, (2560, 1600, 120_000), &options).unwrap();
+    owner.release(key);
+    let (next, _) = owner.acquire(key, (2560, 1600, 119_988), &options).unwrap();
+    assert_eq!((next.id, next.mode), (first.id, first.mode));
+}
+
+#[test]
+fn another_rate_or_size_than_the_whole_one_is_still_refused() {
+    for remembered in [
+        (2560, 1600, 60_000),
+        (2560, 1600, 119_000),
+        (2560, 1440, 120_000),
+    ] {
+        let mut owner = Owner::new(Fake::default());
+        owner.platform.whole_rates.set(true);
+        owner.platform.remembered.set(Some(remembered));
+        owner.platform.unlisted.set(true);
+        let error = owner
+            .acquire(
+                identity("client"),
+                (2560, 1600, 119_988),
+                &VirtualOptions::default(),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("did not show"), "{error:#}");
+    }
 }

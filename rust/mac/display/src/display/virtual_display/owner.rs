@@ -107,6 +107,13 @@ pub(in crate::display) struct Owner<P: Platform> {
     stopping: bool,
 }
 
+/// The mode macOS shows for `mode`. A virtual display only has whole refresh rates, while a device
+/// also asks for the one its screen measures (119.988) or for 59.94. The stream keeps that rate.
+fn offered((w, h, mhz): Timing) -> Timing {
+    let whole = mhz.saturating_add(500) / 1000 * 1000;
+    (w, h, if mhz == 0 { 0 } else { whole.max(1000) })
+}
+
 fn valid_mode((w, h, mhz): Timing) -> bool {
     (1..=MAX_PIXELS).contains(&w) && (1..=MAX_PIXELS).contains(&h) && mhz != 0
 }
@@ -242,6 +249,7 @@ impl<P: Platform> Owner<P> {
         options: &VirtualOptions,
     ) -> Result<(View, bool)> {
         ensure!(!self.stopping, "virtual displays are shutting down");
+        let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
         let client = options
             .relaunch_client
@@ -318,6 +326,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn change(&mut self, key: Identity, mode: Timing) -> Result<View> {
+        let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
         let live = self.lease(key)?;
         let before = live.view;
@@ -351,6 +360,7 @@ impl<P: Platform> Owner<P> {
     pub fn rate(&mut self, key: Identity, mhz: u32, lower: bool) -> Result<u32> {
         let view = self.lease(key)?.view;
         let (w, h, now) = view.mode;
+        let mhz = offered((w, h, mhz)).2;
         if view.resizing || mhz == now || mhz < now && (!lower || view.users > 1) {
             return Ok(now);
         }
