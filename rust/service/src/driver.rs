@@ -40,7 +40,7 @@ impl Driver {
     /// The root-enumerated hardware ID its INF binds
     /// (`rubylight_vdisplay_proto::HARDWARE_ID`,
     /// `rubylight_vgamepad_proto::protocol::ROOT_HARDWARE_ID`).
-    fn hardware_id(self) -> &'static str {
+    pub(crate) fn hardware_id(self) -> &'static str {
         match self {
             Self::Display => r"Root\RubylightVDisplay",
             Self::Gamepad => r"Root\RubylightVirtualGamepad",

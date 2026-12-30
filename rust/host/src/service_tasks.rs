@@ -7,7 +7,7 @@
 //! - `--restore-nucleus-at-console --config-dir PROFILE`: 0 nothing failed,
 //!   1 a part failed.
 //! - `--virtual-display-installed`: 0 the driver is there or switched off,
-//!   1 it is missing (standard output says why).
+//!   1 it is missing (standard output says why), 121 the handshake timed out.
 use std::path::Path;
 
 /// Log lines for the service: without a time (service.log adds its own) or
@@ -54,12 +54,13 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
 /// repair watch; when it is missing, standard output says why.
 pub fn virtual_display_installed_exit_code() -> i32 {
     log_to_stderr();
-    if butterpollo_win_display::display::virtual_display_installed() {
-        return 0;
+    match butterpollo_win_display::display::installation_check() {
+        Ok(()) => 0,
+        Err((silent, reason)) => {
+            println!("{reason}");
+            if silent { 121 } else { 1 }
+        }
     }
-    let status = butterpollo_win_display::display::virtual_display_status();
-    println!("{}", status["reason"].as_str().unwrap_or(""));
-    1
 }
 
 #[cfg(test)]

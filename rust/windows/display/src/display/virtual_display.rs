@@ -14,8 +14,8 @@ use butterpollo_media_policy::virtual_output::{DisplayProvider, Mode};
 use driver::problem_text_for;
 pub use driver::{
     RenderAdapter, RenderResolver, VirtualOptions, configured_render_adapter_with,
-    ensure_virtual_display_available, virtual_display_available, virtual_display_installed,
-    virtual_display_os, virtual_display_status, windows_build,
+    ensure_virtual_display_available, installation_check, virtual_display_available,
+    virtual_display_installed, virtual_display_os, virtual_display_status, windows_build,
 };
 use driver::{apply_render_adapter, reresolve_render_adapter};
 pub use lease::joinable_mode;
@@ -119,7 +119,7 @@ impl VirtualDisplay {
             options.mode_list_mhz,
         )
         .min(1_000_000);
-        let driver = Control::open_recovering()?;
+        let driver = super::driver_probe::open_for_create()?;
         // Before the display joins the desktop and Windows rescales the others.
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
         let id = butterpollo_media_policy::display_policy::virtual_display_id(stable_id);

@@ -24,7 +24,7 @@ use wdk_sys::iddcx::{
     IDARG_IN_SWAPCHAINSETDEVICE2__bindgen_ty_1, IDARG_OUT_RELEASEANDACQUIREBUFFER2,
     IDDCX_METADATA2_VALID_FLAGS, IDDCX_SWAPCHAIN, IDDCX_SWAPCHAIN_DEVICE_TYPE,
 };
-use wdk_sys::{HANDLE, NTSTATUS, WDFOBJECT, call_unsafe_wdf_function_binding};
+use wdk_sys::{HANDLE, NTSTATUS};
 use windows::Win32::Foundation::{HANDLE as WHANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Query,
@@ -143,30 +143,27 @@ impl SwapChainProcessor {
     /// returning; `monitor` is a weak link, so the worker never keeps its monitor alive.
     pub fn run(
         &mut self,
-        swap_chain: IDDCX_SWAPCHAIN,
+        swap_chain: crate::wdf::SwapChain,
         device: Arc<Direct3DDevice>,
         available_buffer_event: HANDLE,
         monitor: Weak<Monitor>,
     ) {
         let wake = self.wake.as_ref().map(|h| Sendable(h.as_raw()));
         let available_buffer_event = Sendable(available_buffer_event);
-        let swap_chain = Sendable(swap_chain);
         let terminate = self.terminate.clone();
         let running = self.running.clone();
         running.store(true, Ordering::Release);
         let target_id = monitor.upgrade().map_or(0, |m| m.target_id());
-        let sc_raw = swap_chain.0;
         let spawned = thread::Builder::new()
             .name("rlvd-swapchain".into())
             .spawn(move || {
                 let _running = RunningGuard(running);
-                let swap_chain = swap_chain;
                 let wake = wake;
                 let available_buffer_event = available_buffer_event;
                 let _mmcss = Mmcss::distribution("swap-chain");
                 match &device.backend {
                     DeviceBackend::D3d12(d3d12) => Self::run_d3d12(
-                        swap_chain.0,
+                        swap_chain.raw(),
                         &device,
                         d3d12,
                         (wake.map(|w| w.0), available_buffer_event.0),
@@ -178,7 +175,7 @@ impl SwapChainProcessor {
                         device: d3d11,
                         context,
                     } => Self::run_d3d11(
-                        swap_chain.0,
+                        swap_chain.raw(),
                         &device,
                         d3d11,
                         context,
@@ -191,20 +188,14 @@ impl SwapChainProcessor {
                 dbglog!(
                     "[rlvd] swap-chain worker done (target={target_id}); deleting the swap chain"
                 );
-                // SAFETY: the live swap chain this worker owns; the drain loop has exited.
-                unsafe {
-                    call_unsafe_wdf_function_binding!(WdfObjectDelete, swap_chain.0 as WDFOBJECT);
-                }
+                drop(swap_chain);
             });
         match spawned {
             Ok(join_handle) => self.thread = Some(join_handle),
             Err(e) => {
                 self.running.store(false, Ordering::Release);
                 dbglog!("[rlvd] swap-chain worker did not start: {e}; deleting the swap chain");
-                // SAFETY: the worker never ran, so this is the only reference to `sc_raw`.
-                unsafe {
-                    call_unsafe_wdf_function_binding!(WdfObjectDelete, sc_raw as WDFOBJECT);
-                }
+                // Spawn dropped the closure, including its sole swap-chain owner.
             }
         }
     }
@@ -648,6 +639,17 @@ impl Drop for SwapChainProcessor {
         if let Some(handle) = self.thread.take() {
             self.terminate.store(true, Ordering::Relaxed);
             self.wake();
+            // Never strand IddCx's control queue behind a faulting worker. We
+            // cannot detach it while it borrows framework handles. The INF
+            // requires ProcessSharingDisabled, so only this driver is lost.
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: the join handle owns this thread handle until join.
+            if unsafe { WaitForSingleObject(WHANDLE(handle.as_raw_handle()), 5000) }
+                != WAIT_OBJECT_0
+            {
+                dbglog!("[rlvd] swap-chain worker did not stop in 5 s; ending isolated driver");
+                std::process::abort();
+            }
             let _ = handle.join();
         }
     }
@@ -1734,4 +1736,33 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn rapid_replacement_and_removal_join_every_worker_once() {
+    use std::sync::atomic::AtomicUsize;
+    let finished = Arc::new(AtomicUsize::new(0));
+    let mut slot = None;
+    for id in 0..256 {
+        drop(slot.take());
+        assert_eq!(finished.load(Ordering::Acquire), id);
+        let mut processor = SwapChainProcessor::new();
+        let stop = processor.terminate.clone();
+        let count = finished.clone();
+        processor.thread = Some(thread::spawn(move || {
+            // Alternate an early drain failure with waiting for unassign.
+            if id % 2 == 0 {
+                while !stop.load(Ordering::Relaxed) {
+                    thread::yield_now();
+                }
+            }
+            count.fetch_add(1, Ordering::Release);
+        }));
+        slot = Some(processor);
+        if id % 3 == 0 {
+            drop(slot.take());
+        }
+    }
+    drop(slot);
+    assert_eq!(finished.load(Ordering::Acquire), 256);
 }

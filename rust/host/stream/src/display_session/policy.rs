@@ -453,6 +453,8 @@ pub(crate) fn record_game_display(h: &Shared, launch: &Launch, display: &Ready) 
             app.monitor = display.own_monitor();
         }
     }
+    #[cfg(windows)]
+    let _ = super::game_windows::resume(h, launch, display);
 }
 
 pub(super) fn virtual_display_identity(
