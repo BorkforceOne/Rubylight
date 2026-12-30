@@ -10,7 +10,7 @@ private let previous = "Rubylight Previous"
 
 func backups(for app: URL, identifier: String) -> [URL] {
     let files = FileManager.default
-    let parent = app.deletingLastPathComponent().resolvingSymlinksInPath()
+    let parent = app.deletingLastPathComponent()
     let entries = (try? files.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
     return entries.filter { folder in
         let name = folder.lastPathComponent
@@ -21,8 +21,8 @@ func backups(for app: URL, identifier: String) -> [URL] {
         }
         let copy = folder.appendingPathComponent("Rubylight.app")
         let info = copy.appendingPathComponent("Contents/Info.plist")
-        guard folder.resolvingSymlinksInPath().path == folder.path,
-              info.resolvingSymlinksInPath().path == info.path,
+        let components = [folder, copy, info.deletingLastPathComponent(), info]
+        guard components.allSatisfy({ (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false }),
               (try? files.contentsOfDirectory(atPath: folder.path)) == ["Rubylight.app"],
               let data = try? Data(contentsOf: info),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
@@ -35,8 +35,7 @@ func backups(for app: URL, identifier: String) -> [URL] {
 func keepLatest(_ latest: URL, for app: URL, identifier: String) {
     let files = FileManager.default
     let target = app.deletingLastPathComponent().appendingPathComponent(previous)
-    let current = latest.resolvingSymlinksInPath().path
-    for old in backups(for: app, identifier: identifier) where old.path != current {
+    for old in backups(for: app, identifier: identifier) where old.lastPathComponent != latest.lastPathComponent {
         try? files.removeItem(at: old.appendingPathComponent("Rubylight.app"))
         _ = rmdir(old.path)
     }
