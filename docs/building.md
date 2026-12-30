@@ -414,7 +414,7 @@ python3 tools/triage.py look /path/to/new-folder
 
 This needs `gh` and [opencode](https://opencode.ai) signed in to OpenCode Go. `gather` empties a folder it made before and refuses any other. Test with `python3 tools/test_triage.py`.
 
-In each repository the bot needs the secrets `OPENCODE_API_KEY` and `PRETRIAGE_APP_KEY` and the variable `PRETRIAGE_CLIENT_ID`. It posts only while the variable `TRIAGE_POST` is `true`; without it, runs only write their summary.
+In each repository the bot needs the secrets `OPENCODE_API_KEY` and `PRETRIAGE_APP_KEY` and the variable `PRETRIAGE_CLIENT_ID`. It posts only while the variable `TRIAGE_POST` is `true`; without it, runs only write their summary. Its picture is [logo.svg](../.github/triage/logo.svg), uploaded as a PNG in the GitHub App's settings.
 
 #### Build caches
 
