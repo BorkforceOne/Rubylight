@@ -116,6 +116,10 @@ impl Control {
     /// Session operations may repair a confirmed failed driver. Status/availability
     /// queries keep using `open`, and never change device state.
     pub fn open_recovering() -> Result<Self> {
+        Self::open_for_launch(&std::sync::OnceLock::new())
+    }
+
+    pub(super) fn open_for_launch(repair: &std::sync::OnceLock<Instant>) -> Result<Self> {
         let mut error = match Self::open() {
             Ok(control) => {
                 super::driver_recovery::healthy();
@@ -132,6 +136,9 @@ impl Control {
         // recovery loop forever. Stop polling immediately if recovery confirmed
         // no restart occurred (e.g. driver absent or user-disabled).
         let deadline = Instant::now() + Duration::from_secs(3);
+        // Only InFlight and Restarted reach here. Share this exact deadline
+        // with launch callers without asking SetupAPI to start another repair.
+        let _ = repair.set(deadline);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
             if !restarted {

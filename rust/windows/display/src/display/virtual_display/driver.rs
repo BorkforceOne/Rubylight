@@ -82,7 +82,7 @@ pub fn virtual_display_status() -> serde_json::Value {
     use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, CAP_D3D12_SWAP_CHAIN};
     match super::super::driver_probe::read(false) {
         None => {
-            serde_json::json!({"capable":false,"ready":false,"reason":"Waiting for the display driver.","protocol":"rubylight"})
+            serde_json::json!({"capable":true,"ready":false,"reason":"","protocol":"rubylight"})
         }
         Some(Ok(info)) => serde_json::json!({
             "capable": true,

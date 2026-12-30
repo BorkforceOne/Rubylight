@@ -105,10 +105,11 @@ Each [successful assignment](https://learn.microsoft.com/en-us/windows-hardware/
 has one owner, with a WDF reference held through deletion. If the worker fails to exit
 within five seconds of a stop, the isolated driver process ends. The INF disables process sharing.
 
-Discovery shares a single worker and a two-second cache. A cold read or launch probe waits up
-to 150 ms. A status read can use the previous answer. Launch needs a fresh response.
-A new display gets its own handle through a separate worker with a 500 ms deadline,
-including when a named virtual output skips discovery.
+Discovery shares a single worker and a two-second cache. Cold status reads wait up
+to 150 ms and subsequent reads can use the previous answer. Launch probes and new
+display handles each allow one second for a cold start, including named outputs
+that skip discovery. Only a pending or successful PnP restart extends that wait
+to the existing three-second recovery deadline.
 On an IOCTL timeout the host signals the service to check independently. Two handshake
 timeouts a minute apart on a present device trigger one PnP restart by hardware ID.
 The watch waits for a successful check before allowing another restart.
