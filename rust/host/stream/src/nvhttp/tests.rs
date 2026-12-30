@@ -921,7 +921,7 @@ fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
     let args = super::Args::from([("mode".to_owned(), "not a mode".to_owned())]);
     WAKE_WATCH_HOLDS.with(|holds| holds.set(0));
     // Refused before any display: what a launch does first is all this reaches.
-    assert!(super::prepare_launch_display(&f.host, &args, &launch).is_err());
+    assert!(super::prepare_launch_display(&f.host, &args, &launch, &Default::default()).is_err());
     assert_eq!(WAKE_WATCH_HOLDS.with(std::cell::Cell::get), 1);
 }
 #[test]
@@ -1548,5 +1548,86 @@ fn guest_rights_keep_the_disconnect_monitor_and_input_tiles_available() {
         assert!(local.stopping());
         assert!(!other.stopping());
         assert!(f.host.current_app.lock().unwrap().is_some());
+    }
+}
+
+#[test]
+fn the_resolved_game_goes_through_guest_approval_by_number_uuid_or_shortcut() {
+    use butterpollo_session::state::VIEW_STREAMS;
+    use std::time::{Duration, Instant};
+
+    for policy in ["ask", "allow"] {
+        for (number, uuid) in [(true, false), (false, true), (true, true)] {
+            for permission in [VIEW_STREAMS, u32::MAX] {
+                let f = crate::state::test_support::Fixture::new();
+                let client = f.client(permission);
+                let h = &f.host;
+                h.config
+                    .write()
+                    .unwrap()
+                    .values
+                    .insert("guest_join".into(), policy.into());
+                let id = {
+                    let mut apps = h.apps.write().unwrap();
+                    apps[0]
+                        .extra
+                        .insert("uuid".into(), serde_json::json!("game-uuid"));
+                    apps[0].id()
+                };
+                running_app(&f, "owner");
+                let mut args = super::Args::new();
+                args.insert("appid".into(), if number { id } else { 0 }.to_string());
+                if uuid {
+                    args.insert("appuuid".into(), "game-uuid".into());
+                }
+                // Omit the stream key. The real launch goes through admission,
+                // then ends without starting a stream or touching a display.
+                std::thread::scope(|scope| {
+                    let start = scope
+                        .spawn(|| super::launch::start(h.clone(), f.connection(true), args, false));
+                    if policy == "ask" {
+                        let until = Instant::now() + Duration::from_secs(5);
+                        loop {
+                            if let Some(wait) = h.device_guests.view(h).waiting.first() {
+                                assert_eq!(wait.device, client.uuid);
+                                h.device_guests.deny(wait.id).unwrap();
+                                break;
+                            }
+                            assert!(
+                                !start.is_finished() && Instant::now() < until,
+                                "no question for number={number} uuid={uuid} permission={permission}"
+                            );
+                            std::thread::yield_now();
+                        }
+                    }
+                    let _ = start.join().unwrap();
+                });
+                let view = h.device_guests.view(h);
+                assert!(view.waiting.is_empty());
+                if policy == "allow" {
+                    assert_eq!(view.guests.len(), 1);
+                    assert_eq!(view.guests[0].device, client.uuid);
+                    assert_eq!(view.guests[0].permission, view.default_permission);
+                } else {
+                    assert!(view.guests.is_empty());
+                }
+            }
+        }
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        running_app(&f, &client.uuid);
+        let h = &f.host;
+        h.config
+            .write()
+            .unwrap()
+            .values
+            .insert("guest_join".into(), policy.into());
+        let args =
+            super::Args::from([("appid".into(), h.apps.read().unwrap()[0].id().to_string())]);
+        let mut connection = f.connection(true);
+        connection.second_screen = true;
+        let _ = super::launch::start(h.clone(), connection, args, false);
+        let view = h.device_guests.view(h);
+        assert!(view.guests.is_empty() && view.waiting.is_empty());
     }
 }

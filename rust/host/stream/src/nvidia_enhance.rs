@@ -21,25 +21,75 @@ const FAILED: &str = "nvidia_enhancement_failed";
 /// unrelated stdout noise from DXGI/Vulkan layers or overlays is ignored.
 const PROBE_PREFIX: &str = "NVIDIA-PROBE ";
 
-/// Asks the GPU and driver which enhancements they offer, once at startup.
-/// NVIDIA's NGX runs in a process of its own (`--nvidia-probe`): a crash or
-/// hang inside it costs the enhancements, never the host.
-pub(crate) fn probe(h: &Shared) {
-    let started = std::time::Instant::now();
-    let (offered, errors) = probe_child(&h.directory);
-    h.nvidia_enhancements.store(offered, Ordering::Release);
-    for (feature, error) in &errors {
-        tracing::warn!(feature, error = %error, "NVIDIA image enhancement unavailable");
+/// Keep the initial result, including partial support. A sign-in wait
+/// or a retry must not keep the component job busy or revive a component
+/// that the user removed or replaced while the retry was waiting.
+pub(crate) fn probe(h: &Shared, requested: bool) {
+    use butterpollo_win_graphics::nvidia_enhance::component;
+    let Some(installed) = component() else { return };
+    let weak = Arc::downgrade(&installed.hold);
+    let current = move || {
+        weak.strong_count() > 0
+            && component().is_some_and(|c| std::sync::Weak::ptr_eq(&weak, &Arc::downgrade(&c.hold)))
+    };
+    let mut offered = 0;
+    let mut check = move |host: &Shared, stop: &dyn Fn() -> bool, last: bool| {
+        let Some((found, mut errors)) = probe_child(&host.directory, stop) else {
+            return false;
+        };
+        let mut saved = host
+            .nvidia_enhancement_errors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stop() {
+            return false;
+        }
+        offered |= found;
+        errors.retain(|(name, _)| {
+            let bit = if *name == "rtx_hdr" {
+                RTX_HDR
+            } else {
+                RTX_VIDEO
+            };
+            offered & bit == 0
+        });
+        if last && !errors.is_empty() {
+            tracing::warn!(
+                ?errors,
+                "NVIDIA image enhancement unavailable after retries"
+            );
+        }
+        host.nvidia_enhancements.store(offered, Ordering::Release);
+        *saved = errors;
+        tracing::info!(
+            rtx_hdr = offered & RTX_HDR != 0,
+            rtx_video = offered & RTX_VIDEO != 0,
+            "NVIDIA image enhancements checked"
+        );
+        saved.is_empty()
+    };
+    let stop = || {
+        !current()
+            || !h.probe_session_ready(requested)
+            || crate::win_bridge::hardware_stopped(&h.config.read().unwrap())
+    };
+    let mut failures = 0;
+    if !stop() {
+        if check(h, &stop, false) {
+            return;
+        }
+        failures = u8::from(!stop());
     }
-    tracing::info!(
-        rtx_hdr = offered & RTX_HDR != 0,
-        rtx_video = offered & RTX_VIDEO != 0,
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        "NVIDIA image enhancements checked"
-    );
-    *h.nvidia_enhancement_errors
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = errors;
+    let host = h.clone();
+    std::thread::spawn(move || {
+        host.optional_check(
+            "NVIDIA image enhancements",
+            requested,
+            failures,
+            current,
+            |stop, last| check(&host, stop, last),
+        );
+    });
 }
 
 /// The `--nvidia-probe` process: NGX's check, printed as one JSON line. A
@@ -81,7 +131,10 @@ fn extract_probe_line(lines: impl Iterator<Item = std::io::Result<String>>) -> O
 }
 
 /// Runs NVIDIA's check in its own process, as this host's user.
-fn probe_child(profile: &std::path::Path) -> nvidia_enhance::Offer {
+fn probe_child(
+    profile: &std::path::Path,
+    stop: &dyn Fn() -> bool,
+) -> Option<nvidia_enhance::Offer> {
     use butterpollo_win_io::os::process::CommandExt;
     use nvidia_enhance::{PROBE_TIMEOUT_SECS, ProbeEnd, probe_failed, read_probe};
     use std::{io::BufRead, process::Stdio, time::Instant};
@@ -97,7 +150,11 @@ fn probe_child(profile: &std::path::Path) -> nvidia_enhance::Offer {
     });
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => return probe_failed(format!("NVIDIA's check could not start: {error}")),
+        Err(error) => {
+            return Some(probe_failed(format!(
+                "NVIDIA's check could not start: {error}"
+            )));
+        }
     };
     // The answer is one framed line; scan past any DXGI/Vulkan/overlay stdout
     // noise. Read on its own thread: the crash reporter the check starts holds
@@ -114,6 +171,11 @@ fn probe_child(profile: &std::path::Path) -> nvidia_enhance::Offer {
     let ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break ProbeEnd::Code(status.code().unwrap_or(-1)),
+            Ok(None) if stop() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50))
             }
@@ -123,12 +185,16 @@ fn probe_child(profile: &std::path::Path) -> nvidia_enhance::Offer {
                 break ProbeEnd::TimedOut;
             }
             Err(error) => {
-                return probe_failed(format!("NVIDIA's check could not be waited for: {error}"));
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(probe_failed(format!(
+                    "NVIDIA's check could not be waited for: {error}"
+                )));
             }
         }
     };
     let line = lines.recv_timeout(std::time::Duration::from_secs(2)).ok();
-    read_probe(line.as_deref(), ended)
+    Some(read_probe(line.as_deref(), ended))
 }
 
 /// The console's view: the NVIDIA component's state, what the GPU and driver

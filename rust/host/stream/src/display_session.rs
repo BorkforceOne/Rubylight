@@ -37,8 +37,8 @@ mod virtual_dd;
 mod window_target;
 pub(crate) use window_target::{same_window, window_capture};
 
-pub(crate) use apply::hold_off_wake_watch;
 pub use apply::{Stop, displays_settling, prepare_stream};
+pub(crate) use apply::{hold_off_wake_watch, prepare_for_launch};
 pub use lifecycle::{PlayersMonitor, Ready, StreamPreparation, retime};
 use mode_report::ModeReport;
 pub use monitor_override::MonitorOverride;

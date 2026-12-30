@@ -41,6 +41,23 @@ client/protocol/client/src/{session/video.rs,video/mod.rs,video/depacketizer.rs,
 control/session/fec.rs}, based on moonlight-common-c by Cameron Gutman and
 contributors (GPL-3.0).
 
+2026-12-30 — Rubylight retries the NVIDIA image enhancement capability check in
+rust/host/stream/src/nvidia_enhance.rs (Foundation Sunshine, AlkaidLab
+and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar moved the display wake movements to the control thread in
+client/protocol/client/src/{session/start.rs,control/driver.rs}
+(moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar overlapped video receive, decoder and audio startup
+and bounded the initial backlog for queued and direct decoders in
+client/protocol/client/src/session/{mod.rs,start.rs,video.rs,video/queue.rs,video/sink.rs}
+(moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated app-list launch by UUID in
+client/app/src/main/java/com/limelight/nvstream/{ConnectionContext,NvConnectionPreflight,NvConnectionLaunch}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated rotation in GameVideoOutput.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).

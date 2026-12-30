@@ -58,7 +58,12 @@ fn older_devices(
 /// Makes the GPU devices the stream will capture and encode with, while the launch goes on to the
 /// controllers and the game and the client negotiates. Call it once the display is in place
 /// ([`prepared`] says why not before).
-pub(crate) fn prepare_gpu(h: &Shared, launch: &Launch, hdr: bool) -> Option<prepared::Preparing> {
+pub(crate) fn prepare_gpu(
+    h: &Shared,
+    launch: &Launch,
+    hdr: bool,
+    #[cfg(windows)] desktop: bool,
+) -> Option<prepared::Preparing> {
     #[cfg(any(test, feature = "test-support"))]
     if h.reconnect_fixture().is_some() {
         return None;
@@ -71,10 +76,22 @@ pub(crate) fn prepare_gpu(h: &Shared, launch: &Launch, hdr: bool) -> Option<prep
         .map(|ready| ready.prepared().display.output())?;
     let config = super::effective_config(h, launch).ok()?;
     let timeline = launch.timeline.clone();
+    #[cfg(windows)]
+    let host = std::sync::Arc::downgrade(h);
     Some(prepared::prepare(
         &output,
         &config,
         hdr,
+        #[cfg(windows)]
+        move || {
+            desktop
+                && host.upgrade().is_some_and(|h| {
+                    !h.launch_stopped()
+                        && h.current_app.try_lock().is_ok_and(|running| {
+                            running.as_ref().is_none_or(|app| app.is_desktop())
+                        })
+                })
+        },
         move |began, took| {
             timeline.took("gpu devices", began, took);
         },

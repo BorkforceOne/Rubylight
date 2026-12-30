@@ -92,6 +92,12 @@ impl<T> Shelf<T> {
         contents.issued += 1;
         contents.issued
     }
+    /// Capture taking its device is the usual handoff, not cancellation.
+    /// It still needs this queue's shaders when the first image arrives.
+    fn current(&self, token: u64) -> bool {
+        let contents = self.lock();
+        token == contents.issued && token > contents.void
+    }
     /// Announces devices for `gpu`; those of an earlier launch are let go. `false` when a clear or
     /// a later launch came first, and nothing need be made.
     fn begin(&self, gpu: Luid, token: u64) -> bool {
@@ -112,7 +118,7 @@ impl<T> Shelf<T> {
     }
     /// Stores what `begin` announced, then waits here until it is taken, let go or `expiry` ends.
     /// Whatever is left is dropped on this thread, outside the lock.
-    fn offer(&self, token: u64, made: Option<T>, expiry: Duration) {
+    fn offer(&self, token: u64, made: Option<T>, expiry: Duration, ready: impl FnOnce()) {
         let ours =
             |contents: &Contents<T>| contents.entry.as_ref().is_some_and(|e| e.token == token);
         let mut contents = self.lock();
@@ -131,10 +137,12 @@ impl<T> Shelf<T> {
             token,
             slot: Slot::Made(made),
         });
+        drop(contents);
         self.changed.notify_all();
+        ready();
         let (mut contents, _) = self
             .changed
-            .wait_timeout_while(contents, expiry, |contents| ours(contents))
+            .wait_timeout_while(self.lock(), expiry, |contents| ours(contents))
             .unwrap_or_else(PoisonError::into_inner);
         let left = if ours(&contents) {
             contents.entry.take()
@@ -205,6 +213,7 @@ pub fn prepare(
     output: &str,
     config: &butterpollo_config::config::Config,
     ten_bit: bool,
+    can_warm: impl Fn() -> bool + Send + 'static,
     done: impl FnOnce(Instant, Duration) + Send + 'static,
 ) -> Preparing {
     let (making, ready) = std::sync::mpsc::channel::<()>();
@@ -240,7 +249,18 @@ pub fn prepare(
                 }
             }
             drop(making);
-            SHELF.offer(token, made.ok(), EXPIRY);
+            // Publish first. Capture can take the device even if the driver
+            // is still translating bytecode. No device-opening code here.
+            let queue = made.as_ref().ok().and_then(|devices| devices.queue.clone());
+            SHELF.offer(token, made.ok(), EXPIRY, move || {
+                let stop = || !SHELF.current(token) || !can_warm();
+                if let Some(queue) = queue
+                    && !stop()
+                    && let Err(error) = queue.warm_yuv(&stop)
+                {
+                    tracing::debug!(%error, "the encoder will prepare its own colour conversion");
+                }
+            });
         });
     if let Err(error) = spawned {
         tracing::debug!(%error, "GPU devices are not made ahead: no thread");
@@ -358,12 +378,31 @@ mod tests {
         assert!(shelf.begin(GPU, shelf.ticket()));
         std::thread::scope(|scope| {
             let capture = scope.spawn(|| shelf.take(GPU, STUCK));
-            shelf.offer(1, Some(Pair(&dropped)), STUCK);
+            shelf.offer(1, Some(Pair(&dropped)), STUCK, || {});
             let taken = capture.join().unwrap();
             assert!(taken.is_some());
             assert_eq!(dropped.load(Ordering::Acquire), 0);
         });
         assert!(shelf.take(GPU, Duration::ZERO).is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_capture_can_take_the_devices_during_shader_preparation() {
+        let shelf = Shelf::new();
+        let token = shelf.ticket();
+        assert!(shelf.begin(GPU, token));
+        shelf.offer(token, Some(7), STUCK, || {
+            assert_eq!(shelf.take(GPU, Duration::ZERO), Some(7));
+            assert!(shelf.current(token));
+        });
+        let newer = shelf.ticket();
+        assert!(!shelf.current(token));
+        shelf.clear();
+        assert!(!shelf.current(newer));
+        let stale = shelf.ticket();
+        assert!(shelf.begin(GPU, stale));
+        shelf.clear();
+        shelf.offer(stale, Some(8), STUCK, || panic!("cancelled shader work"));
     }
 
     #[test]
@@ -379,7 +418,7 @@ mod tests {
         assert!(shelf.begin(GPU, shelf.ticket()));
         std::thread::scope(|scope| {
             let capture = scope.spawn(|| shelf.take(GPU, STUCK));
-            shelf.offer(1, None, STUCK);
+            shelf.offer(1, None, STUCK, || {});
             assert!(capture.join().unwrap().is_none());
         });
     }
@@ -391,19 +430,19 @@ mod tests {
         // The client never connected.
         let token = shelf.ticket();
         assert!(shelf.begin(GPU, token));
-        shelf.offer(token, Some(Pair(&dropped)), Duration::ZERO);
+        shelf.offer(token, Some(Pair(&dropped)), Duration::ZERO, || {});
         assert_eq!(dropped.load(Ordering::Acquire), 1);
         // The stream ended, or has its encoder, while they were still being made.
         let token = shelf.ticket();
         assert!(shelf.begin(GPU, token));
         shelf.clear();
-        shelf.offer(token, Some(Pair(&dropped)), STUCK);
+        shelf.offer(token, Some(Pair(&dropped)), STUCK, || {});
         assert_eq!(dropped.load(Ordering::Acquire), 2);
         // The next launch began before the last one's were done.
         let (earlier, later) = (shelf.ticket(), shelf.ticket());
         assert!(shelf.begin(GPU, earlier));
         assert!(shelf.begin(GPU, later));
-        shelf.offer(earlier, Some(Pair(&dropped)), STUCK);
+        shelf.offer(earlier, Some(Pair(&dropped)), STUCK, || {});
         assert_eq!(dropped.load(Ordering::Acquire), 3);
         assert!(
             shelf

@@ -251,7 +251,7 @@ async fn a_file_that_fails_its_check_installs_nothing() {
     let server = serve(release_assets(b"MZ adapter"), wrong).await;
     use_server(h, &server);
     begin(h, "download").unwrap();
-    let outcome = finish(h, fetch(h).await).await;
+    let outcome = finish(h, fetch(h).await, true).await;
     end(h, outcome.err());
     let error = summary(h)["error"].as_str().unwrap().to_owned();
     assert!(error.contains("SHA-256 digest"), "{error}");
@@ -268,7 +268,7 @@ async fn a_file_that_fails_its_check_installs_nothing() {
     let server = serve(bad, BTreeMap::new()).await;
     use_server(h, &server);
     begin(h, "download").unwrap();
-    let outcome = finish(h, fetch(h).await).await;
+    let outcome = finish(h, fetch(h).await, true).await;
     end(h, outcome.err());
     let error = summary(h)["error"].as_str().unwrap().to_owned();
     assert!(error.contains("nvngx_vsr.dll"), "{error}");

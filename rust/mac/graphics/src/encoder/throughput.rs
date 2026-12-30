@@ -22,6 +22,15 @@ impl Encoder {
             Codec::Hevc => 1,
             Codec::Av1 => return None,
         };
+        Self::measure_codec(codec, directory, stop)
+    }
+
+    /// A retry uses only the codec number, long after the previous
+    /// capability check's encoder has been released.
+    pub fn measure_codec(codec: u8, directory: &Path, stop: &dyn Fn() -> bool) -> Option<u64> {
+        if codec > 1 {
+            return None;
+        }
         let key = format!(
             "1 {} {}\n",
             crate::host_diag::chip()?,

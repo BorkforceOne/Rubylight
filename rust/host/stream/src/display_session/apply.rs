@@ -91,6 +91,17 @@ pub fn prepare_stream(
     config: &Config,
     stop: &Stop,
 ) -> Result<StreamPreparation> {
+    prepare_for_launch(h, launch, stream, config, stop, &|| {})
+}
+
+pub(crate) fn prepare_for_launch(
+    h: &Shared,
+    launch: &Launch,
+    stream: &Negotiated,
+    config: &Config,
+    stop: &Stop,
+    before_display_change: &(dyn Fn() + Sync),
+) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
     // No GPU device may be older than the display this makes, not even an earlier launch's.
     // `create_display` waits for those that are still in the driver.
@@ -128,6 +139,7 @@ pub fn prepare_stream(
                 config,
                 physical_only,
                 stop,
+                before_display_change,
             )?)
         })
     };
@@ -217,6 +229,7 @@ impl Prepared {
         config: &Config,
         physical_only: bool,
         stop: &Stop,
+        before_display_change: &dyn Fn(),
     ) -> Result<(Self, limiter::Lease)> {
         butterpollo_win_io::wake::wake_console_if_idle("launch");
         let guest_room = launch.is_guest_room();
@@ -251,11 +264,23 @@ impl Prepared {
             crate::host_warnings::games_uncapped(&h.warnings, &framegen);
         }
         // The limiter and the display need nothing from each other, and either can take most of a
-        // second. Both are done when this returns, so games start under the cap.
+        // second. Windows can hand off the lease while RTSS finishes. Game commands
+        // wait for it after GPU and sound preparation, and any early return drops it.
         let policy = framegen.clone();
         let ((prepared, mut remote_rollback), limiter) = beside(
             "frame-limiter",
             || {
+                #[cfg(windows)]
+                if launch.role == Role::Stream
+                    && launch.preparing.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return limiter::Lease::begin(
+                        &h.directory,
+                        config,
+                        &policy,
+                        Some(launch.timeline.clone()),
+                    );
+                }
                 launch.timeline.step("frame limiter", || {
                     limiter::Lease::acquire(&h.directory, config, &policy)
                 })
@@ -270,6 +295,7 @@ impl Prepared {
                     &selection,
                     joining_physical,
                     (framegen, device_mode),
+                    before_display_change,
                     stop,
                 )
             },
@@ -293,6 +319,7 @@ impl Prepared {
         selection: &VirtualSelection<'_>,
         joining_physical: bool,
         (framegen, device_mode): (Policy, Option<super::DeviceMode>),
+        before_display_change: &dyn Fn(),
         stop: &Stop,
     ) -> Result<(Self, RemoteMonitorRollback<'a>)> {
         let output_override = display_output_override(launch, app.as_ref());
@@ -354,6 +381,25 @@ impl Prepared {
             remembered_resolution(launch, virtual_mode, shares, device_mode.is_some());
         if let Some(resolution) = saved_res {
             request.resolution = Some(resolution);
+        }
+        // A mode or HDR change can briefly remove the same HDMI endpoint
+        // as an exclusive layout. Use the final request, including overrides.
+        if !display_is_fixed(background)
+            && super::virtual_dd::may_disconnect_audio(
+                launch,
+                app.as_ref(),
+                config,
+                client_display,
+                virtual_mode,
+                &request,
+            )
+        {
+            before_display_change();
+        }
+        // Device enumeration may have taken a while. Honour a cancellation
+        // before any remote, virtual or physical screen can change.
+        if stop() {
+            anyhow::bail!(crate::process::LAUNCH_STOPPED);
         }
         let (width, height) = if virtual_mode {
             virtual_display_size(
@@ -762,6 +808,63 @@ mod tests {
         assert!(display_arrives(false, false, false, off));
         assert!(!display_arrives(false, false, false, on));
         assert!(!display_arrives(true, false, true, off));
+    }
+
+    #[test]
+    fn hdmi_snapshot_runs_before_display_changes_on_the_launch_path() {
+        use super::*;
+        use std::cell::Cell;
+
+        let fixture = crate::state::test_support::Fixture::new();
+        let launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        let stream = Negotiated {
+            width: 3840,
+            height: 2160,
+            fps: 120,
+            hdr: true,
+            ..Default::default()
+        };
+        for (physical, layout, virtual_mode, expected) in [
+            ("verify_only", "extended", false, 1),
+            ("disabled", "extended", false, 0),
+            ("disabled", "exclusive", true, 1),
+            ("disabled", "extended", true, 0),
+        ] {
+            let config = Config::parse(&format!(
+                "dd_configuration_option={physical}\nvirtual_display_layout={layout}\nvulkan_hdr_layer=false"
+            )).unwrap();
+            let selection = VirtualSelection {
+                mode: "per_client",
+                client_virtual: None,
+                virtual_mode,
+                headless_fallback: false,
+                output: String::new(),
+                launch_monitor: Default::default(),
+            };
+            let snapshots = Cell::new(0);
+            let result = Prepared::create_display(
+                &fixture.host,
+                &launch,
+                &stream,
+                &config,
+                &None,
+                &selection,
+                false,
+                frame_policy(None, &launch, &stream, &config, virtual_mode).unwrap(),
+                &|| snapshots.set(snapshots.get() + 1),
+                // Stop at the boundary, before any OS display call.
+                &|| true,
+            );
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                crate::process::LAUNCH_STOPPED
+            );
+            assert_eq!(
+                snapshots.get(),
+                expected,
+                "{physical} / {layout} / virtual={virtual_mode}"
+            );
+        }
     }
 
     #[test]
