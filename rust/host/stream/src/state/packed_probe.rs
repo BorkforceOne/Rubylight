@@ -241,6 +241,12 @@ impl Host {
     ) -> Result<()> {
         use std::sync::atomic::Ordering;
         let _probe = self.optional_probe.lock().unwrap();
+        // The advertised bit already passed the packed startup check. Do
+        // not run another AMD video session between ANNOUNCE and PLAY.
+        #[cfg(target_os = "linux")]
+        if *self.probed_encoder.lock().unwrap() == "amf" {
+            return Ok(());
+        }
         let active_video = || {
             self.sessions.lock().unwrap().active.values().any(|s| {
                 !s.stopping() && s.launch.role != butterpollo_session::session::Role::InputOnly
@@ -407,9 +413,22 @@ mod tests {
     use butterpollo_session::session::Role;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn amd_announce_uses_the_packed_mode_already_checked_at_startup() {
+        let f = Fixture::new();
+        *f.host.probed_encoder.lock().unwrap() = "amf";
+        f.host
+            .probe_packed_for_announce(&Config::default(), &Default::default(), |_, _, _| {
+                panic!("a second AMD encoder immediately before PLAY")
+            })
+            .unwrap();
+    }
+
     #[test]
     fn announce_packed_probe_serializes_with_optional_probe_and_skips_when_video_active() {
         let f = Fixture::new();
+        *f.host.probed_encoder.lock().unwrap() = "nvenc";
         let config = Config::default();
         let negotiated = butterpollo_media_policy::rtsp::Negotiated::default();
 

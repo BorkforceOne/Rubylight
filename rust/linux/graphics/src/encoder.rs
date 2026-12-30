@@ -51,6 +51,15 @@ pub(crate) fn software(config: &Config) -> bool {
     encoder_policy::canonical_name(config.get("encoder", "auto")) == "software"
 }
 
+/// The optional probe owns its lease in the parent, including cancellation
+/// and reaping of the child. The child has a separate address space.
+pub fn child_check(config: &Config) -> Result<Option<impl Drop>> {
+    let amd = !software(config)
+        && crate::capture::stream_gpu_vendor(config)
+            .is_some_and(butterpollo_media_policy::encoder_gpu::is_amd);
+    amd::enter(if amd { "amf" } else { "" }, true)
+}
+
 /// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.
 fn aside<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,

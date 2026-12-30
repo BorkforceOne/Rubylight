@@ -285,6 +285,8 @@ pub(crate) fn probe_packed(
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
     anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    #[cfg(target_os = "linux")]
+    let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
 }
 
@@ -295,6 +297,8 @@ pub fn check_graphics(
     stop: &dyn Fn() -> bool,
 ) -> Result<butterpollo_media_policy::graphics_check::Outcome> {
     anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    #[cfg(target_os = "linux")]
+    let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
 }
 
