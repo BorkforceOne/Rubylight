@@ -50,7 +50,6 @@ pub async fn probe_serverinfo_audio(_config: &Config) -> anyhow::Result<()> {
 /// for the launch's channels (`audio_encoder::dolby_codecs`) and `launch` the
 /// launch, whose parameters ask for the per-stream offers.
 pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -> Offered {
-    let channels = crate::stream::audio_encoder::launch_channels(&launch.options);
     // Its own statement: inside the literal the lock would last until `offer` takes it again.
     let backend = *h.probed_encoder.lock().unwrap();
     let offered = Offered {
@@ -69,9 +68,6 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         input_repeat_stream: input_repeat_stream(launch),
         screen_change_stream: crate::display_session::launch_offers_screens(h, launch, config),
         cursor_shape: cursor_shape_for_launch(h, config, launch),
-        hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::max_for_channels(
-            channels,
-        )),
         ..offer(h, config, dolby)
     };
     if launch.isolated {
@@ -242,7 +238,12 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         party_audio: true,
         party_audio_stream: false,
         fec_gf16: true,
-        hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat::MAX),
+        // The capture paths guarantee 48 kHz. Keep 24-bit samples and the
+        // existing format attribute, which also advertises packet redundancy.
+        hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat {
+            rate_hz: 48_000,
+            bits: 24,
+        }),
         pake_pairing: config.boolean("enable_pairing", true),
         session_ciphers: session_ciphers(config),
         ltr_ack: true,

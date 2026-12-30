@@ -576,11 +576,41 @@ async fn capture_timing_headers_and_0x5510_0x5511_share_host_clock() -> Result<(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_96khz_preference_keeps_standard_pcm_when_the_host_offers_48khz() -> Result<()> {
+    let h = Harness::configured(10_000, 1, "").await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let (_launch, session, stream, recorder) =
+        stream_configured(&h, &client, LaunchRequest::default(), |config| {
+            config.stream.audio_passthrough = CODEC_PCM;
+            config.stream.audio_pcm_format = Some(PcmFormat {
+                rate_hz: 96_000,
+                bits: 24,
+            });
+        })
+        .await?;
+
+    // Nightjar omits an unsupported preference from ANNOUNCE. Both ends
+    // retain the standard 48 kHz, 16-bit PCM packet clock.
+    assert_eq!(session.config.audio_pcm_format(), None);
+    assert_eq!(stream.outcome().audio_pcm_format, None);
+    let setup = recorder.seen(|s| s.audio_setup).expect("audio setup");
+    assert_eq!(setup.codec, CODEC_PCM);
+    assert_eq!(setup.pcm_format, None);
+    assert_eq!(setup.samples_per_frame, 48 * setup.packet_duration_ms);
+    stream.stop();
+    until("sessions released", LOADED, || {
+        h.h.sessions.lock().unwrap().idle()
+    })
+    .await;
+    h.finish().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hires_pcm_24bit_negotiates_rtsp_and_round_trips_wire_aead() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;
     let client = device(&h, u32::MAX, &[])?;
     let fmt = PcmFormat {
-        rate_hz: 96_000,
+        rate_hz: 48_000,
         bits: 24,
     };
     let (_launch, session, stream, recorder) =
@@ -591,7 +621,7 @@ async fn hires_pcm_24bit_negotiates_rtsp_and_round_trips_wire_aead() -> Result<(
         })
         .await?;
 
-    assert_eq!(session.config.audio_pcm_rate_hz, 96_000);
+    assert_eq!(session.config.audio_pcm_rate_hz, 48_000);
     assert_eq!(session.config.audio_pcm_bits, 24);
     assert_eq!(stream.outcome().audio_pcm_format, Some(fmt));
     let setup = recorder
