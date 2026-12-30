@@ -3,15 +3,15 @@ use super::lifecycle::{Ready, StreamPreparation};
 use super::mode_report::ModeReport;
 use super::policy::{
     client_display, display_ask, display_changes, display_is_fixed, frame_policy, inherited_layout,
-    joined_hdr_mismatch, joined_report, joining_physical_game, layout_owner, layout_reason,
-    physical_output, profile_choice, stream_mode,
+    joined_hdr_mismatch, joined_hdr_request, joined_report, joining_physical_game, layout_owner,
+    layout_reason, physical_output, profile_choice, stream_mode,
 };
 use super::scale::{
     holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, render_scales,
     scale_setup, set_up_scale, stream_profile, virtual_display_size,
 };
-use super::screen_change::admitted;
-use super::turn::{Follow, PhysicalTurn, adjust_physical, plan_physical_turn};
+use super::screen_change::{admitted, free_size};
+use super::turn::{PhysicalTurn, adjust_physical, plan_follow, plan_physical_turn};
 use super::virtual_dd::{
     VirtualSelection, acquire_and_verify_layout, display_output_override, remembered_resolution,
     resolve_virtual_identity, select_virtual_mode, should_skip_hotplug_settle,
@@ -475,16 +475,11 @@ impl Prepared {
             None
         };
         let physical = !virtual_mode && retained.is_none();
-        let follow = (config.dd_rotation_option()
-            == butterpollo_config::config::DisplayAdjust::Auto
-            && retained.is_none()
-            && !joined_any
-            && !keeps_physical)
-            .then_some(if virtual_mode {
-                Follow::Virtual
-            } else {
-                Follow::Physical
-            });
+        let alone = retained.is_none() && !joined_any && !keeps_physical;
+        let follow = plan_follow(config.dd_rotation_option(), alone, virtual_mode, || {
+            // A foldable's two screens have a path of their own.
+            !shares && screens.is_none() && free_size(launch, app.as_ref(), config, (width, height))
+        });
         let turn = if physical && !keeps_physical {
             plan_physical_turn(
                 config,
@@ -522,8 +517,9 @@ impl Prepared {
             relaunch_client: (virtual_mode
                 && launch.role == Role::Stream
                 && !joined_any
-                && !background)
-                .then(|| launch.client.uuid.clone()),
+                && !background
+                && !super::mac_release::game_keeps(h, &shared_id))
+            .then(|| launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),
@@ -673,7 +669,10 @@ impl Prepared {
             "stream display selection"
         );
         let requested = if leaves_display {
-            joined_report(own_rate, request.hdr)
+            joined_report(
+                own_rate,
+                joined_hdr_request(config, virtual_mode, stream.hdr, request.hdr),
+            )
         } else if virtual_mode {
             (
                 Some((width, height)),
@@ -707,7 +706,7 @@ impl Prepared {
         let applied = applied_mode(&output);
         if let Some(wanted) = joined_hdr_mismatch(
             leaves_display,
-            request.hdr,
+            requested.2,
             applied.as_ref().ok().map(|actual| actual.3),
         ) {
             tracing::warn!(
@@ -758,6 +757,7 @@ impl Prepared {
                 in_force,
             ),
             client_display,
+            launch_options: super::lifecycle::display_options(launch),
             virtual_layout: virtual_layout.then(|| layout.selection.to_owned()),
             inherited_layout: virtual_layout
                 .then(|| inherited_layout(config, app.as_ref()).to_owned()),
@@ -831,7 +831,13 @@ mod tests {
             ..Default::default()
         };
         for (physical, layout, virtual_mode, expected) in [
-            ("verify_only", "extended", false, 1),
+            // A Mac leaves its own screen as it is.
+            (
+                "verify_only",
+                "extended",
+                false,
+                i32::from(!cfg!(target_os = "macos")),
+            ),
             ("disabled", "extended", false, 0),
             ("disabled", "exclusive", true, 1),
             ("disabled", "extended", true, 0),

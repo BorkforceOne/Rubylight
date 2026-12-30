@@ -5,7 +5,8 @@ use super::apply::{applied_mode, retry_refused_layout};
 use super::mode_report::ModeReport;
 use super::monitor_override::{MonitorOverride, PreparedTarget};
 use super::policy::{
-    frame_policy, joined_report, profile_choice, resumed_profile, stream_mode, take_profile,
+    frame_policy, joined_hdr_request, joined_report, profile_choice, resumed_profile, stream_mode,
+    take_profile,
 };
 use super::scale::holds_layout_while_paused;
 use super::screen_change::{DisplayWorker, ScreenSlot};
@@ -142,6 +143,26 @@ impl Drop for StreamPreparation {
     }
 }
 
+/// The options of `launch` its display was made with, besides the mode, the choice of display
+/// and the monitor, which [`Ready`] keeps on their own.
+pub(super) fn display_options(launch: &Launch) -> crate::nvhttp::Args {
+    use butterpollo_media_policy::{display_policy, hdr_calibration, screen_change};
+    [
+        "scaleFactor",
+        display_policy::DISPLAY_SCALE_PARAMETER,
+        hdr_calibration::MIN_MILLINITS_PARAMETER,
+        hdr_calibration::PEAK_NITS_PARAMETER,
+        hdr_calibration::MAX_FALL_NITS_PARAMETER,
+        screen_change::LAUNCH_PARAMETER,
+        screen_change::OTHER_PARAMETER,
+        // The app's own display for each client.
+        "uniqueid",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key.to_owned(), launch.options.get(key)?.clone())))
+    .collect()
+}
+
 fn next_override_generation(current: u64) -> u64 {
     let next = current.wrapping_add(1);
     if next == 0 { 1 } else { next }
@@ -181,6 +202,8 @@ pub struct Ready {
     virtual_mode: bool,
     headless_fallback: bool,
     client_display: Option<HostDisplay>,
+    /// What else its launch asked of the display ([`display_options`]).
+    launch_options: crate::nvhttp::Args,
     virtual_layout: Option<String>,
     pub(super) exclusive_layout: bool,
     /// What the device or its app chose for the time after the stream
@@ -220,6 +243,7 @@ impl Ready {
         let virtual_mode = prepared.virtual_mode;
         let headless_fallback = prepared.headless_fallback;
         let client_display = prepared.client_display;
+        let launch_options = prepared.launch_options.clone();
         let virtual_layout = prepared.virtual_layout.clone();
         let exclusive_layout = prepared
             ._arrangement
@@ -352,6 +376,7 @@ impl Ready {
             virtual_mode,
             headless_fallback,
             client_display,
+            launch_options,
             virtual_layout,
             exclusive_layout,
             after_stream: Mutex::default(),
@@ -465,6 +490,7 @@ impl Ready {
             virtual_mode: false,
             headless_fallback: false,
             client_display: None,
+            launch_options: Default::default(),
             virtual_layout: None,
             exclusive_layout: false,
             after_stream: Mutex::default(),
@@ -702,6 +728,36 @@ impl Ready {
     fn held_mode(&self) -> (u32, u32, u32, bool, bool) {
         let (width, height) = self.screens.size().unwrap_or((self.mode.0, self.mode.1));
         (width, height, self.mode.2, self.mode.3, self.mode.4)
+    }
+
+    /// Recreate an idle display if Pause and play fails after releasing it.
+    /// Keep only display choices, never the old session or its resources.
+    pub(crate) fn paused_request(&self) -> (Negotiated, crate::nvhttp::Args) {
+        let (width, height, _, hdr, vrr_low_latency) = self.held_mode();
+        let rate = Rate(self.effective_rate.load(Ordering::Acquire));
+        let stream = Negotiated {
+            width,
+            height,
+            hdr,
+            vrr_low_latency,
+            fps: rate.rounded(),
+            rate_millihz: rate.0,
+            ..Default::default()
+        };
+        let mut args = self.launch_options.clone();
+        if let Some(choice) = self.client_display {
+            args.insert(HostDisplay::PARAMETER.into(), choice.name().into());
+        }
+        if self.virtual_mode {
+            args.insert("virtualDisplay".into(), "1".into());
+        }
+        if let Some(name) = &self.launch_monitor.named {
+            args.insert(
+                rubylight_native_api::launch_monitor::LAUNCH_OPTION.into(),
+                name.clone(),
+            );
+        }
+        (stream, args)
     }
 
     /// The display's state between two screen changes. None starts while it is held.
@@ -1762,7 +1818,8 @@ pub fn retime(
         };
         let (applied, requested) = if prepared.joined {
             let applied = applied_mode(&prepared.output).map_or(rate.0, |actual| actual.2);
-            (applied, joined_report(rate, request.hdr))
+            let hdr = joined_hdr_request(config, prepared.virtual_mode, stream.hdr, request.hdr);
+            (applied, joined_report(rate, hdr))
         } else {
             let Some(guard) = &prepared.display else {
                 return Ok(Raise::NotOwned);

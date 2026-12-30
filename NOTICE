@@ -1,4 +1,22 @@
-2026-12-30 — Nightjar updated Balanced output timing in
+2026-12-30 — Nightjar checks for a temporary video surface before switching
+apps in GameBackground.java and binding/video/{BackgroundOutput,
+MediaCodecDecoderRenderer}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar fixed tablet rotation in GameVideoReconfigure.java
+and binding/video/{MediaCodecDecoderRenderer,MediaCodecReconfigure}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar fixed controller navigation in the First row editor
+in GameMenuActions.java and ui/{StreamMenu,ControlCenterFavorites}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar fixed HDR10 delivery for OpenGL in binding/video/
+{MediaCodecDecoderRenderer,MediaCodecHdrControl,MediaCodecSession,MediaCodecVulkanHelper}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated Balanced output timing and its check of the
+screen's real rate in
 client/app/src/main/java/com/limelight/binding/video/MediaCodecVsyncPacer.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
@@ -15,6 +33,10 @@ GameVideoRefresh.java, binding/video/{MediaCodecDecoderRenderer,
 MediaCodecTelemetry,FrameLatencyStats,LatencyRecording}.java and
 preferences/StreamSettingsChrome.java (Moonlight Android, Cameron Gutman
 and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar's stream report counts the wait at a full decoder queue in
+client/app/src/main/java/com/limelight/binding/video/MediaCodecTelemetry.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated heat handling in GameAdaptation.java,
 GameRateChangeControl.java and binding/video/{MediaCodecDecoderRenderer,
@@ -376,8 +398,11 @@ video path by Cameron Gutman and contributors (HdrPolicy.java, MediaCodecRecover
 and MediaCodecVulkanHelper.java in the same Java package) and joemossjr16's PyroWave
 path (jni/pyrowave-renderer/pyrowave_hdr_timing.cpp). These changes retain GPL-3.0.
 
-2026-12-30 — Nightjar updated keyframe requests during decoder stalls in
-binding/video/MediaCodecRecovery.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+2026-12-30 — Nightjar updated keyframe requests during decoder stalls, bounded future
+surface timestamps by refresh rate and decoder progress, and recorded the actual handoff in
+binding/video/MediaCodecRecovery.java, MediaCodecFramePresenter.java, MediaCodecVsyncPacer.java
+and MediaCodecOverlayReport.java (Moonlight Android,
+Cameron Gutman and contributors, GPL-3.0).
 
 Nightjar reprojection changes, 2026-12-28
 
@@ -518,11 +543,13 @@ KIND_FILE_CHUNK_REQ = 5, token-grouped compound text+image bursts, pixel-hash ec
 suppression, and Linux Wayland data-control) follows AlkaidLab/foundation-sunshine (#633,
 #1385) and qiin2333/moonlight-qt (#75, #211, #214, #306, #317, #335), both GPLv3.
 On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
-formerly Butterpollo) added pacing and progress to these transfers in
+formerly Butterpollo) added pacing, progress, stall limits and live clipboard permission checks in
 rust/host/stream/src/nvhttp/{clipboard_route.rs,clipboard_route/transfer.rs} and
-rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs},
-and changed clipboard downloads to use the file transfer timeout in
-client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs}.
+rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs,control/clipboard.rs},
+changed clipboard downloads to use the file transfer timeout in
+client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs},
+and let a newer copy cancel an older transfer there and in
+client/protocol/desktop-media/src/stream/{clipboard_sync.rs,mod.rs}.
 
 The per-application design of the NVIDIA image enhancements, the single pre-encode
 slot that RTX HDR takes first, and the scaled bilinear downsample proxy and
@@ -793,6 +820,13 @@ in client/app/src/main/java/com/limelight/GameOnscreenControls.java, split from 
 Moonlight Android stream activity by Cameron Gutman and contributors (GPL-3.0).
 The same day's changes also keep a secondary or split stream from overwriting
 the camera reference saved by the main stream.
+
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) added an optional area for controls below the stream to
+Moonlight Android's activity and settings by Cameron Gutman and contributors
+(GPL-3.0). Changes under client/app/src/main/java/com/limelight include Game.java,
+GameOnscreenControls.java, GameTouchInput.java, GameFingerTouchHandler.java,
+ui/StreamView.java and preferences/PreferenceConfiguration.java.
 
 Moonlight iOS/tvOS (Apple TV controller selection)
 

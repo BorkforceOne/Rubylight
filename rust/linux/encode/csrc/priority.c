@@ -5,24 +5,42 @@
 #include "priority.h"
 #include <libavutil/hwcontext_vulkan.h>
 #include <libavutil/mem.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
 
-/* HIGH for the devices of this process: the worker's own, or on the user's word. */
-int rl_priority_enabled(void)
+static atomic_int chosen;
+void rl_priority_set(int priority) { atomic_store(&chosen, priority); }
+
+/* An empty variable counts as unset. Any other word than these two is Automatic. */
+static int from_environment(int *priority)
 {
 	const char *value = getenv("RUBYLIGHT_GPU_PRIORITY");
-	return value && !strcmp(value, "high");
+	if (!value || !*value) return 0;
+	*priority = !strcmp(value, "high") ? RL_PRIORITY_HIGH :
+		    !strcmp(value, "normal") ? RL_PRIORITY_NORMAL : RL_PRIORITY_AUTO;
+	return 1;
 }
 
-/* The packaged worker takes over PyroWave unless the user says normal. */
-int rl_priority_worker(void)
+static int wanted(void)
 {
-	const char *value = getenv("RUBYLIGHT_GPU_PRIORITY");
-	return !value || strcmp(value, "normal");
+	int priority;
+	return from_environment(&priority) ? priority : atomic_load(&chosen);
 }
+
+int rl_priority_chosen_high(void)
+{
+	int ignored;
+	return !from_environment(&ignored) && atomic_load(&chosen) == RL_PRIORITY_HIGH;
+}
+
+/* HIGH for the devices of this process: the worker's own, or on the user's word. */
+int rl_priority_enabled(void) { return wanted() == RL_PRIORITY_HIGH; }
+
+/* The packaged worker takes over PyroWave unless the user says normal. */
+int rl_priority_worker(void) { return wanted() != RL_PRIORITY_NORMAL; }
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 34, 100) && defined(VK_KHR_global_priority)
 struct owner {

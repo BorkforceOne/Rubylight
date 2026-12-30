@@ -1,0 +1,2 @@
+- **Linux choices in the console.** Under Settings → Games, choose whether private games use Rubylight’s own Gamescope or the system’s. Under Settings → Expert, choose whether the stream or the game goes first when a game fills the graphics card.
+- **Frame limit for Steam games on Linux.** If Steam was already open, a game can start without the limit. Settings → Picture → Frame limiter now has the launch option for it, ready to copy.

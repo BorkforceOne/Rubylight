@@ -75,9 +75,9 @@ impl CodecRetry {
         self.next
             .is_some_and(|next| now >= next || (requested && now >= self.on_demand))
     }
-    // Sleep may interrupt the very first pass, before completed() sets a
-    // deadline. Even an outstanding client request must wait for the GPU.
-    fn after_sleep(&mut self, now: Instant) {
+    // Sleep or a launch may interrupt the first pass before completed()
+    // sets a deadline. An outstanding request must still wait for the GPU.
+    fn after_interruption(&mut self, now: Instant) {
         self.on_demand = now + CODEC_RETRY_MIN;
         self.next = Some(self.on_demand);
     }
@@ -391,12 +391,26 @@ impl Host {
         }
     }
 
+    // A Windows recheck has an offer already. Only startup may publish
+    // one codec at a time while the first launch waits for the others.
+    fn has_codec_offer(&self) -> bool {
+        cfg!(windows) && *self.startup_codecs.borrow()
+    }
+
+    fn announce_early_codecs(&self, flags: u32) {
+        if !self.has_codec_offer() {
+            self.codecs
+                .fetch_or(flags, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+
     pub fn probe_codecs(self: &Arc<Self>) {
         let h = self.clone();
         std::thread::spawn(move || {
             use std::sync::atomic::Ordering;
             let mut retry = CodecRetry::new(Instant::now());
-            let mut retrying = false;
+            let mut retrying = h.has_codec_offer();
+            let mut rehearse = false;
             #[cfg(target_os = "macos")]
             let mut checked_rates = 0;
             loop {
@@ -417,10 +431,24 @@ impl Host {
                 #[cfg(not(target_os = "linux"))]
                 let slept = || false;
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
+                    #[cfg(windows)]
+                    let (selected, render) = crate::win_bridge::probe_selection(&config, None);
+                    #[cfg(windows)]
+                    if let std::borrow::Cow::Owned(selected) = selected {
+                        config = selected;
+                    }
+                    // A driver becoming ready between attempts changes the
+                    // card. Never add its flags to the other card's offer.
+                    #[cfg(windows)]
+                    if retry.partial != 0 && h.display_codecs.rendered() != render {
+                        retry.partial = 0;
+                    }
                     h.probe_codecs_once(
                         &config,
                         || slept() || (retrying && h.launching_or_streaming()),
                         retry.partial != 0,
+                        #[cfg(windows)]
+                        render,
                     )
                 });
                 retrying = true;
@@ -434,8 +462,11 @@ impl Host {
                     h.startup_codecs.send_replace(true);
                     h.startup_packed.send_replace(true);
                     h.metadata.lock().unwrap().take();
-                    if slept() {
-                        retry.after_sleep(Instant::now());
+                    let interrupted = slept();
+                    if interrupted || retry.next.is_none() {
+                        retry.after_interruption(Instant::now());
+                    }
+                    if interrupted {
                         tracing::debug!("encoder capability probe paused for sleep");
                     } else {
                         tracing::debug!("encoder capability probe paused for a stream");
@@ -491,7 +522,10 @@ impl Host {
                     h.retry_throughput(flags & !checked_rates);
                     checked_rates |= flags;
                 }
-                if first_success {
+                // The missing codecs are tried again first: two encoders at once can be one too
+                // many for the card, and that would end the rehearsals for good.
+                rehearse |= first_success;
+                if !again && std::mem::take(&mut rehearse) {
                     // On its own thread: a driver that never returns holds up nothing else.
                     let (host, rehearsed) = (h.clone(), config.clone());
                     std::thread::Builder::new()
@@ -501,12 +535,12 @@ impl Host {
                             crate::idle_memory::release();
                         })
                         .ok();
-                    if let Some(delay) = retry_pyrowave {
-                        let host = h.clone();
-                        std::thread::spawn(move || {
-                            host.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
-                        });
-                    }
+                }
+                if first_success && let Some(delay) = retry_pyrowave {
+                    let host = h.clone();
+                    std::thread::spawn(move || {
+                        host.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
+                    });
                 }
                 if !again || !h.wait_for_codec_retry(&retry) {
                     return;
@@ -543,7 +577,7 @@ impl Host {
         Ok(())
     }
 
-    fn probe_when_idle(self: &Arc<Self>) {
+    pub(super) fn probe_when_idle(self: &Arc<Self>) {
         let host = self.clone();
         std::thread::spawn(move || {
             if host.wait_until_idle("encoder", || true) {
@@ -923,6 +957,7 @@ impl Host {
         config: &Config,
         busy: impl Fn() -> bool,
         partial: bool,
+        #[cfg(windows)] render: bool,
     ) -> Result<Option<ProbePass>> {
         self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
@@ -1018,7 +1053,9 @@ impl Host {
                 anyhow::bail!("graphics card changed during codec retry");
             }
             if checked.as_ref() != Some(&gpu) {
-                self.encoder_starts.checks(&gpu, &self.warnings);
+                if !self.has_codec_offer() {
+                    self.encoder_starts.checks(&gpu, &self.warnings);
+                }
                 checked = Some(gpu.clone());
             }
             if self.encoder_starts.left_out(&gpu, codec, false) {
@@ -1035,6 +1072,9 @@ impl Host {
                 yuv444: probed.yuv444,
                 ..Default::default()
             };
+            if busy() {
+                return Ok(None);
+            }
             let start = self.encoder_starts.begin(&gpu, codec, false);
             match butterpollo_win_graphics::encoder::Encoder::new_checking(
                 &negotiated,
@@ -1048,7 +1088,9 @@ impl Host {
                     }
                     if !probed.yuv444 && selected_backend.is_none() {
                         selected_backend = Some(encoder.backend());
-                        *self.probed_encoder.lock().unwrap() = encoder.backend();
+                        if !self.has_codec_offer() {
+                            *self.probed_encoder.lock().unwrap() = encoder.backend();
+                        }
                     }
                     if !hdr && !probed.yuv444 {
                         self.record_throughput(codec, &encoder);
@@ -1057,14 +1099,19 @@ impl Host {
                         "the encoder produced no packets".into(),
                     );
                     for frame in 0..8 {
+                        if busy() {
+                            return Ok(None);
+                        }
                         match encoder.encode(&image, frame == 0, negotiated.bitrate_kbps) {
                             Ok(packets) if !packets.is_empty() => {
                                 flags |= bit;
                                 outcome =
                                     butterpollo_media_policy::codec_support::Outcome::Available;
-                                // Another try keeps what the last pass found until it ends.
-                                self.codecs
-                                    .fetch_or(flags, std::sync::atomic::Ordering::AcqRel);
+                                // An interrupted retry must find this codec missing again: its
+                                // focus and packed 4:4:4 checks come with the end of the pass.
+                                if !partial {
+                                    self.announce_early_codecs(flags);
+                                }
                                 if encoder.supports_invalidation() {
                                     flags |= 0x40000000;
                                 }
@@ -1081,10 +1128,12 @@ impl Host {
                         }
                     }
                     drop(start);
+                    if busy() {
+                        return Ok(None);
+                    }
                     // The focus check is a 4:2:0 verdict per codec and depth.
                     if outcome == butterpollo_media_policy::codec_support::Outcome::Available
                         && !probed.yuv444
-                        && !busy()
                         && let Some(index) =
                             butterpollo_media_policy::encoder_focus::support_index(codec, hdr)
                     {
@@ -1104,15 +1153,23 @@ impl Host {
             }
         }
         drop(shared);
+        if busy() {
+            return Ok(None);
+        }
         // Only a failed standard check warrants another pass. A disabled,
         // crash-quarantined or absent encoder and optional 4:4:4 do not.
         let first_error = outcomes.iter().find_map(|(codec, outcome)| match outcome {
             Outcome::Failed(reason) if !codec.yuv444 => Some(reason.clone()),
             _ => None,
         });
-        if selected_backend.is_none() {
-            *self.probed_encoder.lock().unwrap() = "";
+        // An interrupted recheck must not change the card that ANNOUNCE
+        // compares with the advertised codecs.
+        if self.has_codec_offer()
+            && let Some(gpu) = &checked
+        {
+            self.encoder_starts.checks(gpu, &self.warnings);
         }
+        *self.probed_encoder.lock().unwrap() = selected_backend.unwrap_or_default();
         self.explain_codecs(&adapter, &outcomes, flags & STANDARD_CODECS != 0);
         tracing::info!("encoder focus check: {}", focus_summary(&focus));
         *self.focus_support.lock().unwrap() = focus;
@@ -1126,6 +1183,8 @@ impl Host {
         }
         // Publish the known modes before waking a launch waiting for startup.
         let cached = self.pyrowave_before_sign_in(checked.as_ref());
+        #[cfg(windows)]
+        self.display_codecs.publish(render);
         self.codecs.store(
             flags | cached.unwrap_or(pyrowave),
             std::sync::atomic::Ordering::Release,
@@ -1187,7 +1246,7 @@ impl Host {
         if self.stop.load(std::sync::atomic::Ordering::Acquire) || self.pyrowave_crashed_out() {
             return (pyrowave, None);
         }
-        let streaming = || !self.sessions.lock().unwrap().idle();
+        let streaming = || self.launching_or_streaming();
         // Nothing new is started on a hung card either.
         let result = if streaming() || self.cards.hung() {
             Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
@@ -1429,7 +1488,12 @@ impl Host {
             let config = self.config.read().unwrap().clone();
             let result = {
                 let _probe = self.optional_probe.lock().unwrap();
-                probe(&config, &|| !self.sessions.lock().unwrap().idle())
+                let streaming = || self.launching_or_streaming();
+                if streaming() {
+                    Err(codec_probe::Interrupted.into())
+                } else {
+                    probe(&config, &streaming)
+                }
             };
             if matches!(&result, Err(error) if error.is::<codec_probe::Interrupted>()) {
                 tracing::debug!(
@@ -1500,13 +1564,72 @@ mod tests {
 
     const PYROWAVE: u32 = 0x0080_0000;
 
+    #[cfg(windows)]
+    #[test]
+    fn display_recheck_yields_to_a_launch_without_changing_the_offer() {
+        let f = Fixture::new();
+        let host = &f.host;
+        let old = host.codecs.load(Ordering::Acquire);
+        let retrying = host.has_codec_offer();
+        let busy = || retrying && host.launching_or_streaming();
+        assert!(!busy());
+        host.announce_early_codecs(0x10000);
+        let launch = host.launch_transition.lock().unwrap();
+        assert!(busy());
+        assert_eq!(host.codecs.load(Ordering::Acquire), old);
+        let now = Instant::now();
+        let mut retry = CodecRetry::new(now);
+        retry.after_interruption(now);
+        drop(launch);
+        assert!(retry.due(now + CODEC_RETRY_MIN, false) && !busy());
+        host.startup_codecs.send_replace(false);
+        host.announce_early_codecs(0x10000);
+        assert_eq!(host.codecs.load(Ordering::Acquire), old | 0x10000);
+    }
+
+    /// A codec that a retry found, but whose focus and packed 4:4:4 checks did not run, must be
+    /// found again: with it in the offer the next retry would pass both over until a restart.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_retry_interrupted_at_any_step_leaves_the_codec_to_the_next_one() {
+        use butterpollo_media_policy::encoder_focus::Support;
+        use butterpollo_win_graphics::encoder::SharedDevice;
+        let f = Fixture::new();
+        let host = &f.host;
+        host.codecs.store(0, Ordering::Release);
+        *host.probed_encoder.lock().unwrap() = "software";
+        let config = Config::parse("encoder=software\nhevc_mode=1\nav1_mode=1").unwrap();
+        *host.config.write().unwrap() = config.clone();
+        let gpu = SharedDevice::default().next_gpu("", &config).unwrap();
+        host.encoder_starts.checks(&gpu, &host.warnings);
+        let mut steps = 0;
+        let flags = loop {
+            let asked = std::cell::Cell::new(0);
+            let busy = || asked.replace(asked.get() + 1) >= steps;
+            match host.probe_codecs_once(&config, busy, true).unwrap() {
+                Some((flags, ..)) => break flags,
+                None => {
+                    assert_eq!(
+                        host.codecs.load(Ordering::Acquire),
+                        0,
+                        "after {steps} steps"
+                    );
+                    assert_eq!(host.focus_support(0, false), Support::NotProbed);
+                }
+            }
+            steps += 1;
+        };
+        assert!(steps >= 4 && flags & 0x1 != 0, "{steps} {flags:#x}");
+        assert_ne!(host.focus_support(0, false), Support::NotProbed);
+    }
+
     #[test]
     fn sleep_reschedules_the_first_codec_pass_and_delays_an_overdue_retry() {
         let now = Instant::now();
         let mut retry = CodecRetry::new(now);
         assert!(!retry.due(now, true));
         for interrupted in [now, now + CODEC_RETRY_MAX] {
-            retry.after_sleep(interrupted);
+            retry.after_interruption(interrupted);
             let deadline = interrupted + CODEC_RETRY_MIN;
             assert!(!retry.due(deadline - Duration::from_nanos(1), true));
             assert!(retry.due(deadline, false));
@@ -1612,6 +1735,15 @@ mod tests {
         let (flags, retry) = f.host.pass_pyrowave_probe(&config, 0, true, probe);
         assert_eq!((flags, retry), (0, Some(Duration::from_secs(5))));
         assert_eq!(CALLS.load(Ordering::Acquire), 0);
+
+        // A launch that has no session yet comes first too.
+        let sessions = std::mem::take(&mut f.host.sessions.lock().unwrap().active);
+        let launch = f.host.launch_transition.lock().unwrap();
+        let (flags, retry) = f.host.pass_pyrowave_probe(&config, 0, true, probe);
+        assert_eq!((flags, retry), (0, Some(Duration::from_secs(5))));
+        assert_eq!(CALLS.load(Ordering::Acquire), 0);
+        drop(launch);
+        f.host.sessions.lock().unwrap().active = sessions;
 
         f.host
             .sessions

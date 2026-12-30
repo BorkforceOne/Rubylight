@@ -23,6 +23,12 @@ const settings = new Map(schema.settings.map(setting => [
 ]));
 const categoryOf = setting => schema.categories.find(category => category.id === setting.category);
 
+test('stream setup settings say when a change takes effect', () => {
+  for (const key of ['frame_pacing', 'bitrate_adaptation', 'packet_pacing']) {
+    assert.match(settings.get(key).details, /reconnect|next connection/i, key);
+  }
+});
+
 test('Linux keeps shared encoder IDs and window matching, with a private close default', async () => {
   const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));
@@ -42,6 +48,24 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.get('capture_window_closed').default, 'end');
   assert.equal(own.get('capture_window_closed').default, 'display');
   assert.equal(linux.has('capture_window_frame'), false);
+});
+
+test('Linux alone offers its Gamescope and its GPU priority', async () => {
+  const { linuxSettings, linuxOnly } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const { macSettings } = await server.ssrLoadModule('/src/lib/schema/macos.ts');
+  const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));
+  const mac = new Set(macSettings(parts).map(setting => setting.key));
+  for (const [key, place, choices] of [
+    ['gamescope_provider', ['library', 'App behavior'], ['auto', 'system']],
+    ['stream_gpu_priority', ['encoders', 'Encoder'], ['auto', 'normal', 'high']],
+  ]) {
+    const setting = linux.get(key);
+    assert.deepEqual([setting.category, setting.group], place);
+    assert.deepEqual(setting.control.options.map(option => option.value), choices);
+    assert.equal(setting.default, 'auto');
+    assert.equal(setting.visibleWhen, undefined);
+    assert.ok(linuxOnly(key) && !settings.has(key) && !mac.has(key), key);
+  }
 });
 
 test('Linux offers limits only for sources it can sync', async () => {
@@ -1338,7 +1362,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 293);
+  assert.equal(parts.length, 295);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

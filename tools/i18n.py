@@ -102,7 +102,7 @@ DEFAULT_ANDROID_SAME_IN_ENGLISH = frozenset({
     'Game Bar', 'Collection', 'Online', 'Desktop', 'Renderer', 'PC',
     'Low Latency Mode', 'Smooth Motion', 'PyroWave', 'USB', 'Decoder', 'Image',
     'System', 'Frame Warp', 'RTX HDR', 'RTX Video', 'Internet (IPv6)',
-    'Controller', 'Details', 'Standard', 'Genre', 'Genres', 'Vibration',
+    'Controller', 'Details', 'Standard', 'Normal', 'Genre', 'Genres', 'Vibration',
     'Installation', 'Wake-on-LAN', 'Trackpad', 'Touchpad', 'Multi-touch',
     'Steam Controller', 'Xbox One', 'Xbox 360 (ViGEmBus)', 'DualShock 4',
     'DualSense (USB/IP)', 'Switch 2 Pro (USB/IP)', 'DualShock 4 (ViGEmBus)',

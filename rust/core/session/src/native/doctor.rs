@@ -14,6 +14,7 @@ use rubylight_native_api::doctor::{
 };
 use rubylight_native_api::error::ErrorCode;
 
+use crate::session::LeftBitrate;
 use crate::session::Warning;
 use butterpollo_media_policy::hdr_picture::Screen;
 
@@ -219,8 +220,8 @@ pub fn stepdown_kbps(live_kbps: u32) -> u32 {
 struct BitrateTrial {
     id: String,
     previous_kbps: u32,
-    /// The launch's FEC share inside `previous_kbps` (`Session::client_bitrate`).
-    previous_share: u32,
+    /// What the stream was set to, also where the PC's limit held it lower.
+    left: LeftBitrate,
     applied_kbps: u32,
 }
 
@@ -564,21 +565,16 @@ impl Trials {
         vec![bitrate, keepawake]
     }
 
-    /// Records the step-down the host applied, from `previous_kbps` with the
-    /// launch's FEC share `previous_share` inside it; a trial something else
-    /// replaced is forgotten. Returns its ID.
-    pub fn applied(
-        &mut self,
-        previous_kbps: u32,
-        previous_share: u32,
-        applied_kbps: u32,
-    ) -> String {
+    /// Records the step-down the host applied, from `previous_kbps`, which
+    /// `left` ran at; a trial something else replaced is forgotten. Returns
+    /// its ID.
+    pub fn applied(&mut self, previous_kbps: u32, left: LeftBitrate, applied_kbps: u32) -> String {
         self.issued += 1;
         let id = format!("t-{}", self.issued);
         self.bitrate = Some(BitrateTrial {
             id: id.clone(),
             previous_kbps,
-            previous_share,
+            left,
             applied_kbps,
         });
         id
@@ -596,7 +592,7 @@ impl Trials {
         id
     }
 
-    /// The bitrate an undo returns to, with the launch's FEC share inside it.
+    /// The bitrate an undo returns to, and what the stream is set to for it.
     /// A trial something else replaced is dropped and refused, so the change
     /// that replaced it stays; one the PC's limit (`ceiling_kbps`) now holds
     /// below its old bitrate is refused and kept.
@@ -607,7 +603,7 @@ impl Trials {
         trial_id: Option<&str>,
         live_kbps: u32,
         ceiling_kbps: u32,
-    ) -> Result<(u32, u32), Refusal> {
+    ) -> Result<(u32, LeftBitrate), Refusal> {
         if remedy != RemedyId::BitrateStepdown {
             return Err(Refusal::UnknownRemedy);
         }
@@ -626,7 +622,7 @@ impl Trials {
         if trial.previous_kbps > ceiling_kbps {
             return Err(Refusal::Capped);
         }
-        Ok((trial.previous_kbps, trial.previous_share))
+        Ok((trial.previous_kbps, trial.left))
     }
 
     /// The keep-awake interval an undo returns to (0 when it was off before the trial).

@@ -28,6 +28,27 @@ pub(super) use machine::{
     resumed_profile,
 };
 
+/// A joined SDR viewer of a Windows virtual display takes the owner's
+/// picture as it is. With automatic HDR the converter supplies SDR, so the
+/// guest never asks Windows to turn HDR off. Still report an explicit mode
+/// that could not be applied or missing highlights for an HDR viewer.
+pub(super) fn joined_hdr_request(
+    config: &Config,
+    virtual_display: bool,
+    stream_hdr: bool,
+    requested: Option<bool>,
+) -> Option<bool> {
+    if cfg!(windows)
+        && virtual_display
+        && !stream_hdr
+        && config.get(butterpollo_config::config::HDR_OPTION, "auto") == "auto"
+    {
+        None
+    } else {
+        requested
+    }
+}
+
 /// Set on a WebRTC launch whose browser runs on this PC.
 pub(crate) const BROWSER_ON_THIS_PC: &str = "rlBrowserOnThisPc";
 /// Set on a launch that asks for the running game (`/resume`, the prompt's Stream
@@ -807,7 +828,10 @@ pub(crate) fn frame_policy(
         framegen.follows_display = false;
         framegen.multiplied = true;
     }
-    let stream_card = framegen.enabled.then(|| stream_vendor(config)).flatten();
+    let stream_card = framegen
+        .enabled
+        .then(|| stream_vendor(config, virtual_mode))
+        .flatten();
     framegen = framegen.with_driver(nvidia_holds_games(
         butterpollo_win_io::limiter::driver_usable(),
         stream_card,
@@ -866,11 +890,14 @@ fn lossless_rate_millihz(
 
 /// The maker of the GPU this host streams with, for RTSS's Reflex mode and the driver's limit.
 #[cfg(not(any(test, feature = "test-support")))]
-fn stream_vendor(config: &Config) -> Option<u32> {
-    butterpollo_win_graphics::capture::stream_gpu_vendor(config)
+fn stream_vendor(config: &Config, virtual_mode: bool) -> Option<u32> {
+    butterpollo_win_graphics::capture::stream_gpu_vendor(&crate::win_bridge::probe_config(
+        config,
+        Some(virtual_mode),
+    ))
 }
 /// Tests stream on no known GPU.
 #[cfg(any(test, feature = "test-support"))]
-fn stream_vendor(_: &Config) -> Option<u32> {
+fn stream_vendor(_: &Config, _: bool) -> Option<u32> {
     None
 }

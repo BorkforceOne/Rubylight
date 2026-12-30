@@ -100,16 +100,17 @@ pub fn monitors() -> Result<Vec<Monitor>> {
     Ok(Topology::query()?.monitors())
 }
 
+/// A stream asks this and [`shown_primary`] several times a second.
 pub fn active_displays() -> Result<usize> {
-    Ok(Topology::query()?.displays.len())
+    Ok(cg::shown_displays()?.len())
 }
 
 /// Whether `hint` names the primary display; `None` when it is not on.
 pub fn shown_primary(hint: &str) -> Result<Option<bool>> {
-    Ok(monitors()?
+    Ok(cg::shown_displays()?
         .iter()
-        .find(|monitor| monitor.matches(hint))
-        .map(|monitor| monitor.primary))
+        .find(|display| display.matches(hint))
+        .map(|display| display.primary))
 }
 
 pub fn apply_layout(_nodes: &[Node]) -> Result<()> {
@@ -134,6 +135,8 @@ mod tests {
         let topology = Topology::query().unwrap();
         let listed = monitors().unwrap();
         assert_eq!(topology.monitors().len(), listed.len());
+        assert_eq!(active_displays().unwrap(), listed.len());
+        assert_eq!(shown_primary("display-65520").unwrap(), None);
         let nodes = topology.nodes().unwrap();
         assert_eq!(nodes.len(), listed.len());
         for (monitor, node) in listed.iter().zip(&nodes) {
@@ -149,10 +152,13 @@ mod tests {
             assert_eq!(geom.scale, Some(monitor.scale_percent()));
             let mode = super::super::mode(&monitor.display_name).unwrap();
             assert_eq!((mode.dmPelsWidth, mode.dmPelsHeight), monitor.pixel_size());
-            assert_eq!(
-                shown_primary(&monitor.display_name).unwrap(),
-                Some(monitor.primary)
-            );
+            for name in [
+                &monitor.display_name,
+                &monitor.monitor_device_path,
+                &monitor.device_id,
+            ] {
+                assert_eq!(shown_primary(name).unwrap(), Some(monitor.primary));
+            }
         }
     }
 }

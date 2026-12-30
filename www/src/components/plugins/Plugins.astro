@@ -55,6 +55,7 @@ const page = (id: string) => (id === 'almanac' ? 'game' : 'home')
                   <dd class="colors">{colors.map(({ name, accent }) => <span><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill={accent} stroke="currentColor" stroke-opacity="0.35" /></svg>{name}</span>)}</dd>
                 </div>
                 {look.author !== 'RamazanKara' && <div><dt>{t.by}</dt><dd>{look.author}</dd></div>}
+                {look.idea && <div><dt>{t.idea}</dt><dd>{look.idea}</dd></div>}
               </dl>
             </div>
           </section>

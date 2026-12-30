@@ -66,3 +66,22 @@ test('the editor shows the frames and opens on a value it does not offer', () =>
   assert.match(invalid, /\sopen/);
   assert.match(invalid, /Needs fixing/);
 });
+
+test('the frames are offered only with an AMD card, unless the device already sets them', async () => {
+  const { session } = await server.ssrLoadModule('/src/lib/session.svelte.ts');
+  const shown = (vendors, overrides) => {
+    session.metadata = { gpus: vendors.map((vendor) => ({ name: 'GPU', vendor })) };
+    const props = overrides ? { config_overrides: overrides } : {};
+    return /Encoder for this device/.test(render(DeviceEditor, { props: { client: client(props), sleepUnavailable: null } }).body);
+  };
+  const before = session.metadata;
+  try {
+    assert.equal(shown([0x10de]), false);
+    assert.equal(shown([0x8086, 0x10de]), false);
+    assert.equal(shown([0x8086, 0x1002]), true);
+    assert.equal(shown([]), true, 'a host that lists no card counts as able');
+    assert.equal(shown([0x10de], { amd_ltr_frames: 0 }), true);
+  } finally {
+    session.metadata = before;
+  }
+});

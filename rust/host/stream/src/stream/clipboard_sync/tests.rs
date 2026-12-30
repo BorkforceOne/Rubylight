@@ -649,6 +649,31 @@ fn compound_text_and_png_burst_and_pixel_hash_echo_suppression() {
 }
 
 #[test]
+fn a_copy_whose_picture_is_no_longer_allowed_still_brings_its_text() {
+    let copy = || Item::TextAndPng {
+        text: "caption".into(),
+        png: vec![7; 100].into(),
+    };
+    for (png, picture) in [(None, false), (Some(99), false), (Some(100), true)] {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), Allowed { png, ..ALL });
+        watch.write(copy(), None, None).unwrap();
+        assert_eq!(fake.text(), "caption");
+        assert_eq!(fake.0.lock().unwrap().png.is_some(), picture);
+        // Without the right to write neither arrives.
+        let fake = Fake::default();
+        let allowed = Allowed {
+            write: false,
+            png,
+            ..ALL
+        };
+        let mut watch = Watch::new(fake.clone(), allowed);
+        watch.write(copy(), None, None).unwrap();
+        assert_eq!(fake.text(), "");
+    }
+}
+
+#[test]
 fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
     let fake = Fake::default();
     let mut watch = Watch::new(fake.clone(), ALL);
@@ -939,4 +964,59 @@ mod sync_fix_tests {
             "staging directory must be removed on early close"
         );
     }
+}
+
+#[test]
+fn the_running_clipboard_worker_follows_permissions_in_both_directions() {
+    let f = crate::state::test_support::Fixture::new();
+    let stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let mut peer = PeerSync::default();
+    let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+    wake.connect(wake.local_addr().unwrap()).unwrap();
+    wake.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let hello = Frame::hello(1).encode().unwrap();
+    let off = Allowed {
+        png: None,
+        files_read: false,
+        files_write: false,
+        ..ALL
+    };
+    peer.receive(&stream, &hello, off, &wake);
+    // No second hello. Only the host's config revision changed.
+    assert!(peer.needs_refresh(1, true));
+    peer.refresh(ALL);
+    assert!(!peer.needs_refresh(1, true));
+    FAKE.copy_text_and_png("", vec![42; 256]);
+    wake.recv(&mut [0])
+        .expect("image enabled without reconnecting");
+    assert_eq!(peer.outbox.take().unwrap().kind, KIND_PNG);
+    let file = f.host.directory.join("enabled.txt");
+    fs::write(&file, "example").unwrap();
+    FAKE.copy_files(vec![file]);
+    wake.recv(&mut [0])
+        .expect("files enabled without reconnecting");
+    assert!(peer.needs_refresh(2, true));
+    peer.refresh(off);
+    assert!(
+        peer.take(Instant::now(), || true).is_none(),
+        "stale file offer"
+    );
+    peer.outbox
+        .put(Item::Png(Bytes::from_static(b"image")).frame(2));
+    assert!(peer.take(Instant::now(), || true).is_none(), "stale image");
+    peer.receive(
+        &stream,
+        &hello,
+        Allowed {
+            png: Some(4),
+            ..ALL
+        },
+        &wake,
+    );
+    peer.outbox
+        .put(Item::Png(Bytes::from_static(b"image")).frame(3));
+    assert!(peer.take(Instant::now(), || true).is_none(), "lower cap");
 }

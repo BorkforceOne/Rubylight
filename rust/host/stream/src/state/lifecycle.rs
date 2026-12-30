@@ -283,12 +283,17 @@ impl Host {
             return true;
         }
         self.end_app(app, why);
+        let failed = why == AppStop::LaunchFailed;
+        let keeps_sound = crate::quick_suspend::switch::keeps_sound(self, failed);
         drop_displays_then_audio(
             || std::mem::take(&mut *self.app_display.lock().unwrap()),
-            || self.app_audio.lock().unwrap().take(),
+            || {
+                let mut route = self.app_audio.lock().unwrap();
+                if keeps_sound { None } else { route.take() }
+            },
         );
         drop(teardown);
-        crate::quick_suspend::switch::restore(self, why == AppStop::LaunchFailed);
+        crate::quick_suspend::switch::restore(self, failed);
         self.device_guests.wake_sweeper();
         true
     }
@@ -946,6 +951,8 @@ impl Host {
             pyrowave_crashes: Default::default(),
             packed_reprobing: std::sync::atomic::AtomicBool::new(false),
             optional_probe: Mutex::new(()),
+            #[cfg(windows)]
+            display_codecs: Default::default(),
             focus_support: Mutex::new(std::array::from_fn(|_| {
                 butterpollo_media_policy::encoder_focus::Support::NotProbed
             })),

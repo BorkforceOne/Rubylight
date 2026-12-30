@@ -132,7 +132,7 @@ fn couch_menu_chord_releases_the_game_once_before_the_kept_events() {
 }
 
 #[test]
-fn keyboard_chord_in_single_batch_releases_preceding_modifiers() {
+fn keyboard_chord_in_single_batch_keeps_text_and_releases_preceding_modifiers() {
     let f = Fixture::new();
     let (s, mut peer) = followed(&f, Role::Stream);
     let mut game = FakeGame::default();
@@ -144,6 +144,7 @@ fn keyboard_chord_in_single_batch_releases_preceding_modifiers() {
         down: true,
     };
     let mut events = vec![
+        Input::Text("the end of a paste".into()),
         key(0xA2, chord::MODIFIER_CTRL),
         key(0xA4, chord::MODIFIER_CTRL | chord::MODIFIER_ALT),
         key(chord::VK_BACK, chord::MODIFIER_CTRL | chord::MODIFIER_ALT),
@@ -151,9 +152,10 @@ fn keyboard_chord_in_single_batch_releases_preceding_modifiers() {
     let batch = apply_batch(&mut peer, Some(&mut game), &mut events, now);
     assert_eq!(batch.nav, [Nav::Opened]);
     assert!(menu::Shared::is_open(s.couch_menu.load()));
-    // The two modifier presses before Backspace are applied first and then
-    // released immediately so Ctrl and Alt never stay stuck while the menu is up.
-    assert_eq!(game.log, ["apply 2", "release"]);
+    // The text and the two modifier presses before Backspace are applied first.
+    // The release after them lets the text finish, and Ctrl and Alt never stay
+    // stuck while the menu is up.
+    assert_eq!(game.log, ["apply 3", "release"]);
 }
 
 #[test]

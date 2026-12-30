@@ -47,6 +47,24 @@ pub fn render_gpu<'a>(
     }
 }
 
+/// Pin checks made before a virtual display exists to its eventual adapter.
+/// Keep the original settings intact for physical displays and settings saves.
+pub fn render_probe_config(
+    config: &butterpollo_config::config::Config,
+    gpus: &[Gpu],
+) -> Option<butterpollo_config::config::Config> {
+    let gpu = render_gpu(gpus, "", "").ok()??;
+    let mut selected = config.clone();
+    selected
+        .values
+        .insert("adapter_name".into(), gpu.name.clone());
+    selected.values.insert(
+        "adapter_pnp_id".into(),
+        gpu.pnp_id.clone().unwrap_or_default(),
+    );
+    Some(selected)
+}
+
 /// The LUID `idd-push` capture opens its device on. `render` is the GPU the
 /// driver reports rendering the display on, zero before it rendered.
 ///
@@ -104,6 +122,37 @@ mod tests {
             preference: None,
         }
     }
+    #[test]
+    fn virtual_display_probe_and_vendor_follow_render_gpu() {
+        let mut gpus = desktop();
+        let config = butterpollo_config::config::Config::default();
+        let virtual_display =
+            butterpollo_media_policy::display_policy::use_render_gpu(&config, true, None, || true);
+        assert!(virtual_display);
+        for discrete in [desktop().remove(1), gpu("RTX", 0x10de, 8 << 30, 3, "RTX")] {
+            gpus[1] = discrete;
+            let selected = render_probe_config(&config, &gpus).unwrap();
+            let (name, pnp) = pinned_choice(
+                &gpus,
+                Some(gpus[0].vendor),
+                selected.get("adapter_name", ""),
+                selected.get("adapter_pnp_id", ""),
+            );
+            let chosen = select_gpu(&gpus, &name, &pnp).unwrap().unwrap_or(&gpus[0]);
+            let render = render_gpu(&gpus, "", "").unwrap().unwrap();
+            assert_eq!(chosen.luid, render.luid);
+            assert_eq!(chosen.vendor, render.vendor);
+            assert_eq!(chosen.luid, gpus[1].luid);
+            assert_eq!(config.get("adapter_name", ""), "");
+            assert_eq!(
+                capture_luid(render.luid, "", "", || unreachable!()).unwrap(),
+                Some(chosen.luid)
+            );
+            let (name, id) = pinned_choice(&gpus, Some(gpus[0].vendor), "", "");
+            assert!(name.is_empty() && id.is_empty());
+        }
+    }
+
     /// A Ryzen desktop: its iGPU listed before an RX 7900 XT.
     fn desktop() -> Vec<Gpu> {
         vec![

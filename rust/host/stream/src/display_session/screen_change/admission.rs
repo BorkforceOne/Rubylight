@@ -34,14 +34,7 @@ pub(in crate::display_session) fn admitted(
         && display_output_override(launch, app).is_none()
         && matches!(configured_window(config), Ok(None))
         && butterpollo_media_policy::app_window::settings(config).is_none();
-    let (client_scale, app_scale) = render_scales(launch, app);
-    let free_size = config.get("dd_resolution_option", "auto") == "auto"
-        && config.dd_rotation_option() != DisplayAdjust::Manual
-        && render_dimensions(size.0, size.1, client_scale, app_scale) == size
-        && device_mode(launch).is_none()
-        && remembered_resolution(launch, true, false, false)
-            .1
-            .is_none();
+    let free_size = free_size(launch, app, config, size);
     let admitted = ordinary && own_display && free_size;
     if !admitted {
         tracing::debug!(client = %launch.client.name, ordinary, own_display, free_size, "the display keeps one size: this stream's display does not follow the device's screens");
@@ -59,6 +52,24 @@ pub fn offered_screens(
     let screens = display.screens_for(launch)?;
     let app = crate::stream::launch_app(h, launch);
     admitted(launch, app.as_ref(), config, screens[0])
+}
+
+/// Whether nothing but the device decides the size of a virtual display of `size`: no setting,
+/// scale or fixed size of the PC, the app or the device, and none the PC remembers.
+pub(in crate::display_session) fn free_size(
+    launch: &Launch,
+    app: Option<&App>,
+    config: &Config,
+    size: Size,
+) -> bool {
+    let (client_scale, app_scale) = render_scales(launch, app);
+    config.get("dd_resolution_option", "auto") == "auto"
+        && config.dd_rotation_option() != DisplayAdjust::Manual
+        && render_dimensions(size.0, size.1, client_scale, app_scale) == size
+        && device_mode(launch).is_none()
+        && remembered_resolution(launch, true, false, false)
+            .1
+            .is_none()
 }
 
 /// [`offered_screens`] for a launch whose stream has not begun.
@@ -197,6 +208,39 @@ mod tests {
             app.extra.insert(name.to_owned(), value);
             assert!(!admits(&foldable(&fixture), Some(&app), PLAIN), "{name}");
         }
+    }
+
+    #[test]
+    fn a_fixed_size_is_never_free() {
+        let fixture = Fixture::new();
+        let free = |launch: &Launch, app: Option<&App>, config: &str| {
+            free_size(launch, app, &Config::parse(config).unwrap(), (1600, 2560))
+        };
+        let plain = || fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        assert!(free(&plain(), None, PLAIN));
+        for config in [
+            "dd_resolution_option = disabled\n",
+            "dd_resolution_option = manual\ndd_manual_resolution = 1920x1080\n",
+        ] {
+            assert!(!free(&plain(), None, config), "{config}");
+        }
+        let mut launch = plain();
+        launch
+            .client
+            .extra
+            .insert("display_mode".into(), "1920x1080x60".into());
+        assert!(!free(&launch, None, PLAIN));
+        let mut launch = plain();
+        for (name, value) in [
+            ("remember_display_mode", serde_json::json!(true)),
+            ("remembered_resolution", serde_json::json!("1920x1080")),
+        ] {
+            launch.client.extra.insert(name.to_owned(), value);
+        }
+        assert!(!free(&launch, None, PLAIN));
+        let mut app = fixture.host.apps.read().unwrap()[0].clone();
+        app.extra.insert("scale-factor".to_owned(), 150.into());
+        assert!(!free(&plain(), Some(&app), PLAIN));
     }
 
     #[test]

@@ -372,6 +372,7 @@ keys = [
   "quicksync_d3d12_conversion",
   "adapter_pnp_id",
   "capture_gpu_priority",
+  "stream_gpu_priority",
   "capture_window",
   "capture_window_frame",
   "capture_window_closed",
@@ -498,6 +499,7 @@ keys = [
   "quick_suspend",
   "launch_curtain",
   "gamescope",
+  "gamescope_provider",
   "gamescope_close_steam",
   "gamescope_steam_profile",
   "steam_big_picture",
@@ -2769,7 +2771,7 @@ category = "video"
 group = "Frame pacing"
 label = "Frame pacing"
 description = "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay."
-details = "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams."
+details = "On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply."
 validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "arrival", label = "On arrival (lowest latency)" }, { value = "grid", label = "Fixed grid" }] }
 aliases = { match = "case", spellings = { fixed = "grid" } }
@@ -3007,6 +3009,22 @@ label = "High GPU priority for capture"
 description = "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
 details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this."
 control = { kind = "toggle" }
+
+[[setting]]
+key = "stream_gpu_priority"
+search = ["busy gpu", "stutter under load"]
+part = "video_encoders"
+type = "enum"
+default = "auto"
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "GPU priority of the stream"
+description = "Automatic lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more."
+details = "High also asks for it when Rubylight converts pictures itself, with every codec, if the graphics driver allows that. The hardware encoders keep their own priority. A change counts from the next stream."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "normal", label = "Normal" }, { value = "high", label = "High" }] }
+doc_summary = "Linux: lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more. It counts from the next stream. See [Linux setup](linux.md#picture-and-latency)."
 
 [[setting]]
 key = "encoder_focus"
@@ -4306,6 +4324,20 @@ description = "Leave the desktop free while you play at the streaming device’s
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "gamescope", doc = "Run games in a private Gamescope display on Linux (`gamescope`, off by default)." }
 validate = { kind = "bool", error = "gamescope must be true or false" }
+
+[[setting]]
+key = "gamescope_provider"
+search = ["system gamescope", "distribution package"]
+part = "library"
+type = "enum"
+default = "auto"
+category = "library"
+group = "App behavior"
+label = "Gamescope to use"
+description = "Automatic uses Rubylight’s own Gamescope when it is installed, for HDR and even frame timing. Choose the system’s if a game has trouble with it."
+details = "A change counts from the next game start. If Rubylight’s own Gamescope can’t start, the system’s takes over."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "system", label = "The system’s Gamescope" }] }
 
 [[setting]]
 key = "gamescope_close_steam"
