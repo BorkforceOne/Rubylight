@@ -525,3 +525,42 @@ fn repeated_pixels_match_fresh_conversions_through_cursor_menu_and_rate_changes(
         }
     }
 }
+
+#[test]
+fn hevc_rollover_uses_the_first_eligible_repeat_in_a_long_stream() {
+    let device = Device::none();
+    let mut config = stream(1);
+    config.width = 96;
+    config.height = 96;
+    let image = GpuImage::upload(
+        &device,
+        &Image {
+            width: 96,
+            height: 96,
+            stride: 96 * 4,
+            bytes: vec![127; 96 * 96 * 4],
+            captured: Instant::now(),
+            pixel: Pixel::Bgra8,
+        },
+    )
+    .unwrap();
+    let mut enc = Encoder::new_gpu_options(&config, &image, &software_settings()).unwrap();
+    let mut keys = Vec::new();
+    for index in 0..=30_000 {
+        enc.set_repeat(index >= 29_399);
+        let mut out = enc.encode_gpu(&image, false, 0).unwrap();
+        out.extend(enc.finish().unwrap());
+        assert_eq!(out.len(), 1);
+        if out[0].idr {
+            // A real IDR (types 19/20) resets the decoder's signed picture counter.
+            assert!(
+                out[0]
+                    .bytes
+                    .windows(4)
+                    .any(|unit| unit[..3] == [0, 0, 1] && matches!((unit[3] >> 1) & 63, 19 | 20))
+            );
+            keys.push(index);
+        }
+    }
+    assert_eq!(keys, [0, 29_400]);
+}

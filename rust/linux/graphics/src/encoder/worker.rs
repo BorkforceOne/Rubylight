@@ -109,6 +109,7 @@ impl Worker {
                     converted: None,
                     metadata: settings.hdr,
                     av1: settings.codec == native::Codec::Av1,
+                    hevc_gop: (settings.codec == native::Codec::Hevc).then_some(0),
                     kbps: settings.bitrate_kbps,
                     vbv_kbits: settings.vbv_kbits,
                     writer: Writer::new(&settings, &stream),
@@ -426,6 +427,8 @@ struct Encoding {
     writer: Writer,
     converted: Option<Converted>,
     av1: bool,
+    /// Pictures accepted since and including the last HEVC keyframe.
+    hevc_gop: Option<u64>,
     on_gpu: bool,
     /// The encoder read a GPU buffer before.
     imported: bool,
@@ -748,7 +751,12 @@ impl Encoding {
             self.encoder.set_hdr(job.metadata);
             self.metadata = Some(job.metadata);
         }
-        let mut idr = job.idr;
+        // Older decoders count signed 16-bit picture order values. Prefer
+        // resetting on a repeat, with a firm deadline even in continuous motion.
+        let mut idr = job.idr
+            || self.hevc_gop.is_some_and(|pictures| {
+                pictures >= butterpollo_media_policy::ltr::hevc_rollover_frames(job.repeat)
+            });
         let mut recovers = false;
         if let Some(lost) = lost
             && !idr
@@ -770,7 +778,9 @@ impl Encoding {
         };
         let prior = self.pending.as_ref().map(|(stamp, _)| *stamp);
         let stamp = Stamp::output(prior, current);
+        let mut emitted_idr = false;
         let mut emit = |packet: native::Packet<'_>| {
+            emitted_idr |= packet.keyframe;
             let ends = packet.last && !std::mem::replace(finished, true);
             if joined || packet.keyframe || whole.is_some() || (packet.last && index == 0) {
                 let bytes = copy_packet(av1, &packet, whole.take());
@@ -860,6 +870,17 @@ impl Encoding {
         self.spent.pictures += 1;
         self.spent.converted += converted - start;
         self.spent.encoded += converted.elapsed();
+        if let Some(pictures) = &mut self.hevc_gop {
+            // Account at submission so two in-flight pictures cannot both
+            // request the reset. A codec reopen can also emit its own IDR.
+            *pictures = if idr {
+                1
+            } else if emitted_idr {
+                1 + u64::from(prior.is_some())
+            } else {
+                *pictures + 1
+            };
+        }
         shared.rate.store(rate, Ordering::Release);
         Ok(())
     }

@@ -271,6 +271,8 @@ Work opens all the same, and Rubylight's start page says why:
 - To lock the stream to the device’s requested fps, choose **Settings → Picture → Frame pacing
   → Constant frame rate → Constant**. The host repeats pictures on a still desktop and in
   slower games, using more bandwidth and power. **Automatic** saves both when nothing moves.
+  When the picture, pointer, menus and colours stay the same, the encoder can use the
+  previous conversion again as soon as the codec releases it.
 
 - PyroWave keeps up when a game fills the card: the system package encodes it in
   a small worker of its own, whose GPU work goes before the game's. The game then
@@ -291,6 +293,8 @@ Work opens all the same, and Rubylight's start page says why:
   extra burst of data and small changes apply too. With a distribution's FFmpeg, as in a package you
   [built on Arch](linux-install.md#build-it-yourself), and with NVENC, a new rate starts the encoder over with a
   keyframe. Changes of less than a tenth wait there for the next keyframe.
+- To keep older decoders playing during long HEVC streams, the host sends a keyframe
+  at least every 30,000 pictures. It prefers a repeated picture in the last 600.
 - For software HEVC, Balanced gives rate control two frames’ worth of bits to
   keep motion closer to the target bitrate. This can make keyframes larger.
   The encoder still processes one frame at a time.
@@ -323,7 +327,9 @@ A desktop with a system tray can also open the console from the Rubylight icon.
 For kernel input, the active local graphical session on the primary seat needs access to
 `/dev/uinput` and `/dev/uhid`. The package installs and reapplies udev rules. See
 [input access](linux-install.md#first-launch) if a controller is missing. Switching users revokes virtual input and ends the session. A compositor
-can also handle input scoped to its own display.
+can also handle input scoped to its own display. While Plasma assigns a touch screen or
+pen to the streamed display, Rubylight maps contacts across the desktop and keeps
+processing other input.
 
 Desktop automation has separate [computer-use permissions](linux-mcp.md).
 
