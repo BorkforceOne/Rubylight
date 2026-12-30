@@ -70,7 +70,43 @@ pub fn show_update(version: Option<&str>) {
 pub fn show_problem(problem: Option<&str>) {
     let _ = send(json!({"problem":problem}));
 }
-pub fn set_live_bitrate(_bitrate: Option<status::LiveBitrate>) {}
+pub fn set_live_bitrate(bitrate: Option<status::LiveBitrate>) {
+    static LAST: Mutex<Option<status::LiveBitrate>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if *last == bitrate {
+        return;
+    }
+    *last = bitrate;
+    let _ = send(json!({"bitrate": bitrate.map(bitrate_menu)}));
+}
+
+fn bitrate_menu(live: status::LiveBitrate) -> Value {
+    use status::Item;
+    let Item::Submenu { label, items } = status::bitrate_submenu(live) else {
+        return Value::Null;
+    };
+    let choices = items
+        .into_iter()
+        .filter_map(|item| {
+            let Item::Entry {
+                action,
+                label,
+                enabled,
+                checked,
+            } = item
+            else {
+                return None;
+            };
+            let command = match action {
+                Action::SetBitrateKbps(rate) => format!("rate {rate}"),
+                Action::AdjustBitrateKbps(delta) => format!("adjust {delta}"),
+                _ => return None,
+            };
+            Some(json!({"label":label,"command":command,"enabled":enabled,"checked":checked}))
+        })
+        .collect::<Vec<_>>();
+    json!({"title":label,"choices":choices})
+}
 
 fn action(line: &str, hidden: bool) -> Option<Action> {
     Some(match line {
@@ -81,7 +117,11 @@ fn action(line: &str, hidden: bool) -> Option<Action> {
         "update" => Action::ShowUpdate,
         "problem" => Action::ShowProblem,
         _ if hidden => return None,
+        "backup" => Action::BackupSettings,
+        "restore" => Action::RestoreSettings,
         "disconnect" => Action::StopSessions,
+        _ if line.starts_with("rate ") => Action::SetBitrateKbps(line[5..].parse().ok()?),
+        _ if line.starts_with("adjust ") => Action::AdjustBitrateKbps(line[7..].parse().ok()?),
         "restart" => Action::Restart,
         "quit" => Action::Quit,
         _ => {
@@ -179,6 +219,23 @@ mod tests {
             "https://localhost:47990/"
         );
         assert!(console_url(47990, "https://example.com").is_err());
+    }
+    #[test]
+    fn bitrate_commands_round_trip_and_respect_hidden_controls() {
+        let menu = bitrate_menu(status::LiveBitrate {
+            current_kbps: 20_000,
+            ceiling_kbps: 50_000,
+        });
+        let rows = menu["choices"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r["checked"] == true && r["command"] == "rate 20000")
+        );
+        for row in rows {
+            let cmd = row["command"].as_str().unwrap();
+            assert!(action(cmd, false).is_some());
+            assert!(action(cmd, true).is_none());
+        }
     }
     #[test]
     fn menu_preserves_the_displayed_game_and_hidden_controls() {

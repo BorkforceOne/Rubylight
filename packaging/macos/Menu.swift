@@ -10,6 +10,7 @@ final class Menu: NSObject, NSMenuDelegate {
     var state = "Starting Rubylight…"
     var problem: String?
     var update: String?
+    var bitrate: [String: Any]?
     var game: String?
     var app: String?
     var hidden = false
@@ -43,6 +44,20 @@ final class Menu: NSObject, NSMenuDelegate {
         add("Pair a device…", "pair")
         add("Enter PIN…", "pin")
         if !hidden {
+            if let title = bitrate?["title"] as? String, let choices = bitrate?["choices"] as? [[String: Any]] {
+                add(title)
+                let submenu = NSMenu()
+                submenu.autoenablesItems = false
+                for choice in choices {
+                    guard let text = choice["label"] as? String else { continue }
+                    let row = submenu.addItem(withTitle: text, action: #selector(choose), keyEquivalent: "")
+                    row.target = self
+                    row.representedObject = choice["command"]
+                    row.state = choice["checked"] as? Bool == true ? .on : .off
+                    row.isEnabled = choice["enabled"] as? Bool == true
+                }
+                menu.items.last?.submenu = submenu
+            }
             if let app, let game { add("Quit " + app, "game " + game) }
             add("Disconnect devices", "disconnect")
         }
@@ -55,6 +70,9 @@ final class Menu: NSObject, NSMenuDelegate {
         if let update { add("Update to " + update + "…", "update") }
         else { add("Check for updates…", "check") }
         if !hidden {
+            menu.addItem(.separator())
+            add("Back up settings", "backup")
+            add("Restore settings…", "restore")
             menu.addItem(.separator())
             add("Restart Rubylight", "restart")
             add("Quit Rubylight", "quit")
@@ -121,6 +139,7 @@ final class Menu: NSObject, NSMenuDelegate {
             if let next, next != problem { notify("Rubylight", next) }
             problem = next
         }
+        if message["bitrate"] != nil { bitrate = message["bitrate"] as? [String: Any] }
         if message["update"] != nil { update = message["update"] as? String }
         if let title = message["title"] as? String, let text = message["text"] as? String {
             notify(title, text, request: message["request"] as? String)
