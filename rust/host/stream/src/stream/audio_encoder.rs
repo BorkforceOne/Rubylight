@@ -93,6 +93,10 @@ impl Probes {
 /// for them ([`dolby_ready`]; blocking): what DESCRIBE offers and ANNOUNCE accepts for a
 /// launch, so a 7.1 launch isn't offered the E-AC3 FFmpeg can't encode.
 pub(crate) fn dolby_codecs(directory: &Path, channels: u8) -> u8 {
+    if cfg!(target_os = "macos") {
+        // This build has no Dolby encoder to probe or retry.
+        return 0;
+    }
     dolby_bits(channels, |codec| {
         Some(dolby_ready(directory, codec, channels).is_ok())
     })
@@ -101,6 +105,9 @@ pub(crate) fn dolby_codecs(directory: &Path, channels: u8) -> u8 {
 
 /// [`dolby_codecs`] from the kept probes, without loading FFmpeg: `None` while a probe is due.
 pub(crate) fn dolby_codecs_probed(directory: &Path, channels: u8) -> Option<u8> {
+    if cfg!(target_os = "macos") {
+        return Some(0);
+    }
     dolby_bits(channels, |codec| {
         PROBES.peek(directory, codec, channels, Instant::now())
     })
