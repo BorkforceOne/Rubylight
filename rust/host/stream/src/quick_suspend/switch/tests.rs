@@ -861,6 +861,45 @@ fn an_unanswered_or_failed_offer_restores_the_original_pause() {
     }
 }
 
+/// The second game ran but its stream never came. The first one goes on with the
+/// sound route it had, and gets none if it played on the PC.
+#[test]
+fn a_late_failure_leaves_the_first_games_sound_where_it_was() {
+    use butterpollo_win_io::audio_route::Route;
+    use std::sync::Arc;
+    for (routed, quit) in [(true, false), (true, true), (false, false)] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let _turn = h.transition().unwrap();
+        let original = initially_paused(&f);
+        let route = || Some(Arc::new(Route::detached(&h.directory)));
+        if routed {
+            *h.app_audio.lock().unwrap() = route();
+        }
+        let launch = tentative_game(&f, &original);
+        if !routed {
+            // The second launch made one.
+            *h.app_audio.lock().unwrap() = route();
+        }
+        let cancelled = h.sessions.lock().unwrap().request_stop(Some(&launch.id));
+        assert_eq!(cancelled.len(), 1);
+        if quit {
+            h.stop_app(AppStop::WebUi);
+        } else {
+            assert!(rollback_unconnected(h));
+        }
+        assert_eq!(
+            h.current_app.lock().unwrap().as_ref().unwrap().generation,
+            original
+        );
+        assert_eq!(h.app_audio.lock().unwrap().is_some(), routed);
+        // An ordinary end of the first game still gives the sound back.
+        resume_for(h, "test cleanup");
+        h.stop_app(AppStop::WebUi);
+        assert!(h.app_audio.lock().unwrap().is_none());
+    }
+}
+
 #[test]
 fn a_delivered_or_superseded_offer_can_never_roll_back_a_new_game() {
     for how in ["picture sent", "superseded", "replaced"] {

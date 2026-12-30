@@ -13,10 +13,22 @@ pub(super) struct Parked {
     app: RunningApp,
     suspended: Suspended,
     was_paused: bool,
+    /// Its sound had a route to a device.
+    sound: bool,
     displays: BTreeMap<String, RetainedDisplay>,
     rollback: Vec<PreviousDisplay>,
     /// Until the first picture the new game belongs solely to this launch.
     waiting: Option<PendingStream>,
+}
+
+impl Parked {
+    /// A picture already written by the offer counts just as it does in
+    /// [`rollback_unconnected`].
+    fn unstarted(&self) -> bool {
+        self.waiting
+            .as_ref()
+            .is_some_and(|pending| !pending.timeline.first_picture_sent())
+    }
 }
 
 struct PreviousDisplay {
@@ -256,6 +268,11 @@ impl<'a> Switch<'a> {
             app,
             suspended,
             was_paused,
+            sound: h
+                .app_audio
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some(),
             displays,
             rollback: Vec::new(),
             waiting: None,
@@ -443,6 +460,18 @@ pub(crate) fn rollback_unconnected(h: &Host) -> bool {
     h.stop_app_if(AppStop::LaunchFailed, Some(pending.game))
 }
 
+/// Whether the sound route outlives the second game's stop: that game's stream
+/// never came and the first one, which had a route, goes on. Without it that
+/// game would play on the PC's speakers.
+pub(crate) fn keeps_sound(h: &Host, failed: bool) -> bool {
+    h.quick_suspend
+        .parked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|parked| parked.sound && (failed || parked.unstarted()))
+}
+
 /// A normal exit returns to a paused game. A failed launch restores the
 /// previous pause state, including a pause the player requested earlier.
 pub(crate) fn restore(h: &Host, failed: bool) {
@@ -459,6 +488,9 @@ pub(crate) fn restore(h: &Host, failed: bool) {
     if current.is_some() || slot.is_some() {
         return;
     }
+    let saved = *parked.take().expect("checked while locked");
+    // Quit can beat the next housekeeping tick, even during teardown.
+    let unstarted = saved.unstarted();
     let Parked {
         #[cfg_attr(not(windows), expect(unused_mut))]
         mut app,
@@ -466,8 +498,8 @@ pub(crate) fn restore(h: &Host, failed: bool) {
         was_paused,
         displays,
         rollback,
-        waiting,
-    } = *parked.take().expect("checked while locked");
+        ..
+    } = saved;
     // A previous Replace or Terminate prompt can still name this same
     // process. A return must require a fresh confirmation on every device.
     *h.confirmations.lock().unwrap() = Default::default();
@@ -485,9 +517,6 @@ pub(crate) fn restore(h: &Host, failed: bool) {
     drop(slot);
     let replaced = std::mem::replace(&mut *h.app_display.lock().unwrap(), displays);
     drop(replaced);
-    // Quit can beat the next housekeeping tick, even during teardown. A picture
-    // already written by this offer counts just as it does in rollback_unconnected.
-    let unstarted = waiting.is_some_and(|pending| !pending.timeline.first_picture_sent());
     if failed || unstarted {
         for display in rollback {
             if let Err(error) = display.restore(app_id) {
