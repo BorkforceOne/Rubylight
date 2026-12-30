@@ -3928,6 +3928,7 @@ dependencies = [
  "butterpollo-media-policy",
  "butterpollo-session",
  "dispatch2",
+ "image",
  "libc",
  "libloading",
  "objc2",
