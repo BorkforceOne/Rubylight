@@ -613,17 +613,33 @@ static int shared_vulkan(struct rl_av *e)
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 	/* A different card can acquire the same renderD number after hotplug.
 	 * Key the cache by the open DRM node, including its inode. */
-	static struct { dev_t fs, device; ino_t ino; AVBufferRef *vulkan; } known[8];
+	static struct { dev_t fs, device; ino_t ino; pthread_mutex_t opening; AVBufferRef *vulkan; } known[8];
+	static int used;
 	const AVDRMDeviceContext *drm = ((AVHWDeviceContext *)e->drm->data)->hwctx;
 	struct stat node;
 	int ret = 0, i;
 	if (fstat(drm->fd, &node) < 0) return AVERROR(errno);
 
 	pthread_mutex_lock(&lock);
-	for (i = 0; i < 8 && known[i].vulkan; i++) {
+	for (i = 0; i < used; i++) {
 		if (known[i].fs == node.st_dev && known[i].device == node.st_rdev && known[i].ino == node.st_ino)
 			break;
 	}
+	/* Reserve the slot before opening. Only another caller on this
+	 * device should wait if the driver stalls during initialization. */
+	if (i == used && i < 8) {
+		ret = pthread_mutex_init(&known[i].opening, NULL);
+		if (ret) {
+			pthread_mutex_unlock(&lock);
+			return AVERROR(ret);
+		}
+		known[i].fs = node.st_dev;
+		known[i].device = node.st_rdev;
+		known[i].ino = node.st_ino;
+		used++;
+	}
+	pthread_mutex_unlock(&lock);
+	if (i < 8) pthread_mutex_lock(&known[i].opening);
 	if (i < 8 && known[i].vulkan) {
 		e->vulkan = av_buffer_ref(known[i].vulkan);
 		if (!e->vulkan) ret = AVERROR(ENOMEM);
@@ -633,14 +649,9 @@ static int shared_vulkan(struct rl_av *e)
 			int result = rl_priority_try(&e->vulkan);
 			if (result) fprintf(stderr, "Rubylight: Vulkan HIGH unavailable (%d), keeping normal GPU priority.\n", result);
 		}
-		if (ret >= 0 && i < 8) {
-			known[i].fs = node.st_dev;
-			known[i].device = node.st_rdev;
-			known[i].ino = node.st_ino;
-			known[i].vulkan = av_buffer_ref(e->vulkan);
-		}
+		if (ret >= 0 && i < 8) known[i].vulkan = av_buffer_ref(e->vulkan);
 	}
-	pthread_mutex_unlock(&lock);
+	if (i < 8) pthread_mutex_unlock(&known[i].opening);
 	return ret;
 }
 
