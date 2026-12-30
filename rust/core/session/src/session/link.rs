@@ -209,7 +209,7 @@ impl<P, A> Session<P, A> {
         if (network_loss || startup_loss) && (self.config.fec_gf16 || link.rate.frame_lost(status))
         {
             if startup_loss {
-                link.rate.on_startup_loss(status.frame, now);
+                link.rate.on_startup_loss(status, now);
             } else {
                 link.rate.on_unrecoverable(status.frame, keyframe, now);
             }

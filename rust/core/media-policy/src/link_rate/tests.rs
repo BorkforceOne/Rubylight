@@ -308,7 +308,7 @@ mod standing_queue;
 fn startup_failures_outlast_the_pacing_change_but_a_gap_does_not() {
     // At 60 fps a 60 ms interruption loses at most four full frames.
     // Repeated reports from several blocks of one picture still count once.
-    for (first, last, expected) in [(0, 0, 0), (5, 8, 0), (2, 10, 0), (4, 17, 1)] {
+    for (first, last, expected) in [(0, 0, 0), (5, 8, 0), (2, 10, 0), (4, 13, 0), (4, 17, 1)] {
         let mut rig = Rig::new(40_000);
         rig.run(450, |lr, frame, now| {
             if frame == 1 {
@@ -317,7 +317,7 @@ fn startup_failures_outlast_the_pacing_change_but_a_gap_does_not() {
             } else if (first..=last).contains(&frame) {
                 for _ in 0..4 {
                     lr.on_status(&status(frame, 20, 12), now);
-                    lr.on_startup_loss(frame, now);
+                    lr.on_startup_loss(&status(frame, 20, 12), now);
                 }
             }
         });
@@ -340,9 +340,39 @@ fn startup_requires_a_majority_of_distinct_pictures_and_obeys_the_cut_fence() {
         rig.run(490, |lr, frame, now| {
             if frame.is_multiple_of(step) {
                 lr.on_status(&status(frame, 10, 14), now);
-                lr.on_startup_loss(frame, now);
+                lr.on_startup_loss(&status(frame, 10, 14), now);
             }
         });
         assert_eq!(rig.cuts(), usize::from(step == 1));
+    }
+}
+
+#[test]
+fn the_opening_cut_uses_packet_receipts_only_for_sustained_severe_overload() {
+    // All of these pictures fail. At 60% delivery the ordinary half cut
+    // remains deep enough. At 30% even half is still far too much.
+    for (received, min, max) in [
+        (60, 16_000, 22_000),
+        (30, 8_000, 12_000),
+        (1, 8_000, 12_000),
+    ] {
+        let mut rig = Rig::new(40_000);
+        rig.run(440, |lr, frame, now| {
+            let report = Status {
+                data: 84,
+                ..status(frame, received, 16)
+            };
+            lr.on_status(&report, now);
+            lr.on_startup_loss(&report, now);
+        });
+        assert_eq!(rig.cuts(), 1);
+        assert!(
+            (min..=max).contains(&rig.kbps),
+            "{received} {:?}",
+            rig.changes
+        );
+        if received == 30 {
+            assert_eq!(rig.changes[0].1.delivered_kbps, 15_896);
+        }
     }
 }
