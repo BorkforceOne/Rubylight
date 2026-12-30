@@ -617,6 +617,14 @@ impl Host {
         };
         // Encoders without a throughput query (QSV, PyroWave) report none:
         // the WebRTC offer then keeps its generic 60 fps ceiling.
+        #[cfg(target_os = "macos")]
+        let rate = encoder
+            .measured_throughput(&self.directory, &|| {
+                self.stop.load(std::sync::atomic::Ordering::Acquire)
+                    || self.launching_or_streaming()
+            })
+            .unwrap_or(0);
+        #[cfg(not(target_os = "macos"))]
         let rate = encoder
             .capability(name)
             .and_then(|rate| u64::try_from(rate).ok())
