@@ -386,12 +386,20 @@ impl CurtainState {
     pub fn requested(&self, id: &str) -> bool {
         self.sessions
             .get(id)
-            .is_some_and(|s| self.override_mode.unwrap_or(s.mode) != PrivacyCurtainMode::Off)
+            .is_some_and(|s| s.mode != PrivacyCurtainMode::Off)
     }
 
     /// Fast session tick check, without allocating a desired image path or output list.
     pub fn raised(&self) -> bool {
-        !self.emergency_dismissed && self.sessions.keys().any(|id| self.requested(id))
+        !self.emergency_dismissed
+            && self.override_mode.map_or_else(
+                || {
+                    self.sessions
+                        .values()
+                        .any(|s| s.mode != PrivacyCurtainMode::Off)
+                },
+                |mode| mode != PrivacyCurtainMode::Off,
+            )
     }
 
     pub fn active_session_count(&self) -> usize {
@@ -431,11 +439,19 @@ impl CurtainState {
         self.desired()
     }
 
-    /// Live per-stream toggle from Web Console or Native API.
-    pub fn set_override(&mut self, mode: PrivacyCurtainMode) -> DesiredCurtain {
+    /// The PC shares the visual style. Only an attributed device request changes
+    /// that stream's own intent. Console changes never opt a stream in or out.
+    pub fn set_override(
+        &mut self,
+        requester: Option<&str>,
+        mode: PrivacyCurtainMode,
+    ) -> DesiredCurtain {
         if self.sessions.is_empty() {
             self.override_mode = None;
             return self.desired();
+        }
+        if let Some(stream) = requester.and_then(|id| self.sessions.get_mut(id)) {
+            stream.mode = mode;
         }
         self.override_mode = Some(mode);
         if mode != PrivacyCurtainMode::Off {
@@ -663,7 +679,7 @@ mod tests {
         assert!(d.emergency_dismissed);
 
         // User explicitly toggles Poster mode live -> clears dismiss latch.
-        let d = state.set_override(PrivacyCurtainMode::Poster);
+        let d = state.set_override(None, PrivacyCurtainMode::Poster);
         assert!(d.active);
         assert_eq!(d.mode, PrivacyCurtainMode::Poster);
         assert!(!d.emergency_dismissed);
@@ -768,8 +784,21 @@ mod tests {
         assert_eq!(w.observe(at(10), state.requested("on"), none, false), Wait);
         assert_eq!(w.observe(at(10), state.requested("on"), none, true), Stop);
         assert!(!state.requested("off"));
-        state.set_override(PrivacyCurtainMode::Off);
+        state.set_override(Some("on"), PrivacyCurtainMode::Off);
         assert_eq!(w.observe(at(11), state.requested("on"), none, true), Clear);
+    }
+
+    #[test]
+    fn console_style_does_not_change_stream_intent() {
+        let mut state = CurtainState::default();
+        state.begin_stream("a", PrivacyCurtainMode::Off, "", None);
+        state.set_override(None, PrivacyCurtainMode::Poster);
+        assert!(state.raised());
+        assert!(!state.requested("a"));
+        state.set_override(Some("a"), PrivacyCurtainMode::Blank);
+        state.set_override(None, PrivacyCurtainMode::Off);
+        assert!(!state.raised());
+        assert!(state.requested("a"));
     }
 
     #[test]

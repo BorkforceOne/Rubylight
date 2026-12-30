@@ -238,12 +238,18 @@ impl PrivacyCurtain {
         }
     }
 
-    /// Live mode toggle (`off` / `blank` / `poster`) for active streams.
+    /// Console or host-control request without a streaming lease.
     pub fn set_mode(&self, mode: PrivacyCurtainMode, profile_dir: &Path) -> CurtainSnapshot {
-        let desired = {
-            let mut inner = self.lock();
-            inner.state.set_override(mode)
-        };
+        self.set_mode_for(None, mode, profile_dir)
+    }
+
+    pub fn set_mode_for(
+        &self,
+        requester: Option<&str>,
+        mode: PrivacyCurtainMode,
+        profile_dir: &Path,
+    ) -> CurtainSnapshot {
+        let desired = self.lock().state.set_override(requester, mode);
         self.apply_desired(&desired, profile_dir);
         self.snapshot(true)
     }
@@ -706,24 +712,24 @@ mod tests {
                 .iter()
                 .any(|w| w.code == "privacy_curtain")
         );
-        curtain.set_mode(PrivacyCurtainMode::Off, dir);
+        curtain.set_mode_for(Some(&session.launch.id), PrivacyCurtainMode::Off, dir);
         curtain.tick_at(&f.host, now + Duration::from_secs(4));
         assert!(!session.stopping());
         assert!(session.launch.warnings.snapshot().is_empty());
-        // Restore the configured per-stream intent for a new group of streams.
-        drop((_on, _off));
-        let _on = curtain
-            .begin_stream(session.launch.id.clone(), &config, None, dir)
-            .watch(&session, true);
-        let _off = curtain
-            .begin_stream(other.launch.id.clone(), &Config::default(), None, dir)
-            .watch(&other, true);
+        curtain.set_mode_for(Some(&session.launch.id), PrivacyCurtainMode::Poster, dir);
+        let late = f.session(f.client(0), Role::Stream);
+        let _late = curtain
+            .begin_stream(late.launch.id.clone(), &Config::default(), None, dir)
+            .watch(&late, true);
         curtain.emergency_dismiss(dir);
         curtain.tick_at(&f.host, now + Duration::from_secs(5));
         curtain.tick_at(&f.host, now + Duration::from_secs(8));
         assert!(session.stopping());
         assert!(session.failure().unwrap().contains("Privacy curtain"));
-        assert!(!other.stopping());
+        for peer in [other, late] {
+            assert!(!peer.stopping());
+            assert!(peer.launch.warnings.snapshot().is_empty());
+        }
     }
 
     #[test]
