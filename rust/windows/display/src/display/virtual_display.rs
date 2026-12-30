@@ -53,6 +53,7 @@ const DEPARTURE_WAIT: Duration = Duration::from_secs(3);
 const MODE_LIST_WAIT: Duration = Duration::from_secs(2);
 pub struct VirtualDisplay {
     driver: std::sync::Arc<Control>,
+    renewals: renewal::Slot,
     pub name: String,
     id: u64,
     registration: u64,
@@ -161,6 +162,7 @@ impl VirtualDisplay {
         dpi_baseline.added();
         let mut display = Self {
             driver: std::sync::Arc::new(driver),
+            renewals: Default::default(),
             name: String::new(),
             id,
             registration: 0,
@@ -589,7 +591,9 @@ impl VirtualDisplay {
     }
     fn renew(&mut self) -> Result<()> {
         self.last_renew = Instant::now();
-        renewal::renew(self.driver.clone(), self.id)
+        let renew = self.renew_control();
+        anyhow::ensure!(renew()??, "virtual display lease expired");
+        Ok(())
     }
     pub(super) fn renewal_due(&self, active: bool) -> bool {
         let last = if active {
@@ -795,6 +799,7 @@ impl VirtualDisplay {
 }
 impl Drop for VirtualDisplay {
     fn drop(&mut self) {
+        self.renewals = Default::default();
         Topology::with_removal(
             || crate::display_arrangement::virtual_arrival(None),
             || DisplayProvider::remove(&*self.driver, self.id),
