@@ -437,6 +437,10 @@ MIT License; full text in third-party/licenses/mac-precision-touchpad-LICENSE.tx
 
 LizardByte Sunshine
 
+2026-12-30 — Rubylight corrected the tilt signs in rust/linux/io/src/input/touch_pen.rs.
+Its pen axes follow LizardByte Sunshine's src/platform/linux/input/inputtino_pen.cpp
+(a991a9622cd01f06217d32e1a129b6601b8683e6, LizardByte and contributors, GPL-3.0).
+
 The NVIDIA encoder's native YUV 4:4:4 path is ported from LizardByte Sunshine
 (https://github.com/LizardByte/Sunshine) commit
 ec2676b60bb8220a1807fc761bc2157e5e6dba63: the input formats, 8-bit AYUV written
@@ -665,6 +669,11 @@ commit bfdadbb8, GPL-3.0). Modified for Rubylight/Nightjar by RamazanKara
 signaling, direct BufferInfo forwarding, format-change propagation, strict 1:1 rate
 matching, bounded drain/wait/spin, static rate tables, and propagated codec errors.
 
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) separated Nightjar camera motion from desktop pointer movement
+in client/app/src/main/java/com/limelight/GameOnscreenControls.java, split from the
+Moonlight Android stream activity by Cameron Gutman and contributors (GPL-3.0).
+
 Moonlight iOS/tvOS (Apple TV controller selection)
 
 Nightjar's Apple TV controller filter (client/protocol/desktop-media/src/gamepad.rs)
@@ -726,6 +735,13 @@ Its rumble stop on an unflagged zero-motor output report follows Vibepollo commi
 Composite descriptors use HIDMaestro's MIT profile, Copyright 2026 HIDMaestro
 Contributors. Original notices remain in rust/core/input-policy/src/dualsense/descriptors.rs;
 the complete MIT terms are also included in rust/THIRD_PARTY.md.
+
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) connected Nightjar's desktop quick wheel to Guide and Start
+in client/protocol/desktop/src/app/session.rs, session/runtime.rs, split.rs and
+client/protocol/desktop-media/src/stream/direct_motion.rs, gamepad.rs,
+gamepad/{controls,protocol}.rs and steam_controller_2026/{controller,manager,
+mapping,reports,scan}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
 
 Steam Controller (2026)
 
