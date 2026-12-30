@@ -80,7 +80,11 @@ unsafe extern "C" fn destroy(raw: *mut c_void) -> NVENCSTATUS {
             assert!(!d.events.is_empty());
             assert!(!d.calls.iter().any(|call| matches!(
                 *call,
-                "unmap input" | "unregister event" | "destroy output" | "unregister input"
+                "unmap input"
+                    | "unmap output"
+                    | "unregister event"
+                    | "destroy output"
+                    | "unregister input"
             )));
             // Model the driver stopping its worker and releasing native
             // registrations only when the session itself is destroyed.
@@ -379,9 +383,13 @@ unsafe extern "C" fn map(
 }
 unsafe extern "C" fn unmap(_: *mut c_void, resource: NV_ENC_INPUT_PTR) -> NVENCSTATUS {
     state(|d| {
-        note(d, "unmap input");
         assert!(d.mapped.contains(&(resource as usize)));
-        d.calls.push("unmap input");
+        let call = match d.resources[&(resource as usize)] {
+            _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_U8 => "unmap output",
+            _ => "unmap input",
+        };
+        note(d, call);
+        d.calls.push(call);
         if d.reject_unmap {
             if d.reject_unmap_skip > 0 {
                 d.reject_unmap_skip -= 1;
