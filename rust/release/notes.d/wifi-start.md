@@ -1,1 +1,1 @@
-- Wi-Fi streams can speed up again within a few seconds after one early picture needs repair. Repeated loss still slows the stream down.
+- After an early Wi-Fi hiccup, pictures can reach you sooner again within seconds. Repeated losses still slow delivery.

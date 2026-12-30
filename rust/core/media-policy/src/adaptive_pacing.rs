@@ -436,8 +436,15 @@ impl AdaptivePacing {
                         self.last_sample.map(|(at, _)| at),
                         probe.stable,
                         self.single_repair(),
-                        self.startup && self.lost_frames == 1,
+                        self.startup
+                            && self.lost_frames == 1
+                            && probe.stable == self.seed_rate(encoder_kbps),
                     );
+                    if self.startup {
+                        // A retracted Wi-Fi step must earn its first clean
+                        // half-second at the new demand, even on a retry.
+                        self.last_sample = None;
+                    }
                     if self.post_loss.is_some() {
                         self.refresh_bounds(needed, encoder_kbps);
                     }
@@ -721,8 +728,14 @@ impl AdaptivePacing {
             .as_mut()
             .is_some_and(PostLoss::take_keyframe_failed);
         let single_repair = self.single_repair() && traffic.send_losses == before.send_losses;
-        let one_startup_picture =
-            self.startup && self.lost_frames == 1 && traffic.send_losses == before.send_losses;
+        // Only retry a return to the initial pace. Losing a packet above a
+        // confirmed step can identify the capacity of a shallow queue.
+        let one_startup_picture = self.startup
+            && self.lost_frames == 1
+            && traffic.send_losses == before.send_losses
+            && self
+                .probe
+                .is_some_and(|p| p.stable == self.seed_rate(encoder_kbps));
         let substantial = keyframe_failed
             || self.failed_frames >= 2
             || (self.lost_frames >= 2 && packets > 0 && self.lost_packets >= packets.div_ceil(50));
@@ -899,13 +912,6 @@ impl AdaptivePacing {
                         now.saturating_duration_since(probe.started.max(clean)) >= settle
                     }) {
                         self.probe = None;
-                        // A lower step does not disprove an immediate overflow
-                        // at startup. In that case keep the longer hold until
-                        // the full pace has actually survived confirmation.
-                        if wifi_pacing && (self.wifi.first_picture.is_some() || old == self.ceiling)
-                        {
-                            self.recovery_hold = wifi::SHORTEST_HOLD;
-                        }
                         if old == self.ceiling {
                             // A lower cut may have recovered to a learned wired
                             // limit. Keep sampling clean time there for a retry.
@@ -998,6 +1004,14 @@ impl AdaptivePacing {
                         .probe
                         .as_ref()
                         .map_or_else(|| self.current(), |probe| probe.stable);
+                    // A marginal link can pass a two-second probe until the
+                    // next large picture. Retire the extra wait only after
+                    // sustained clean video at the full confirmed pace.
+                    if confirmed == self.ceiling
+                        && now.saturating_duration_since(clean) >= Duration::from_secs(120)
+                    {
+                        self.recovery_hold = wifi::SHORTEST_HOLD;
+                    }
                     self.wifi.held(now, clean, confirmed, self.ceiling);
                 }
             }

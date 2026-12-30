@@ -20,8 +20,6 @@ use crate::performance::Block;
 const BASELINE: &str = include_str!("pace.tsv");
 const HEADER: &str = "scenario\tstart_kbps\tfirst_3s_us\tlast_10s_us\tmean_us\tback_ms\tlost_packets\tlost_pictures\tqueue_max_us\tend_kbps\tups\tdowns";
 
-const KBPS: u32 = 50_000;
-const FPS: u64 = 60;
 const FEC: usize = 20;
 const PACKET_SIZE: usize = 1392;
 /// The host's own route: 4/5 of gigabit Ethernet.
@@ -42,6 +40,9 @@ struct Scenario {
     outages: Vec<(u64, u64)>,
     /// The pace an earlier stream to this device carried, kbps.
     remembered: Option<u64>,
+    kbps: u32,
+    fps: u64,
+    sizes: Vec<usize>,
 }
 
 impl Scenario {
@@ -90,6 +91,9 @@ fn all() -> Vec<Scenario> {
         link,
         outages,
         remembered: None,
+        fps: 60,
+        kbps: 50_000,
+        sizes: Vec::new(),
     };
     let shallow = |kbps, buffer_ms| LinkCfg {
         capacity: vec![(0, kbps)],
@@ -157,6 +161,19 @@ fn all() -> Vec<Scenario> {
             scanning(90),
             vec![(23_000, 23_060)],
         ),
+        // Four seconds of recorded picture sizes, two Wi-Fi clients. Loop
+        // only the delta frames so large pictures can hit a confirmed step.
+        Scenario {
+            kbps: 28_000,
+            fps: 120,
+            sizes: sizes(include_str!("pace_120.txt")),
+            ..row("wifi_variable_120", 600, shallow(84_000, 3), vec![])
+        },
+        Scenario {
+            kbps: 60_000,
+            sizes: sizes(include_str!("pace_60.txt")),
+            ..row("wifi_variable_60", 600, shallow(180_000, 3), vec![])
+        },
     ]
 }
 
@@ -223,11 +240,18 @@ impl Row {
     }
 }
 
+fn sizes(text: &str) -> Vec<usize> {
+    text.split_whitespace()
+        .map(|value| value.parse().unwrap())
+        .collect()
+}
+
 fn run(sc: &Scenario) -> Row {
+    let (kbps, fps) = (sc.kbps, sc.fps);
     let base = Instant::now();
     let at = |us: u64| base + Duration::from_micros(us);
     let us_of = |instant: Instant| instant.saturating_duration_since(base).as_micros() as u64;
-    let period = Duration::from_nanos(1_000_000_000 / FPS);
+    let period = Duration::from_nanos(1_000_000_000 / fps);
     let packetizer = VideoPacketizer {
         sequence: 0,
         frame: 1,
@@ -239,7 +263,7 @@ fn run(sc: &Scenario) -> Row {
     };
     let datagram = PACKET_SIZE + 16;
     let wire = (datagram + network_pacing::overhead(false)) as u64;
-    let needed = network_pacing::video_wire_rate_bps(&packetizer, KBPS, period, false);
+    let needed = network_pacing::video_wire_rate_bps(&packetizer, kbps, period, false);
     let mut pacing = AdaptivePacing::new(true);
     pacing.set_wireless_unknown_link(true);
     if let Some(kbps) = sc.remembered {
@@ -268,9 +292,9 @@ fn run(sc: &Scenario) -> Row {
     let mut rtt_ms = None;
     let end_us = sc.seconds * 1_000_000;
     let mut next_tick = 0;
-    let frames = sc.seconds * FPS;
+    let frames = sc.seconds * fps;
     for index in 0..frames {
-        let frame_us = index * 1_000_000 / FPS;
+        let frame_us = index * 1_000_000 / fps;
         // The control loop up to this picture: reports, pings and the pacing decision.
         while next_tick <= frame_us {
             let now = next_tick;
@@ -288,7 +312,7 @@ fn run(sc: &Scenario) -> Row {
                 rtt_ms = Some(smoothed_ms(rtt_ms, us.div_ceil(1_000)));
             }
             let rtt = Duration::from_millis(rtt_ms.unwrap_or(0));
-            if let Some(step) = pacing.tick_step(at(now), traffic, last_sent, period, KBPS, rtt) {
+            if let Some(step) = pacing.tick_step(at(now), traffic, last_sent, period, kbps, rtt) {
                 row.ups += u32::from(step.new_bps > step.old_bps);
                 row.downs += u32::from(step.new_bps < step.old_bps);
             }
@@ -297,10 +321,10 @@ fn run(sc: &Scenario) -> Row {
         let keyframe = index == 0;
         let bps = if keyframe {
             // A recovery picture leaves at the previewed pace, as the sender sends it.
-            pacing.rate(ROUTE_BPS, needed, KBPS);
-            pacing.preview_rate(ROUTE_BPS, needed, KBPS)
+            pacing.rate(ROUTE_BPS, needed, kbps);
+            pacing.preview_rate(ROUTE_BPS, needed, kbps)
         } else {
-            pacing.rate(ROUTE_BPS, needed, KBPS)
+            pacing.rate(ROUTE_BPS, needed, kbps)
         };
         if index == 1 {
             row.start_kbps = bps / 1_000;
@@ -316,7 +340,13 @@ fn run(sc: &Scenario) -> Row {
                 }
             }
         }
-        let payload = (u64::from(KBPS) * 125 / FPS) as usize * if keyframe { 4 } else { 1 };
+        let payload = if sc.sizes.is_empty() {
+            (u64::from(kbps) * 125 / fps) as usize * if keyframe { 4 } else { 1 }
+        } else if keyframe {
+            sc.sizes[0]
+        } else {
+            sc.sizes[1 + (index as usize - 1) % (sc.sizes.len() - 1)]
+        };
         let per_batch = (network_pacing::batch_payload_limit(bps, datagram, false, 64 * 1024)
             / datagram)
             .clamp(1, 64);
