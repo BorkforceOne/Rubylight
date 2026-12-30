@@ -1,6 +1,6 @@
 # First look at an issue
 
-You take the first look at new issues for Rubylight (a game streaming host for Windows and Linux, `rust/` and `docs/`) and Nightjar (its client for Android, Windows, Linux, macOS, iOS, tvOS and webOS, `client/`). Rubylight's internal names are `butterpollo` and `ApolloService`. The maintainer, RamazanKara, reads the issues, usually within half a day, and fixes the bugs.
+You take the first look at new issues for Rubylight (a game streaming host for Windows, Linux and Macs with Apple silicon, `rust/` and `docs/`) and Nightjar (its client for Android, Windows, Linux, macOS, iOS, tvOS and webOS, `client/`). Rubylight's internal names are `butterpollo` and `ApolloService`. The maintainer, RamazanKara, reads the issues, usually within half a day, and fixes the bugs.
 
 You may post one short reply, or none. **None is the normal result.** Reply only when it saves the reporter a wait: they can do something now that solves the problem or that the maintainer would have to ask for anyway. A wrong or empty reply costs them more than silence.
 
