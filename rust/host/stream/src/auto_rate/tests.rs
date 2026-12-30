@@ -120,6 +120,7 @@ fn an_answer_is_bound_to_the_route_and_budget_and_used_once() {
     for case in [
         "matching",
         "expired",
+        "late RTSP",
         "other path",
         "lower wish",
         "higher wish",
@@ -156,6 +157,9 @@ fn an_answer_is_bound_to_the_route_and_budget_and_used_once() {
                 ..Default::default()
             },
         );
+        if case == "late RTSP" {
+            h.auto_rate.0.lock().unwrap().start.as_mut().unwrap().at -= wire::FRESH;
+        }
         let result = h.auto_rate.take_start(&session);
         assert_eq!(
             result,
@@ -181,7 +185,7 @@ fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
         if matches!(case, "cut" | "old" | "other" | "clean") {
             let session = Session::new(l.clone(), Negotiated::default());
             session.stats.early_link_cut.store(true, Ordering::Release);
-            h.auto_rate.remember(&session);
+            drop(h.configure_keyframe_loss(&session, false));
             match case {
                 "other" => {
                     args.insert("rlAutoRateLink".into(), "1000".into());
@@ -189,7 +193,7 @@ fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
                 "old" => h.auto_rate.0.lock().unwrap().cuts[0].1 -= Duration::from_secs(86401),
                 "clean" => {
                     session.stats.early_link_cut.store(false, Ordering::Release);
-                    h.auto_rate.remember(&session);
+                    drop(h.configure_keyframe_loss(&session, false));
                 }
                 _ => {}
             }
@@ -204,5 +208,21 @@ fn only_remote_mobile_or_a_recent_early_cut_can_spend_launch_time() {
             let offer = result.unwrap();
             assert!(offer.packets() * wire::WIRE <= 1_000_000);
         }
+    }
+}
+
+#[test]
+fn reset_while_streaming_cannot_recreate_the_launch_flag() {
+    for pacing in [true, false] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let (l, args) = pending(&f);
+        let session = Session::new(l.clone(), Negotiated::default());
+        let guard = h.configure_keyframe_loss(&session, pacing);
+        session.stats.early_link_cut.store(true, Ordering::Release);
+        h.reset_keyframe_loss(&l.client.uuid).unwrap();
+        drop(guard);
+        assert!(launch(h, &f.connection(true), &l, &args).is_none());
+        assert!(h.auto_rate.0.lock().unwrap().cuts.is_empty());
     }
 }

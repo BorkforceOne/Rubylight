@@ -60,6 +60,7 @@ struct Answer {
 }
 
 struct Start {
+    at: Instant,
     id: String,
     route: Route,
     wanted: u32,
@@ -90,6 +91,13 @@ impl State {
             self.cancel();
         }
         self.pages.retain(|a| a.at.elapsed() < wire::FRESH);
+        if self
+            .start
+            .as_ref()
+            .is_some_and(|s| s.at.elapsed() >= wire::FRESH)
+        {
+            self.start = None;
+        }
         self.cuts
             .retain(|(_, at)| at.elapsed() < Duration::from_secs(86400));
     }
@@ -217,15 +225,16 @@ impl Checks {
         }
     }
 
-    pub(crate) fn remember(&self, s: &Session) {
+    pub(crate) fn remember(&self, s: &Session, interface: u64) {
         if s.roams() != 0 || s.config.codec == 3 || !s.launch.plain_stream() {
             return;
         }
-        let route = Route::new(
-            &s.launch.client.uuid,
-            (s.launch.peer, 0).into(),
-            s.config.pyrowave_client_link_mbps,
-        );
+        let route = Route {
+            device: s.launch.client.uuid.clone(),
+            address: s.launch.peer.to_canonical(),
+            interface,
+            link_mbps: s.config.pyrowave_client_link_mbps,
+        };
         let mut state = self.0.lock().unwrap();
         state.expire();
         state.cuts.retain(|(r, _)| *r != route);
@@ -244,7 +253,8 @@ impl Checks {
         }
         let start = state.start.take()?;
         drop(state);
-        if s.config.codec == 3
+        if start.at.elapsed() >= wire::FRESH
+            || s.config.codec == 3
             || s.config.configured_bitrate_kbps != start.wanted
             || s.roams() != 0
             || start.route
@@ -303,6 +313,7 @@ pub(crate) fn launch(h: &Shared, c: &Connection, launch: &Launch, args: &Args) -
         );
         if a.delivered != 0 {
             state.start = Some(Start {
+                at: a.at,
                 id: launch.id.clone(),
                 route,
                 wanted,
@@ -410,6 +421,7 @@ pub(crate) fn receive(
             if let Some(id) = job.session {
                 if delivered != 0 {
                     state.start = Some(Start {
+                        at: job.created,
                         id,
                         route: job.route,
                         wanted: job.wanted,
@@ -446,6 +458,8 @@ fn send(
 ) -> Option<()> {
     let timer = butterpollo_win_graphics::timing::Timer::new().ok()?;
     let mut bytes = vec![0; wire::payload(peer.ip())];
+    // Give a compressing tunnel the same work as compressed video.
+    let mut rng = rand::thread_rng();
     let begin = Instant::now();
     let mut check = 0;
     for sequence in 0..offer.packets() {
@@ -460,6 +474,7 @@ fn send(
             }
             check = due + 4_000;
         }
+        rand::RngCore::fill_bytes(&mut rng, &mut bytes[wire::HEADER..]);
         let sent_us = begin.elapsed().as_micros() as u32;
         if sent_us.abs_diff(due) > wire::MAX_LATE_US {
             return None;
