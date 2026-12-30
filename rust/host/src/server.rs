@@ -431,8 +431,8 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
                 exit_code = 1u32,
                 "host exiting with error"
             );
-            drop(log_guard);
-            return Err(error);
+            eprintln!("Error: {error:?}");
+            1
         }
     };
     drop(log_guard);
