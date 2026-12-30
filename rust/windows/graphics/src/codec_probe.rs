@@ -446,10 +446,12 @@ fn exchange(
         crate::device_loss::DeviceLost::latch(node.as_deref().and_then(std::path::Path::to_str));
     }
     pipe.send_json(&())?;
-    ensure!(
-        worker.wait(Duration::from_secs(1))? == 0,
-        "optional codec probe failed during shutdown"
-    );
+    let exit = worker.wait(Duration::from_secs(1));
+    #[cfg(target_os = "linux")]
+    let exit = exit.map_err(|_| TimedOut)?;
+    #[cfg(windows)]
+    let exit = exit?;
+    ensure!(exit == 0, "optional codec probe failed during shutdown");
     #[cfg(target_os = "linux")]
     if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
         return Err(loss.into());

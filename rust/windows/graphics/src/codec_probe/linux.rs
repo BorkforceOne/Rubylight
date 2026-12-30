@@ -32,20 +32,42 @@ pub(super) fn finish(lease: ChildCheck, worker: Box<dyn UserChild>, error: &Erro
     lease.pause();
     // A killed task in the kernel can outlive the bounded process
     // destructor. Keep its lease in the reaper until it actually exits.
+    keep_until_exit(lease, move || {
+        worker.wait(Duration::from_secs(30)).is_ok() || matches!(worker.exit_code(), Ok(Some(_)))
+    });
+}
+
+fn keep_until_exit(lease: impl Send + 'static, mut exited: impl FnMut() -> bool + Send + 'static) {
     std::thread::spawn(move || {
-        let _lease = lease;
-        while worker.wait(Duration::from_secs(30)).is_err() {
-            if matches!(worker.exit_code(), Ok(Some(_))) {
-                break;
-            }
+        while !exited() {
             std::thread::sleep(Duration::from_millis(100));
         }
+        drop(lease);
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_killed_worker_retains_its_lease_until_the_kernel_reports_exit() {
+        use std::sync::mpsc::{TryRecvError, channel};
+        let (lease, held) = channel::<()>();
+        let (exit, killed) = channel::<()>();
+        let (start, waiting) = channel();
+        keep_until_exit(lease, move || {
+            start.send(()).unwrap();
+            killed.recv().is_ok()
+        });
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(held.try_recv(), Err(TryRecvError::Empty));
+        exit.send(()).unwrap();
+        assert_eq!(
+            held.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
     #[test]
     fn cancellation_and_a_busy_gate_defer_the_check_but_a_dead_child_pauses() {
         assert!(admission(CheckBusy.into()).is::<Interrupted>());
