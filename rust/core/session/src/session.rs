@@ -12,7 +12,7 @@ use std::{
 };
 
 mod congestion;
-pub use congestion::Bitrate;
+pub use congestion::{Bitrate, LeftBitrate};
 pub mod dvr_tap;
 mod fec;
 mod frame_warp;
@@ -1035,7 +1035,7 @@ impl<P, A> Session<P, A> {
             self.fec_split_full.store(0, Ordering::Release);
         }
         if applied != current {
-            self.bitrate.store(applied, Ordering::Release);
+            self.bitrate.limit(applied);
         }
         if let Some(full) = full {
             self.fec_split_full.store(full, Ordering::Release);

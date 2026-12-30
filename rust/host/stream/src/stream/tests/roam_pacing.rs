@@ -241,3 +241,23 @@ fn a_lowered_host_cap_limits_the_encoder_even_without_adaptation() {
     s.rebuild_link_rate(&s.config, true, 0);
     assert_eq!(s.encoder_bitrate(false), 18_000);
 }
+
+#[test]
+fn a_removed_host_cap_gives_the_bitrate_back_after_a_dip_under_it() {
+    let f = Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let cap = |kbps: &str| {
+        let mut config = f.host.config.write().unwrap();
+        config.values.insert("max_bitrate".into(), kbps.into());
+    };
+    let mut current = config::video_config(&s, effective_config(&f.host, &s.launch).unwrap());
+    s.configure_link_rate(true, 0);
+    cap("5000");
+    config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
+    assert_eq!(s.bitrate.load(Ordering::Acquire), 5_000);
+    s.start_measured(3_000);
+    assert!(s.bitrate.load(Ordering::Acquire) < 5_000);
+    cap("0");
+    config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
+    assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);
+}

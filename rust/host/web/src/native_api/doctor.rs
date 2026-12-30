@@ -107,28 +107,31 @@ fn run(
             // The bitrate with the launch's FEC share inside it: the step keeps the share,
             // so the encoder's rate moves by the same fifth and an undo gives back the same.
             let (live, share) = s.client_bitrate();
-            let (kbps, launch_share) = if undo {
-                trials.begin_undo(
-                    owner,
-                    request.remedy,
-                    request.trial_id.as_deref(),
-                    live,
-                    ceiling,
-                )
+            let left = s.left_bitrate();
+            let (kbps, set) = if undo {
+                trials
+                    .begin_undo(
+                        owner,
+                        request.remedy,
+                        request.trial_id.as_deref(),
+                        live,
+                        ceiling,
+                    )
+                    .map(|(kbps, before)| (kbps, s.undo_client_bitrate_from(live, before)))
             } else {
                 trials
                     .check_apply(owner, request.remedy, live, ceiling)
-                    .map(|target| (target, share))
+                    .map(|kbps| (kbps, s.set_client_bitrate_from(live, kbps, share)))
             }
             .map_err(refused)?;
-            if !s.set_client_bitrate_from(live, kbps, launch_share) {
+            if !set {
                 return Err(refused(Refusal::Moved));
             }
             nvhttp::client_bitrate_set(&s, kbps, kbps);
             if undo {
                 trials.undone();
             } else {
-                trials.applied(live, share, kbps);
+                trials.applied(live, left, kbps);
             }
             tracing::info!(
                 client = %client.name,

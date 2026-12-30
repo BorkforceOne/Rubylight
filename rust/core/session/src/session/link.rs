@@ -154,19 +154,19 @@ impl<P, A> Session<P, A> {
         same_path: bool,
     ) {
         let mut link = self.link_rate.lock().unwrap();
-        self.bitrate.set_maximum(maximum_kbps);
+        let moved_cap = self.bitrate.set_maximum(maximum_kbps);
         // Before the bitrate from before the cut: see `store_limited`.
         self.fec_split_full.store(0, Ordering::Release);
-        if let Some(kbps) = link.restore.take() {
-            self.bitrate.store(kbps, Ordering::Release);
-        }
+        let mut limited = link.restore.take().is_some();
         {
             // Congestion control's limit goes too; `rebuild_congestion` starts it again.
             let mut congestion = self.congestion.lock().unwrap();
-            if let Some(kbps) = congestion.take_restore() {
-                self.bitrate.store(kbps, Ordering::Release);
-            }
+            limited |= congestion.take_restore().is_some();
             congestion.link_wanted = None;
+        }
+        // Not the bitrate from before the cut: under a cap that was the cap's.
+        if limited || moved_cap {
+            self.bitrate.lift_limit();
         }
         self.rate_changes.forget_lowest();
         // Mode changes and rollbacks can still carry the original ANNOUNCE hint.

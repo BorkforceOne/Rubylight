@@ -882,6 +882,62 @@ fn recovery_tick(
     s.tick_link_rate(now, Duration::from_millis(rtt_ms))
 }
 
+/// Under a host cap of 5 Mbps the network dips once. Removing the cap while the
+/// stream is still held lower, after it recovered, or after Stream Doctor's step
+/// and its undo gives back the 20 Mbps the stream was asked for.
+#[test]
+fn lifting_a_host_cap_gives_the_full_bitrate_back_after_a_dip_under_it() {
+    let cap = |s: &Session, kbps, congestion| {
+        s.rebuild_link_rate(&s.config, true, kbps);
+        s.rebuild_congestion(&s.config, congestion, kbps, false);
+    };
+    for congestion in [false, true] {
+        for recovered in [false, true] {
+            for doctor in [false, true] {
+                let case = format!("congestion {congestion} recovered {recovered} doctor {doctor}");
+                let s = Session::new(
+                    launch("capped-dip", Role::Stream),
+                    Negotiated {
+                        bitrate_kbps: 20_000,
+                        configured_bitrate_kbps: 20_000,
+                        ..Default::default()
+                    },
+                );
+                let live = || s.bitrate.load(Ordering::Acquire);
+                s.configure_link_rate(true, 0);
+                s.configure_congestion(congestion, 0, false);
+                cap(&s, 5_000, congestion);
+                assert_eq!(live(), 5_000, "{case}");
+                let start = Instant::now();
+                s.record_control_ping(start, &[4, 0, 0, 0, 0, 0, 0, 0]);
+                for _ in 0..3 {
+                    s.link_request();
+                }
+                let (from, cut) = s.tick_link_rate(start, Duration::from_millis(3)).unwrap();
+                assert!(from == 5_000 && cut < 5_000, "{case}: {from} to {cut}");
+                if recovered {
+                    (8..120_000)
+                        .step_by(8)
+                        .find(|&ms| {
+                            recovery_tick(&s, start, ms, 3, true);
+                            live() == 5_000
+                        })
+                        .unwrap_or_else(|| panic!("{case}: no recovery"));
+                }
+                if doctor {
+                    let (before, left) = (live(), s.left_bitrate());
+                    assert!(s.set_client_bitrate_from(before, before * 4 / 5, 0));
+                    assert_eq!(live(), before * 4 / 5, "{case}");
+                    assert!(s.undo_client_bitrate_from(before * 4 / 5, left));
+                    assert_eq!(live(), before, "{case}");
+                }
+                cap(&s, 0, congestion);
+                assert_eq!(live(), 20_000, "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cap_on_the_final_probe_cannot_release_an_unsent_rate_when_feedback_expires() {
     use butterpollo_media_policy::congestion::ChangeKind;
