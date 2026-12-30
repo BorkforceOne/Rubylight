@@ -61,6 +61,9 @@ pub struct Args {
     #[arg(long, hide = true, exclusive = true)]
     watch_mac_audio: Option<PathBuf>,
     #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true)]
+    cover_mac_screens: Option<u32>,
+    #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, num_args = 2)]
     watch_mac_usb: Option<Vec<String>>,
     /// Keeps this display the main one until standard input closes. The host runs it for a stream.
@@ -174,6 +177,10 @@ pub fn run() -> Result<()> {
     #[cfg(target_os = "macos")]
     if let Some(device) = &args.watch_mac_usb {
         return butterpollo_win_io::input::watch_mac_usb(device[0].parse()?, &device[1]);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(display) = args.cover_mac_screens {
+        return butterpollo_win_display::privacy_curtain::cover_screens(display);
     }
     #[cfg(target_os = "macos")]
     if let Some(profile) = &args.watch_mac_audio {
