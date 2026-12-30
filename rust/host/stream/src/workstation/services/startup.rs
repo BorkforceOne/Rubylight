@@ -53,9 +53,9 @@ const PARENT: &str = "Enable Windows child sessions before signing in. Close any
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 #[cfg(windows)]
 const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 const RDP_SOCKET: &str = "Work could not connect to Remote Desktop on this PC (516).";
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 const RDP_LOGON: &str =
     "Windows could not sign you in to Work (2055). Check the Remote Desktop logs in Event Viewer.";
 const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
