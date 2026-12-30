@@ -88,7 +88,7 @@ const en = {
 
   screen: {
     title: 'It adapts to your screen.',
-    lead: 'Nightjar checks what your screen and device can show. When it has a connection measurement, Auto uses it to choose the starting bitrate.',
+    lead: 'Nightjar checks what your screen and device can show. With Rubylight, it also checks your connection while you choose a game at home, and “Auto” starts with a bitrate that fits.',
     more: 'With Rubylight, Apollo or Vibepollo on Windows 11, the PC even makes a display in exactly this size, ultrawide included. Rubylight does it on Macs with Apple silicon, too.',
     yours: 'The screen you’re reading this on',
     size: 'pixels',
@@ -343,7 +343,7 @@ const de: typeof en = {
 
   screen: {
     title: 'Es richtet sich nach deinem Bildschirm.',
-    lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Liegt ein Messwert für die Verbindung vor, berücksichtigt „Auto“ ihn bei der Wahl der Startbitrate.',
+    lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Mit Rubylight prüft es auch deine Verbindung, während du zu Hause ein Spiel aussuchst, und „Auto“ startet mit einer passenden Bitrate.',
     more: 'Mit Rubylight, Apollo oder Vibepollo unter Windows 11 legt der PC sogar ein Display in genau dieser Größe an, auch in Ultrabreit. Rubylight kann das auch auf Macs mit Apple-Chip.',
     yours: 'Der Bildschirm, auf dem du das hier liest',
     size: 'Pixel',
