@@ -8,6 +8,7 @@
 //! a copy taken at launch: a grant or revoke in the console applies to the
 //! next request.
 mod audio;
+mod auto_rate_check;
 pub mod coop;
 mod core_routes;
 mod curtain;
@@ -154,6 +155,10 @@ pub fn router() -> Router<Shared> {
         .route(&path("/session"), get(core_routes::session))
         .route(&path("/session/disconnect"), post(core_routes::disconnect))
         .route(&path("/session/end"), post(core_routes::end))
+        .route(
+            &path("/session/auto-rate-check"),
+            post(auto_rate_check::write),
+        )
         .route(
             &path("/session/continue-here"),
             post(core_routes::continue_here),
@@ -476,7 +481,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         },
         |config| config.couch_menu(),
     );
-    let (name, extension_features, pairing, guests) = {
+    let (name, extension_features, pairing, guests, auto_rate) = {
         let config = h.config.read().unwrap_or_else(PoisonError::into_inner);
         (
             network::host_name(&config),
@@ -484,6 +489,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             config.boolean("enable_pairing", true),
             butterpollo_session::multiclient::JoinPolicy::from_config(&config)
                 != butterpollo_session::multiclient::JoinPolicy::Off,
+            config.link_rate_adaptation(),
         )
     };
     let coop = h.nucleus.unavailable().is_none();
@@ -583,6 +589,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
+        // Only a device that can launch may ask for paced video before play.
+        .chain((auto_rate && client.allows(LAUNCH)).then_some(feature::AUTO_RATE_CHECK))
         // The monitor a launch starts on, for a device that could also change it during the stream.
         .chain(launch_monitors::offered(client).then_some(feature::LAUNCH_MONITOR))
         // Generated frames for the game being streamed, while Lossless Scaling is on this PC;

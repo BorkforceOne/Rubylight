@@ -321,6 +321,7 @@ fn start_received(
             Some("The game changed before it could be closed.".into()),
         );
     }
+    h.auto_rate.cancel_idle();
     let mut turn = Some(Turn {
         _started: h.launch_started(&client.uuid),
         _transition: transition,
@@ -502,7 +503,16 @@ fn start_received(
             return Err(LaunchFailure(lost.status(), lost.message()).into());
         }
         let url = rtsp_url(scheme, connection.local.ip(), rtsp_port);
-        Ok(started(&h, &launch, control, reply, url))
+        let mut response = started(&h, &launch, control, reply, url);
+        if !resume
+            && control.is_none()
+            && !joins_running
+            && !connection.second_screen
+            && !args.contains_key("rlPauseAndPlay")
+        {
+            response.auto_rate = crate::auto_rate::launch(&h, &connection, &launch, &args);
+        }
+        Ok(response)
     })();
     if result.is_ok() {
         attempt.succeeded();

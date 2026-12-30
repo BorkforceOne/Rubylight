@@ -403,6 +403,33 @@ impl SessionThread<'_> {
         );
         focus.update(&s.encoder_focus, &s.encoder_focus_state, &s.launch.warnings);
         let gpu = butterpollo_win_graphics::host_diag::capture_gpu(&first_for_encoder.gpu);
+        // A measured start must reach the encoder's initial rate control
+        // and its first keyframe. The negotiated ceiling stays in s.config.
+        configure_video_fec(&s, &c)?;
+        s.configure_host_adaptive_fec(c.link_rate_adaptation());
+        let max_kbps = max_bitrate_kbps(&s, &c);
+        s.configure_link_rate(c.link_rate_adaptation(), max_kbps);
+        let ceiling = butterpollo_media_policy::stream_policy::explain_bitrate(&s.config, &c, max_kbps);
+        tracing::info!(
+            configured_bitrate_kbps = s.config.configured_bitrate_kbps,
+            encoder_kbps = ceiling.encoder_kbps,
+            fec_percent = s.config.launch_fec,
+            fec_reserved_kbps = ceiling.fec_reserved_kbps,
+            audio_channels = s.config.audio_channels,
+            audio_reserved_kbps = ceiling.audio_reserved_kbps,
+            overhead_reserved_kbps = ceiling.overhead_reserved_kbps,
+            max_bitrate_kbps = ceiling.host_max_bitrate_kbps,
+            link_ceiling_kbps = ceiling.link_ceiling_kbps,
+            ceiling_source = ceiling.ceiling_source,
+            "stream bitrate budget and link ceiling"
+        );
+        {
+            let (enabled, shadow) = congestion_mode(&c);
+            s.configure_congestion(enabled, max_kbps, shadow);
+        }
+        if let Some(delivered) = h.auto_rate.take_start(&s) {
+            s.start_measured(delivered);
+        }
         let c = focus.encoder_starts(&h.encoder_starts, gpu, &c);
         m.configure_encoder(&s, &c, &first_for_encoder, &prepared, &mut encoder, enhancer.hdr_peak(&c))
             .map_err(|error| error.context(EncoderFailure("the encoder could not be created")))?;
@@ -428,28 +455,6 @@ impl SessionThread<'_> {
         // Stream DVR arms before the audio thread so it hears the Opus layout.
         let _ = crate::stream::dvr::start(&h, &s, c);
         workers.audio = Some(m.spawn_audio(&h, &s)?);
-        configure_video_fec(&s, &c)?;
-        s.configure_host_adaptive_fec(c.link_rate_adaptation());
-        let max_kbps = max_bitrate_kbps(&s, &c);
-        s.configure_link_rate(c.link_rate_adaptation(), max_kbps);
-        let ceiling = butterpollo_media_policy::stream_policy::explain_bitrate(&s.config, &c, max_kbps);
-        tracing::info!(
-            configured_bitrate_kbps = s.config.configured_bitrate_kbps,
-            encoder_kbps = ceiling.encoder_kbps,
-            fec_percent = s.config.launch_fec,
-            fec_reserved_kbps = ceiling.fec_reserved_kbps,
-            audio_channels = s.config.audio_channels,
-            audio_reserved_kbps = ceiling.audio_reserved_kbps,
-            overhead_reserved_kbps = ceiling.overhead_reserved_kbps,
-            max_bitrate_kbps = ceiling.host_max_bitrate_kbps,
-            link_ceiling_kbps = ceiling.link_ceiling_kbps,
-            ceiling_source = ceiling.ceiling_source,
-            "stream bitrate budget and link ceiling"
-        );
-        {
-            let (enabled, shadow) = congestion_mode(&c);
-            s.configure_congestion(enabled, max_kbps, shadow);
-        }
         // Packet adaptation is opt-in, or automatic for a client that
         // reports a wireless route. Explicit pacing and host bitrate
         // adaptation keep their own policies.

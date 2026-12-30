@@ -498,9 +498,13 @@ impl Events {
 
 #[derive(Clone, Copy)]
 pub(super) struct Step {
+    /// Last target, even if an underfilled trial could not confirm it.
+    pub(super) before: u64,
     pub(super) rate: u64,
     /// Start of the uninterrupted confirmation window, if running.
     pub(super) clean_since: Option<Instant>,
+    /// Stayed at the delay floor without repairs during a measured trial.
+    pub(super) flat: bool,
     /// How long it must stay clean ([`LinkRate::confirm_window`]).
     pub(super) confirm: Duration,
     /// The RTT when it was sent: on a path that has shown a queue, a step

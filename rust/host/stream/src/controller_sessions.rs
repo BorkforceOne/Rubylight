@@ -340,9 +340,17 @@ impl Pool {
     /// Whether a stream still holds any controller session; parked ones
     /// waiting for a reconnect do not count.
     pub fn in_use(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap()
+        self.connected(true)
+    }
+    pub(crate) fn connected(&self, wait: bool) -> bool {
+        let entries = if wait {
+            self.0.lock().unwrap()
+        } else if let Ok(entries) = self.0.try_lock() {
+            entries
+        } else {
+            return true;
+        };
+        entries
             .values()
             .any(|entry| Arc::strong_count(&entry.pads) > 1)
     }
