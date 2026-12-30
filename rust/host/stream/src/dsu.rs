@@ -19,7 +19,7 @@ use butterpollo_session::session::Warnings;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Console warning code when the port cannot be opened.
@@ -27,7 +27,35 @@ pub const WARNING: &str = "dsu_server_port";
 /// How long the receiver waits for a packet before it drops stale clients.
 const RECEIVE_TIMEOUT: Duration = Duration::from_millis(500);
 
-static SERVER: OnceLock<Arc<Server>> = OnceLock::new();
+static SERVER: Slot = Slot::new();
+#[cfg(not(test))]
+type Slot = std::sync::OnceLock<Arc<Server>>;
+#[cfg(test)]
+type Slot = PerThread;
+
+/// Tests run together in one process. Each one that starts a server has its own, or the
+/// controllers of the others would take slots in it.
+#[cfg(test)]
+struct PerThread;
+
+#[cfg(test)]
+impl PerThread {
+    const fn new() -> Self {
+        Self
+    }
+    fn get(&self) -> Option<Arc<Server>> {
+        OWN.with_borrow(Clone::clone)
+    }
+    fn set(&self, server: Arc<Server>) -> Result<(), Arc<Server>> {
+        OWN.replace(Some(server));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static OWN: std::cell::RefCell<Option<Arc<Server>>> = const { std::cell::RefCell::new(None) };
+}
 
 struct Server {
     socket: UdpSocket,
@@ -160,7 +188,8 @@ pub fn observe(session: &str, input: &Input, allowed: impl FnOnce() -> bool) {
 /// How many controllers an emulator finds.
 #[cfg(test)]
 pub(crate) fn connected() -> usize {
-    let state = SERVER.get().unwrap().state.lock().unwrap();
+    let server = SERVER.get().unwrap();
+    let state = server.state.lock().unwrap();
     let slots = 0..SLOTS as u8;
     slots.filter(|&s| state.slots.pad(s).is_some()).count()
 }

@@ -310,6 +310,8 @@ mod tests {
         let config = Config::parse("dd_config_revert_delay=0").unwrap();
         *fixture.host.config.write().unwrap() = config.clone();
 
+        // Due now, the display's own thread could finish it before the stream ends.
+        let later = Instant::now() + std::time::Duration::from_secs(60);
         for case in ["recovery_pending", "recovering_phase", "secure_desktop"] {
             let mut prepared = super::super::tests::test_prepared(&fixture.host);
             prepared.output = r"\\.\DISPLAY9".into();
@@ -318,8 +320,8 @@ mod tests {
             prepared.layout_owner = Some(client.uuid.clone());
             prepared.layout_snapshot = Some(vec![(prepared.output.clone(), true)]);
             match case {
-                "recovery_pending" => prepared.machine.recovery.start(Instant::now()),
-                "recovering_phase" => prepared.machine.begin_recovery(Instant::now()),
+                "recovery_pending" => prepared.machine.recovery.start(later),
+                "recovering_phase" => prepared.machine.begin_recovery(later),
                 "secure_desktop" => prepared.machine.secure_desktop = true,
                 _ => unreachable!(),
             }

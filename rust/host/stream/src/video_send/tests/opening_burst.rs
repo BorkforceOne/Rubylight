@@ -124,7 +124,9 @@ fn an_average_picture_leaves_at_once_and_a_keyframe_stays_spread() {
         ordinary[ordinary.len() - 1],
         keyframes[keyframes.len() / 2],
     );
-    // The best of many: a busy machine delays the receiver, never the other way round.
+    // The best of many: a busy machine delays the receiver. When that hits a picture's first
+    // datagram the picture looks shorter than it was, so one short keyframe proves nothing.
     assert!(ordinary[0] < Duration::from_micros(400), "{ordinary:?}");
-    assert!(keyframes[0] > Duration::from_millis(1), "{keyframes:?}");
+    let keyframe = keyframes[keyframes.len() / 2];
+    assert!(keyframe > Duration::from_millis(1), "{keyframes:?}");
 }
