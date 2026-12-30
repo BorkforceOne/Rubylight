@@ -53,6 +53,12 @@ pub(crate) fn prepare(app: &mut App, config: &Config) {
     app.extra.insert("gamescope".into(), enabled.into());
     // Never trust a similarly named field in an imported game or a launch query.
     app.extra.remove("gamescope-steam-profile");
+    app.extra.remove("gamescope-provider");
+    if enabled {
+        let provider = config.get("gamescope_provider", "auto");
+        app.extra
+            .insert("gamescope-provider".into(), provider.into());
+    }
     let profile = config.get("gamescope_steam_profile", "");
     if enabled && !profile.is_empty() {
         app.extra
@@ -296,6 +302,21 @@ mod tests {
         game.extra
             .insert("game-files".into(), json!([{"path":"game.ini"}]));
         assert!(resolve_profile(&mut game).is_err());
+        prepare(&mut game, &Config::default());
+        assert!(!game.extra.contains_key(key));
+    }
+
+    #[test]
+    fn the_chosen_gamescope_goes_with_each_private_start() {
+        let mut game = App::desktop();
+        let key = "gamescope-provider";
+        game.cmd = "game".into();
+        for (saved, sent) in [("", "auto"), ("gamescope_provider = system\n", "system")] {
+            let config = Config::parse(&format!("gamescope = true\n{saved}")).unwrap();
+            prepare(&mut game, &config);
+            assert_eq!(game.extra[key], sent);
+        }
+        // Neither an import nor an earlier start decides for a game on the desktop.
         prepare(&mut game, &Config::default());
         assert!(!game.extra.contains_key(key));
     }

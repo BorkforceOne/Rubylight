@@ -18,6 +18,19 @@ fn stream(codec: u8) -> Negotiated {
     }
 }
 #[test]
+fn the_pc_owner_chooses_the_gpu_priority() {
+    use native::GpuPriority::{Automatic, High, Normal};
+    for (saved, priority) in [
+        ("", Automatic),
+        ("stream_gpu_priority = auto\n", Automatic),
+        ("stream_gpu_priority = normal\n", Normal),
+        ("stream_gpu_priority = high\n", High),
+    ] {
+        assert_eq!(gpu_priority(&Config::parse(saved).unwrap()), priority);
+    }
+}
+
+#[test]
 fn only_strix_halo_refuses_av1() {
     assert!(resets_the_gpu("amf", 0x1586, 2));
     assert!(!resets_the_gpu("amf", 0x1586, 1));

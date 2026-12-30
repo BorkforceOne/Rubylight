@@ -146,6 +146,7 @@ unsafe extern "C" {
         cells: usize,
     ) -> c_int;
 
+    pub fn rl_priority_set(priority: c_int);
     pub fn rl_av_prepare(device: *const c_char, error: *mut c_char, room: usize) -> c_int;
     pub fn rl_vaapi_open(node: *const c_char, error: *mut c_char, room: usize) -> *mut c_void;
     pub fn rl_vaapi_close(device: *mut c_void);

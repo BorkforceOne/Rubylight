@@ -372,6 +372,7 @@ keys = [
   "quicksync_d3d12_conversion",
   "adapter_pnp_id",
   "capture_gpu_priority",
+  "stream_gpu_priority",
   "capture_window",
   "capture_window_frame",
   "capture_window_closed",
@@ -498,6 +499,7 @@ keys = [
   "quick_suspend",
   "launch_curtain",
   "gamescope",
+  "gamescope_provider",
   "gamescope_close_steam",
   "gamescope_steam_profile",
   "steam_big_picture",
@@ -3009,6 +3011,22 @@ details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets t
 control = { kind = "toggle" }
 
 [[setting]]
+key = "stream_gpu_priority"
+search = ["busy gpu", "stutter under load"]
+part = "video_encoders"
+type = "enum"
+default = "auto"
+advanced = true
+category = "encoders"
+group = "Encoder"
+label = "GPU priority of the stream"
+description = "Automatic lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more."
+details = "High also asks for it when Rubylight converts pictures itself, with every codec, if the graphics driver allows that. The hardware encoders keep their own priority. A change counts from the next stream."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "normal", label = "Normal" }, { value = "high", label = "High" }] }
+doc_summary = "Linux: lets a PyroWave stream keep up while a game fills the graphics card; the game then draws fewer frames. Choose Normal if the game matters more. It counts from the next stream. See [Linux setup](linux.md#picture-and-latency)."
+
+[[setting]]
 key = "encoder_focus"
 search = ["sharpen image", "blurry text"]
 part = "video_encoders"
@@ -4306,6 +4324,20 @@ description = "Leave the desktop free while you play at the streaming device’s
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "gamescope", doc = "Run games in a private Gamescope display on Linux (`gamescope`, off by default)." }
 validate = { kind = "bool", error = "gamescope must be true or false" }
+
+[[setting]]
+key = "gamescope_provider"
+search = ["system gamescope", "distribution package"]
+part = "library"
+type = "enum"
+default = "auto"
+category = "library"
+group = "App behavior"
+label = "Gamescope to use"
+description = "Automatic uses Rubylight’s own Gamescope when it is installed, for HDR and even frame timing. Choose the system’s if a game has trouble with it."
+details = "A change counts from the next game start. If Rubylight’s own Gamescope can’t start, the system’s takes over."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "system", label = "The system’s Gamescope" }] }
 
 [[setting]]
 key = "gamescope_close_steam"
