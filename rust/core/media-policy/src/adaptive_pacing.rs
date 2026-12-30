@@ -735,6 +735,7 @@ impl AdaptivePacing {
             && traffic.send_losses == before.send_losses
             && self
                 .probe
+                .as_ref()
                 .is_some_and(|p| p.stable == self.seed_rate(encoder_kbps));
         let failed_picture = self.failed_frames != 0;
         let substantial = keyframe_failed
