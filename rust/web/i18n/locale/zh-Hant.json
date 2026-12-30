@@ -1,4 +1,8 @@
 {
+"Could not change automatic startup": "無法變更自動啟動設定",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "關閉後，重新啟動電腦時必須先在這台電腦上開啟 Rubylight 才能連線。",
+"Start Rubylight when I sign in": "登入時啟動 Rubylight",
+"Start Rubylight with Windows": "隨 Windows 啟動 Rubylight",
 "\n\nOther saved permissions include ": "\n\n其他已儲存的權限包括",
 " Restored devices need new approval for Work access.": "還原的裝置需要重新核准才能存取工作。",
 " of {value}": "（{value}）",

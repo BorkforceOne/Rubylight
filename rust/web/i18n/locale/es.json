@@ -1,4 +1,8 @@
 {
+"Could not change automatic startup": "No se pudo cambiar el inicio automático",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "Si desactivas esta opción, después de reiniciar no podrás conectarte hasta que abras Rubylight en este PC.",
+"Start Rubylight when I sign in": "Iniciar Rubylight al iniciar sesión",
+"Start Rubylight with Windows": "Iniciar Rubylight con Windows",
 "\n\nOther saved permissions include ": "\n\nOtros permisos guardados: ",
 " Restored devices need new approval for Work access.": " Los dispositivos restaurados necesitan una nueva aprobación para acceder a Trabajo.",
 " of {value}": " de {value}",

@@ -1321,6 +1321,10 @@ For copied portable packages, create a separate `config` folder beside each copy
 
 For multiseat use, launch each process in its intended Windows session through your multiseat software, using that session's SYSTEM token if required by your setup. The installer manages one Windows service for Rubylight, whether it [replaces another host or installs alongside it](getting-started.md#keep-another-host-and-install-alongside). Separate-profile startup has been smoke-tested with two simultaneous hosts.
 
+## Automatic startup
+
+In **Settings → This PC → Sleep and wake**, the installed Windows service can start with Windows or wait for you to open Rubylight. The Linux user service can start with the graphical login. Turning this off keeps the current host running and survives updates. Portable copies and Linux installations with a separate pre-login boot target have no switch.
+
 ## Updates
 
 Updates and game covers trust the operating system’s root certificates alongside the bundled roots. For a Windows service, install the inspection CA in the computer’s trusted roots. HTTPS_PROXY, ALL_PROXY and NO_PROXY apply. Without an explicit proxy, Windows uses the signed-in user’s manual proxy and exceptions. PAC and WPAD are not evaluated. Webhooks keep their direct connection and address checks.

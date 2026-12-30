@@ -811,3 +811,21 @@ fn direct_conversion_is_saved_as_one_word_at_every_level() {
         }
     }
 }
+
+#[tokio::test]
+async fn autostart_is_hidden_for_an_isolated_host_and_writes_need_csrf() {
+    let f = Fixture::new();
+    signed_up(&f);
+    let route = "/api/autostart";
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let headers = [("Cookie", cookie.as_str())];
+    let res = console_request(&f, "GET", route, &headers, None).await;
+    assert_eq!(value(res, StatusCode::OK).await["enabled"], Value::Null);
+    let res = console_request(&f, "POST", route, &headers, Some(json!({"enabled":false}))).await;
+    let refused = value(res, StatusCode::BAD_REQUEST).await;
+    assert!(refused["error"].as_str().unwrap().contains("CSRF"));
+}

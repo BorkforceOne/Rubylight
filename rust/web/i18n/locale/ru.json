@@ -1,4 +1,8 @@
 {
+"Could not change automatic startup": "Не удалось изменить настройку автозапуска",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "Если отключить эту настройку, после перезагрузки подключиться можно будет только после запуска Rubylight на этом ПК.",
+"Start Rubylight when I sign in": "Запускать Rubylight при входе в систему",
+"Start Rubylight with Windows": "Запускать Rubylight вместе с Windows",
 "\n\nOther saved permissions include ": "\n\nДругие сохранённые разрешения: ",
 " Restored devices need new approval for Work access.": " Восстановленным устройствам нужно новое подтверждение доступа к «Работа».",
 " of {value}": " «{value}»",

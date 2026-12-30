@@ -1,4 +1,8 @@
 {
+"Could not change automatic startup": "Không thể thay đổi chế độ tự khởi động",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "Nếu tắt tùy chọn này, sau khi khởi động lại, bạn sẽ không thể kết nối cho đến khi mở Rubylight trên PC này.",
+"Start Rubylight when I sign in": "Mở Rubylight khi tôi đăng nhập",
+"Start Rubylight with Windows": "Mở Rubylight cùng Windows",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
 " of {value}": " {value}",

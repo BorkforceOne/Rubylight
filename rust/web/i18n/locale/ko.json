@@ -1,4 +1,8 @@
 {
+"Could not change automatic startup": "자동 시작 설정을 변경하지 못했습니다",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "이 옵션을 끄면 다시 시작한 후 이 PC에서 Rubylight를 열 때까지 연결할 수 없습니다.",
+"Start Rubylight when I sign in": "로그인할 때 Rubylight 시작",
+"Start Rubylight with Windows": "Windows와 함께 Rubylight 시작",
 "\n\nOther saved permissions include ": "저장된 다른 권한:",
 " Restored devices need new approval for Work access.": "복원된 기기의 업무 접근 권한은 새로 승인해야 합니다.",
 " of {value}": "({value})",

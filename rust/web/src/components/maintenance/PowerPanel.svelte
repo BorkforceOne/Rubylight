@@ -8,6 +8,7 @@
   import LoadState from '../LoadState.svelte';
   import StatusPill from '../StatusPill.svelte';
   import Toggle from '../Toggle.svelte';
+  import Autostart from "./Autostart.svelte";
   import { hostText } from '../../lib/i18n';
   import { api, ApiError, type PowerStatus } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
@@ -115,6 +116,7 @@
   {#snippet actions()}
     {#if ready}<StatusPill status={ready.status} label={ready.label} />{/if}
   {/snippet}
+  <Autostart />
   {#if settings}<div class="settings">{@render settings()}</div>{/if}
   {#if power && ready && idle}
     <div class="stack">

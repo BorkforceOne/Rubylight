@@ -738,6 +738,8 @@ export const api = {
     revoke: (hash: string) => json<Ok>('DELETE', `/api/token/${encodeURIComponent(hash)}`),
   },
   host: {
+    autostart: () => get<{ enabled: boolean | null }>("/api/autostart"),
+    setAutostart: (enabled: boolean) => post<{ enabled: boolean }>("/api/autostart", { enabled }),
     restart: () => post<Ok>('/api/restart'),
     quit: () => post<Ok>('/api/quit'),
   },
