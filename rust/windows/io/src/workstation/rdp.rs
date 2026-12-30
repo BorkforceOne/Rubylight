@@ -36,6 +36,27 @@ fn setting(key: PCWSTR, name: PCWSTR) -> Result<u32> {
     Ok(value)
 }
 
+/// The service PID alone cannot tell which DLL Windows is configured to host.
+/// RegGetValueW expands REG_EXPAND_SZ. Never load the configured DLL or
+/// resolve its path on disk. Unknown settings leave the usual checks in place.
+pub fn replacement_configured() -> bool {
+    let Some(value) = crate::steam::registry_string(
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Services\TermService\Parameters",
+        "ServiceDll",
+    ) else {
+        return false;
+    };
+    crate::os_helpers::system_directory().is_ok_and(|dir| replacement(&value, &dir))
+}
+
+fn replacement(value: &str, system: &std::path::Path) -> bool {
+    let value = value.trim().trim_matches('"').replace('/', r"\");
+    let path = value.strip_prefix(r"\\?\").unwrap_or(&value);
+    std::path::Path::new(path).is_absolute()
+        && !path.eq_ignore_ascii_case(&system.join("termsrv.dll").to_string_lossy())
+}
+
 fn service_pid() -> Result<u32> {
     // SAFETY: Owned closes each fresh service handle. The buffer has the alignment and
     // size of SERVICE_STATUS_PROCESS and its mutable borrow ends before it is read.
@@ -200,6 +221,22 @@ fn listener(pid: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remote_desktop_service_dll_is_compared_to_the_system_directory() {
+        let system = std::path::Path::new(r"D:\Windows\System32");
+        for value in [
+            r"D:\WINDOWS\system32\TermSrv.DLL",
+            r"\\?\D:\Windows\System32\termsrv.dll",
+            "",
+            "termsrv.dll",
+        ] {
+            assert!(!replacement(value, system));
+        }
+        for value in [r"D:\Windows\System32\TermWrap.dll", r"D:\Other\termsrv.dll"] {
+            assert!(replacement(value, system));
+        }
+    }
+
     #[test]
     fn only_a_complete_table_with_exclusive_service_ownership_passes() {
         let port = u32::from(PORT.to_be());

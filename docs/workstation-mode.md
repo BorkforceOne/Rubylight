@@ -163,6 +163,8 @@ If the message says that Windows could not sign in to the child session, save yo
 
 If it names **Credential Guard**, a new sign-in changes nothing: Credential Guard keeps Windows from passing your sign-in on to the child session. Work can't start while it is on. Rubylight only reads whether Credential Guard is running and never changes it.
 
+Work checks which service DLL Windows has configured for Remote Desktop. Another program can replace it while the listener still belongs to the same service. Rubylight only reads this setting. Code 516 means the local connection failed. Code 2055 means sign-in failed. For a handshake failure, check the Windows System log for a Schannel event at the same time and share only its event ID and error code.
+
 If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role`, `reason`, `step` and `status` with your report. For a sign-in failure with status 2055, include `extended_reason` if present. Windows may omit that extra detail. For example, `owner_sign_in` means that Windows could not sign in to the child session, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
 
 **Does background gaming use Work?**

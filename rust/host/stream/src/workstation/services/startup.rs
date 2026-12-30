@@ -51,6 +51,13 @@ const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work a
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
+#[cfg(windows)]
+const REPLACED: &str = "Another program is configured to handle Remote Desktop. Work needs the built-in Windows service.";
+#[cfg(any(windows, test))]
+const RDP_SOCKET: &str = "Work could not connect to Remote Desktop on this PC (516).";
+#[cfg(any(windows, test))]
+const RDP_LOGON: &str =
+    "Windows could not sign you in to Work (2055). Check the Remote Desktop logs in Event Viewer.";
 const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 #[cfg(target_os = "linux")]
@@ -138,13 +145,21 @@ fn sign_in_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
     guarded: impl FnOnce() -> Option<bool>,
 ) -> &'static str {
-    let refused = matches!(
-        butterpollo_session::workstation::supervisor::Refusal::from_error(error)
-            .and_then(|refusal| refusal.step),
-        Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect)
-    );
-    if refused && guarded() == Some(true) {
+    let Some(refusal) = butterpollo_session::workstation::supervisor::Refusal::from_error(error)
+    else {
+        return OWNER_SIGN_IN;
+    };
+    let logon = match (refusal.step, refusal.status) {
+        (Some(RefusalStep::Disconnected), Some(516)) => return RDP_SOCKET,
+        (Some(RefusalStep::Disconnected), Some(2055))
+        | (Some(RefusalStep::Disconnected2055), _) => true,
+        (Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect), _) => false,
+        _ => return OWNER_SIGN_IN,
+    };
+    if guarded() == Some(true) {
         CREDENTIAL_GUARD
+    } else if logon {
+        RDP_LOGON
     } else {
         OWNER_SIGN_IN
     }
@@ -1062,6 +1077,15 @@ fn install(
         .and_then(|i| i.check_child_parent())
         .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
     #[cfg(windows)]
+    if workstation::rdp::replacement_configured() {
+        tracing::warn!(
+            stage = "rdp_err",
+            reason = REPLACED,
+            "Work startup check failed"
+        );
+        return Err(REPLACED.into());
+    }
+    #[cfg(windows)]
     workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
     #[cfg(any(windows, target_os = "macos"))]
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
@@ -1575,6 +1599,27 @@ mod tests {
         });
         pin_application(&found, Instant::now() + Duration::from_secs(30)).unwrap();
         updater.join().unwrap();
+    }
+
+    #[test]
+    fn rdp_disconnect_distinguishes_connection_and_sign_in_failures() {
+        let failure = |step, status| {
+            let mut r = RefusalReason::OwnerSignIn.at(step);
+            r.status = Some(status);
+            r.into_error()
+        };
+        let socket = failure(RefusalStep::Disconnected, 516);
+        assert_eq!(
+            sign_in_reason(&socket, || panic!("no sign-in yet")),
+            RDP_SOCKET
+        );
+        for error in [
+            failure(RefusalStep::Disconnected, 2055),
+            failure(RefusalStep::Disconnected2055, 5),
+        ] {
+            assert_eq!(sign_in_reason(&error, || None), RDP_LOGON);
+            assert_eq!(sign_in_reason(&error, || Some(true)), CREDENTIAL_GUARD);
+        }
     }
 
     #[test]
