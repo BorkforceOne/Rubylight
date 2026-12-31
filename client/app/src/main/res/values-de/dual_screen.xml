@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">An den Zweitbildschirm gesendete Videoauflösung.</string>
     <string name="resolution_screen2_native">Eigene Größe des zweiten Bildschirms</string>
     <string name="dual_screen_unavailable">Der zweite Bildschirm konnte nicht geöffnet werden.</string>
+    <string name="title_second_screen_panel">Kontrollzentrum auf dem zweiten Bildschirm</string>
+    <string name="summary_second_screen_panel">Hält Kontrollzentrum und Stream-Werte beim Spielen auf dem zweiten Bildschirm dieses Geräts offen. Der Dual-Screen-Modus belegt diesen Bildschirm, wenn er an ist.</string>
+    <string name="second_screen_black">Bildschirm schwarz</string>
+    <string name="tag_unused_no_second_screen">Kein zweiter eingebauter Bildschirm</string>
 </resources>

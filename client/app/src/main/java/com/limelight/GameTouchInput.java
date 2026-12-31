@@ -19,7 +19,6 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.MouseModeChoice;
 import com.limelight.ui.HostCursorShapes;
-import com.limelight.ui.NavigationDialogBuilder;
 
 /** The stream's pointer input: touch modes and contexts, the trackpad, mice and pens, the desktop pointer, on-screen controls and the mic button. */
 final class GameTouchInput {
@@ -412,7 +411,7 @@ final class GameTouchInput {
             return;
         }
         String[] modes = game.getResources().getStringArray(R.array.stream_touch_modes);
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.stream_touch_mode)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.stream_touch_mode)
                 .setSingleChoiceItems(modes, touchMode(), (dialog, which) -> {
                     applyTouchMode(which, !DualScreen.isSecond(game.getIntent()));
                     DualScreen.mirrorTouchMode(game, which);
@@ -484,7 +483,7 @@ final class GameTouchInput {
         game.ensureOnscreenControllers();
         if (game.modernController == null) return;
         androidx.appcompat.app.AlertDialog dialog =
-                com.limelight.binding.input.pad.PadPresetDialog.createQuickSwitchDialog(game, game.modernController);
+                com.limelight.binding.input.pad.PadPresetDialog.createQuickSwitchDialog(game.menuActions.dialogContext(), game.modernController);
         if (dialog != null) game.menuActions.showStreamDialog(dialog);
     }
 

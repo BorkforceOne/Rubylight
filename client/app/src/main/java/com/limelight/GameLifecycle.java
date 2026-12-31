@@ -346,6 +346,8 @@ final class GameLifecycle {
                 // Update GameManager state to indicate we're out of PiP (gaming, non-interruptible)
                 UiHelper.notifyStreamExitingPiP(game);
             }
+            // The resume may have come while the stream was still in its small window.
+            if (inPictureInPicture || leftPictureInPicture) game.secondScreen.update();
         }
         game.videoOutput.updatePlaybackState();
         game.videoOutput.updateHdrMaxBrightness();
@@ -770,6 +772,7 @@ final class GameLifecycle {
     void onDestroy() {
         com.limelight.binding.video.DecoderBenchmark.setStreamActive(game, false);
         DualScreen.end(game);
+        game.secondScreen.destroy();
         game.safeArea.detach();
         if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
         if (game.streamHealthThread != null) game.streamHealthThread.shutdownNow();

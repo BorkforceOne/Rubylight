@@ -40,7 +40,7 @@ final class StreamMenuLinePage {
 
     private final Activity activity;
     private final Context context;
-    private final ControlCenterDock dock;
+    private final ControlCenterHost dock;
     private final StreamMenuModulePage.Host host;
     private final Runnable diagnostics, done;
     // The switches of the row and their short names, for a change in place.
@@ -69,9 +69,9 @@ final class StreamMenuLinePage {
     private Options seen;
 
     /** {@code diagnostics} opens the overlay's page, {@code done} leaves the slider for the row. */
-    StreamMenuLinePage(Activity activity, ControlCenterDock dock, StreamMenuModulePage.Host host, Runnable diagnostics, Runnable done) {
+    StreamMenuLinePage(Activity activity, ControlCenterHost dock, StreamMenuModulePage.Host host, Runnable diagnostics, Runnable done) {
         this.activity = activity;
-        this.context = dock.getContext();
+        this.context = dock.viewContext();
         this.dock = dock;
         this.host = host;
         this.diagnostics = diagnostics;

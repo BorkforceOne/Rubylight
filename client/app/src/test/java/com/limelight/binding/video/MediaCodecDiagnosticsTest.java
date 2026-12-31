@@ -367,12 +367,49 @@ public class MediaCodecDiagnosticsTest {
         }
     }
 
+    @Test
+    public void theNumbersComeWithTheOverlayOffOnlyForSomebodyWhoReadsThem() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.enablePerfOverlay = false;
+            Overlay overlay = new Overlay();
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
+                    null, 0, false, false, "", overlay);
+            renderer.telemetry.thermalMonitor = new ThermalMonitor(activity.get());
+            renderer.telemetry.overlayFps = new VideoStatsFps();
+            renderer.telemetry.updateLatencyCsvAndOverlay();
+            assertEquals("no work for nobody", 0, overlay.snapshots);
+            overlay.wanted = true;
+            renderer.telemetry.updateLatencyCsvAndOverlay();
+            assertEquals(1, overlay.snapshots);
+            assertEquals("the timing block is the overlay's", "", renderer.telemetry.latencyOverlay);
+            assertEquals("and so is all its text", 0, overlay.texts);
+            prefs.enablePerfOverlay = true;
+            renderer.telemetry.updateLatencyCsvAndOverlay();
+            assertEquals(2, overlay.snapshots);
+            assertEquals(1, overlay.texts);
+            assertNull(renderer.telemetry.recording.writer);
+        }
+    }
+
     /** The overlay on the stream's screen. */
     private static final class Overlay implements PerfOverlayListener {
-        boolean debug;
+        boolean debug, wanted;
+        int snapshots, texts;
+
+        @Override public void onPerfSnapshot(PerformanceHudConfig.Snapshot snapshot) {
+            snapshots++;
+        }
+
+        @Override public boolean wantsSnapshots() {
+            return wanted;
+        }
 
         @Override public void onPerfUpdate(String video, String network, String decode, CharSequence statisticsText,
-                                           CharSequence compactText, CharSequence microText) {}
+                                           CharSequence compactText, CharSequence microText) {
+            texts++;
+        }
 
         @Override public boolean isDebugOverlay() {
             return debug;

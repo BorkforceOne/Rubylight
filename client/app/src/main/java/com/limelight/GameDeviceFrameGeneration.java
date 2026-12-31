@@ -7,7 +7,6 @@ import android.widget.Toast;
 
 import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.PreferenceConfiguration;
-import com.limelight.ui.NavigationDialogBuilder;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -78,7 +77,7 @@ final class GameDeviceFrameGeneration {
                 case PC: labels[i] = game.getString(R.string.frame_generation_source_pc); break;
             }
         }
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder()
                 .setTitle(R.string.frame_generation_menu_title)
                 .setSingleChoiceItems(labels, sources.indexOf(active), (dialog, which) -> {
                     dialog.dismiss();
@@ -110,7 +109,7 @@ final class GameDeviceFrameGeneration {
         CharSequence[] items = items(game, methods,
                 choice -> choice != now && game.decoderRenderer != null && game.decoderRenderer.frameGenerationReconnects(choice));
         int current = now.on() ? methods.indexOf(now) : methods.indexOf(FrameGenerationChoice.AUTOMATIC);
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder()
                 .setTitle(R.string.frame_generation_source_device)
                 .setSingleChoiceItems(items, current, (dialog, which) -> {
                     dialog.dismiss();
@@ -150,7 +149,7 @@ final class GameDeviceFrameGeneration {
         }
         int pacing = game.prefConfig.frameGenerationRestsWith();
         if (pacing != 0) {
-            game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.title_frame_generation)
+            game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.title_frame_generation)
                     .setMessage(game.getString(R.string.frame_generation_pacing_message, game.getString(pacing)))
                     .setPositiveButton(R.string.frame_generation_pacing_switch_reconnect, (dialog, which) -> switchPacing())
                     .setNegativeButton(android.R.string.cancel, null).create());

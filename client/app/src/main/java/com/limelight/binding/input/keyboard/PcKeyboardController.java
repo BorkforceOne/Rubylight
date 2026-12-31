@@ -116,6 +116,11 @@ public final class PcKeyboardController {
         host.changed();
     }
 
+    /** For a keyboard no controller or remote steers: nothing is selected. */
+    public void setTouchOnly() {
+        focusVisible = false;
+    }
+
     /** Whether {@link #tick} must keep running: a key repeats or a direction is held. */
     public boolean needsTick() {
         return engine.hasHeldKeys() || activeDirection != null;

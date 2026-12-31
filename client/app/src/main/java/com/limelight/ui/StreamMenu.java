@@ -465,7 +465,7 @@ public final class StreamMenu {
     private final Listener listener;
     private final Shortcuts shortcuts;
     private final Session session;
-    private final ControlCenterDock dock;
+    private final ControlCenterHost dock;
     private final ControlCenterPage view;
     private final StreamMenuModulePage modulePage;
     private final StreamMenuLinePage linePage;
@@ -509,6 +509,22 @@ public final class StreamMenu {
      */
     public StreamMenu(Activity activity, Supplier<Options> options, Listener listener, NativeMenuController radeon,
                       Shortcuts shortcuts, Session session) {
+        this(activity, options, listener, radeon, shortcuts, session, null, null);
+    }
+
+    /**
+     * The Control Center on a handheld's second screen, which {@code panel} shows. {@code editShortcut} opens the editor
+     * for a shortcut, or for a new one with null, over the stream: the panel has no keyboard.
+     */
+    public static StreamMenu onSecondScreen(Activity activity, Supplier<Options> options, Listener listener,
+                                            NativeMenuController radeon, Shortcuts shortcuts, Session session,
+                                            SecondScreenPanel panel, java.util.function.Consumer<KeyboardShortcuts.Shortcut> editShortcut) {
+        return new StreamMenu(activity, options, listener, radeon, shortcuts, session, panel, editShortcut);
+    }
+
+    private StreamMenu(Activity activity, Supplier<Options> options, Listener listener, NativeMenuController radeon,
+                       Shortcuts shortcuts, Session session, SecondScreenPanel panel,
+                       java.util.function.Consumer<KeyboardShortcuts.Shortcut> editShortcut) {
         askedAt = android.os.SystemClock.elapsedRealtime();
         this.activity = activity;
         this.options = options;
@@ -517,7 +533,7 @@ public final class StreamMenu {
         this.shortcuts = shortcuts;
         this.session = session;
         Options current = options.get();
-        dock = new ControlCenterDock(activity, activity.getString(title(current.role)));
+        dock = panel != null ? panel : new ControlCenterDock(activity, activity.getString(title(current.role)));
         view = dock.page();
         dock.setOnClosed(this::stopRadeon);
         dock.setKeyHandler(this::hotkey);
@@ -544,13 +560,14 @@ public final class StreamMenu {
                 shortcutsPage.edit(null);
             }
         };
-        modulePage = new StreamMenuModulePage(activity, dock.getContext(), view, host);
+        modulePage = new StreamMenuModulePage(activity, dock.viewContext(), view, host);
         linePage = new StreamMenuLinePage(activity, dock, host, () -> open(Page.OVERLAY), this::back);
         // The player's last step on the slider still counts as they close the menu, and not where the stream closes it.
         dock.setOnLeaving(() -> linePage.leave(true));
         shortcutsPage = new StreamMenuShortcutsPage(activity, view, shortcuts, this::back,
                 () -> render(Page.SHORTCUTS, options.get(), null, false),
                 () -> render(Page.EDITOR, options.get(), null, false));
+        shortcutsPage.setEditElsewhere(editShortcut);
         if (session != null && session.module != null) {
             module = session.module;
             if (session.openModule) at = At.MODULE;
@@ -568,6 +585,13 @@ public final class StreamMenu {
         if (radeon != null) radeon.stop();
     }
 
+    /** Whether anybody can see the menu while it stays open, as on a second screen switched to black: the host is not polled for nobody. */
+    public void setSeen(boolean seen) {
+        if (radeonView == null) return;
+        if (seen) radeon.start(radeonView::show);
+        else radeon.stop();
+    }
+
     // The module and the card the focus is on, for the next time it opens in this stream. It never starts on a way out.
     private void remember() {
         if (session == null || (page == Page.MAIN && at != At.MODULE)) return;
@@ -579,9 +603,22 @@ public final class StreamMenu {
         }
     }
 
-    /** The Control Center's window. */
+    /** The Control Center's window over the stream; the one on a second screen has none of these. */
     public ControlCenterDock sheet() {
-        return dock;
+        return (ControlCenterDock) dock;
+    }
+
+    /** Opens the editor for a saved shortcut, or for a new one with null. */
+    public void editShortcut(KeyboardShortcuts.Shortcut shortcut) {
+        shortcutsPage.edit(shortcut);
+    }
+
+    /** Draws the page that shows again, where it was scrolled to: what it lists changed, not only its switches. */
+    public void redraw() {
+        if (!dock.isShowing()) return;
+        int scrollY = view.scroll().getScrollY();
+        render(page, options.get(), null, false);
+        view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
     }
 
     public Page page() {
@@ -676,7 +713,7 @@ public final class StreamMenu {
     public void back() {
         switch (page) {
             case MAIN:
-                if (onLine() && at == At.ROW) {
+                if (at == At.ROW || dock.showsAllModules()) {
                     dock.dismiss();
                 } else if (at == At.MODULE && overModules) {
                     remember();
@@ -749,7 +786,7 @@ public final class StreamMenu {
         shortcutsPage.setHostPlatform(o.host != null ? o.host.hostPlatform : null);
         failure = null;
         // A remote has no face buttons: the caps show only while a controller could press them.
-        boolean caps = capsShown();
+        boolean caps = dock.takesKeys() && capsShown();
         dock.setCapsShown(caps);
         List<Entry> offered = offered(o);
         offeredItems = StreamMenuCatalog.items(offered);
@@ -768,6 +805,7 @@ public final class StreamMenu {
         }
         setModules(modulesOf(offered, o));
         if (model == null) at = At.ROW;
+        else if (dock.showsAllModules()) at = At.MODULE;
         if (at == At.SLIDER && !StreamMenuLinePage.editable(o)) at = At.ROW;
         dock.setModules(modules, module, states(o));
         dock.setPicture(o.streamWidth, o.streamHeight);
@@ -776,10 +814,10 @@ public final class StreamMenu {
         dock.setHeading(header[0]);
         dock.setSubtitle(header[1]);
         ControlCenterFavorites favorites = target == Page.MAIN && at == At.ROW ? ControlCenterFavorites.read(activity) : null;
-        dock.compactFirstPage = favorites != null && favorites.compact;
-        dock.setLevel(target != Page.MAIN || at != At.ROW ? this::back : null, target != Page.MAIN ? ControlCenterDock.Level.PAGE
-                : at == At.MODULES ? ControlCenterDock.Level.MODULES : at == At.MODULE || model == null ? ControlCenterDock.Level.MODULE
-                : ControlCenterDock.Level.LINE);
+        dock.setCompactFirstPage(favorites != null && favorites.compact);
+        dock.setLevel(target != Page.MAIN || (at != At.ROW && !dock.showsAllModules()) ? this::back : null, target != Page.MAIN ? ControlCenterHost.Level.PAGE
+                : at == At.MODULES ? ControlCenterHost.Level.MODULES : at == At.MODULE || model == null ? ControlCenterHost.Level.MODULE
+                : ControlCenterHost.Level.LINE);
         if (target == Page.MAIN && model == null) renderWithoutModel(offered, o, refused);
         else if (target == Page.MAIN && at == At.ROW) linePage.render(o, offered, model, labels, caps, favorites);
         else if (target == Page.MAIN && at == At.SLIDER) linePage.renderPicture(o, offered, model, labels, caps);
@@ -790,7 +828,7 @@ public final class StreamMenu {
         else if (target == Page.OVERLAY) renderOverlay(o);
         else renderList(nativePage(o));
         if (target == Page.NATIVE) addNativeFacts(o);
-        if (target == Page.MAIN && at == At.MODULE && ControlCenterModel.QUICK.equals(module)) {
+        if (target == Page.MAIN && at == At.MODULE && !dock.showsAllModules() && ControlCenterModel.QUICK.equals(module)) {
             put(StreamMenuCatalog.action(Section.QUICK, Item.FIRST_ROW, R.string.title_control_center_favorites, R.drawable.ic_edit),
                     view.addAction(activity.getString(R.string.title_control_center_favorites)));
         }
@@ -834,7 +872,8 @@ public final class StreamMenu {
         if (target == Page.EDITOR) return new String[] {activity.getString(shortcutsPage.editorHeading()), null};
         if (target != Page.MAIN) return new String[] {activity.getString(StreamMenuCatalog.heading(target, o)), null};
         String[] header = header(o);
-        int name = at == At.MODULES ? R.string.stream_tile_more : at == At.MODULE ? ControlCenterCards.label(module) : 0;
+        // Where every module is at hand, the chosen one is marked there: the title is the game.
+        int name = dock.showsAllModules() ? 0 : at == At.MODULES ? R.string.stream_tile_more : at == At.MODULE ? ControlCenterCards.label(module) : 0;
         return name == 0 ? header : new String[] {activity.getString(name), header[1]};
     }
 
@@ -1095,7 +1134,7 @@ public final class StreamMenu {
         for (Entry entry : list) (entry.section == Section.OVERLAY_STYLE ? modes : rest).add(entry);
         addRows(modes);
         if (o.overlayShown && o.overlaySizeChange != null) {
-            android.content.Context context = dock.getContext();
+            android.content.Context context = dock.viewContext();
             StepSlider slider = OverlaySizeSlider.inline(context, o.overlaySize);
             TextView shown = view.addSliderCard(activity.getString(R.string.overlay_size_section),
                     OverlaySizeSlider.text(context, OverlaySizeSlider.position(context, o.overlaySize)), slider);
@@ -1105,7 +1144,7 @@ public final class StreamMenu {
             });
         }
         if (o.overlayShown && o.overlayOpacityChange != null) {
-            StepSlider slider = OverlayOpacitySlider.inline(dock.getContext(), o.overlayOpacity);
+            StepSlider slider = OverlayOpacitySlider.inline(dock.viewContext(), o.overlayOpacity);
             TextView shown = view.addSliderCard(activity.getString(R.string.overlay_opacity_section),
                     OverlayOpacitySlider.text(o.overlayOpacity), slider);
             slider.setOnPositionChangeListener((bar, position) -> {

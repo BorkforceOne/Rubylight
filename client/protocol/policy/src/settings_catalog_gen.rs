@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 241;
+pub const ANDROID_SETTING_COUNT: usize = 242;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 210;
 
@@ -1179,6 +1179,10 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     (
         "checkbox_dual_screen",
         &["second monitor", "multi monitor", "two displays", "extended desktop"],
+    ),
+    (
+        "checkbox_second_screen_panel",
+        &["bottom screen", "lower screen", "companion screen", "second display"],
     ),
     ("checkbox_enable_pip", &["small window", "pip", "multitasking"]),
     ("checkbox_input_only_any_host", &["controller only", "no video", "remote control"]),

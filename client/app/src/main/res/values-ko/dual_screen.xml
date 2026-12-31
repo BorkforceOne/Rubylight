@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">두 번째 화면으로 전송하는 영상 해상도입니다.</string>
     <string name="resolution_screen2_native">두 번째 화면의 원래 크기</string>
     <string name="dual_screen_unavailable">두 번째 화면을 열 수 없습니다.</string>
+    <string name="title_second_screen_panel">두 번째 화면에 제어 센터 표시</string>
+    <string name="summary_second_screen_panel">플레이하는 동안 이 기기의 두 번째 화면에 제어 센터와 스트림 정보를 계속 표시합니다. 듀얼 스크린 모드가 켜져 있으면 그 모드가 이 화면을 사용합니다.</string>
+    <string name="second_screen_black">화면 검게</string>
+    <string name="tag_unused_no_second_screen">내장된 두 번째 화면 없음</string>
 </resources>

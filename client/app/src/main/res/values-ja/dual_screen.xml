@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">2台目の画面に送信する映像の解像度です。</string>
     <string name="resolution_screen2_native">2 つ目の画面の本来のサイズ</string>
     <string name="dual_screen_unavailable">2 つ目の画面を開けませんでした。</string>
+    <string name="title_second_screen_panel">2 つ目の画面にコントロールセンター</string>
+    <string name="summary_second_screen_panel">プレイ中、この端末の 2 つ目の画面にコントロールセンターとストリームの情報を表示し続けます。デュアルスクリーンモードがオンのときは、そちらがこの画面を使います。</string>
+    <string name="second_screen_black">画面を黒に</string>
+    <string name="tag_unused_no_second_screen">内蔵の 2 つ目の画面なし</string>
 </resources>

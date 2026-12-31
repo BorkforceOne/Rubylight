@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">Rozdzielczość wideo wysyłana na drugi ekran.</string>
     <string name="resolution_screen2_native">Własny rozmiar drugiego ekranu</string>
     <string name="dual_screen_unavailable">Nie udało się otworzyć drugiego ekranu.</string>
+    <string name="title_second_screen_panel">Centrum sterowania na drugim ekranie</string>
+    <string name="summary_second_screen_panel">Podczas gry Centrum sterowania i dane strumienia pozostają otwarte na drugim ekranie tego urządzenia. Włączony tryb dwóch ekranów zajmuje ten ekran.</string>
+    <string name="second_screen_black">Czarny ekran</string>
+    <string name="tag_unused_no_second_screen">Brak drugiego wbudowanego ekranu</string>
 </resources>

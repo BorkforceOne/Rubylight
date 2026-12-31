@@ -516,6 +516,7 @@ final class GameConnection {
         clearVideoActive();
         if (game.connecting || game.connected) {
             game.connecting = game.connected = false;
+            game.runOnUiThread(game.secondScreen::update);
             if (game.modernController != null) game.modernController.refreshGyro();
             game.videoOutput.updatePipAutoEnter();
             game.videoOutput.updateCompositorHeartbeat();
@@ -761,6 +762,7 @@ final class GameConnection {
                         game.prefConfig, () -> game.grabbedInput && game.connected && game.conn != null && game.conn.canSendInput()
                                 && !game.isFinishing() && !game.isDestroyed());
             }
+            game.secondScreen.update();
             if (!game.streamRecovery.isRecoveryAttempt()) {
                 if (!game.prefConfig.disableWarnings) {
                     com.limelight.update.UpdateFlow.notifyForStream(game, game.conn.getHostDetails(),

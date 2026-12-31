@@ -279,6 +279,11 @@ public final class PcKeyboardOverlay extends LinearLayout {
                 : R.string.pc_keyboard_layout_us);
     }
 
+    /** On a screen of its own it covers nothing: narrow keys are easier to hit when they are tall. */
+    void setTallKeys() {
+        keys.setKeyShape(1.75f);
+    }
+
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
         int available = MeasureSpec.getSize(heightSpec);

@@ -53,6 +53,18 @@ On Android, open **More → Picture → Diagnostics** for the overlay modes, Cop
 
 **PC commands** runs commands configured on the host, such as Sleep. Nightjar asks for confirmation and checks the command and the permission again before sending it. **Command sent; result unknown** confirms that the command was sent; the protocol does not report whether it succeeded. If a Sleep command has no effect, check the host's log, and check that the command puts the PC to sleep when run on the host itself. The command's elevation and the PC's sleep states are configured on the host.
 
+### On a handheld's second screen
+
+On an Android handheld with two built-in screens, **Settings → Streaming → Control Center on the second screen** (under **More settings**, off by default) keeps the Control Center open on the second one while the game plays on the first. It takes touches only: controllers and keys still go to the game, and Back opens the Control Center over the stream as usual.
+
+- The stream's numbers, the time and the battery stay on top, also with the performance overlay off.
+- **Statistics** draws the last two minutes as graphs. Touch one to read every number of that moment.
+- **Keyboard** is a full PC keyboard with Esc, F1-F12, Ctrl, Alt and Win, for streams that take keys.
+- Choices and questions open on that screen, and **Leave** asks first. A new or edited shortcut opens over the stream, where you can type.
+- To spare an OLED panel it dims after 45 seconds without a touch and moves by a few pixels each minute. **Black screen** turns it black until the next touch, which chooses nothing.
+
+The second screen shows one thing at a time. With **Dual screen mode** on too, a PC that supports it puts its second stream there and the Control Center stays away for that stream; with any other PC the Control Center shows. It also stays away in split screen, in picture-in-picture and while the video itself is on that screen.
+
 ## Gamepads
 
 ### The controller editor

@@ -641,6 +641,7 @@ final class SettingRules {
     static final String IGDB_SECRET = "game_info_igdb_client_secret";
     static final String VIBRATE_STRENGTH = "seekbar_vibrate_fallback_strength";
     static final String SCREEN2_RESOLUTION = "list_resolution_screen2";
+    static final String SCREEN2_PANEL = "checkbox_second_screen_panel";
 
     /**
      * The rows shown only while this device has what they act on, or the main setting they belong to is on
@@ -657,7 +658,7 @@ final class SettingRules {
             MOMENTUM_GLIDE, TRACKPAD_AREA, FINGER_TAPS, FINGER_TAP_ON_CANCEL, PINCH_TO_ZOOM, TRACKPAD_SENSITIVITY_X, TRACKPAD_SENSITIVITY_Y, TRACKPAD_SWAP_AXIS, NATIVE_TOUCHPAD,
             STYLUS_BUTTON_PRIMARY, STYLUS_BUTTON_SECONDARY, STYLUS_BUTTON_TERTIARY, STYLUS_BUTTON_TAIL,
             BACK_AS_META, PreferenceConfiguration.SOUND_AS_MEDIA_PREF_STRING, OVERLAY_POSITION, OVERLAY_SIZE, OVERLAY_OPACITY,
-            SCREEN2_RESOLUTION,
+            SCREEN2_RESOLUTION, SCREEN2_PANEL,
             PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING,
             PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING,
             IGDB_SECRET);
@@ -788,6 +789,8 @@ final class SettingRules {
             case SCREEN2_RESOLUTION:
                 return prefs.getBoolean("checkbox_dual_screen", false) ? null
                         : c -> unusedWithout(c, R.string.title_checkbox_dual_screen);
+            case SCREEN2_PANEL:
+                return devices.secondScreen() ? null : c -> c.getString(R.string.tag_unused_no_second_screen);
             case IGDB_SECRET:
                 return igdbClientIdSet(context) ? null : c -> unusedWithout(c, R.string.game_info_igdb_id_title);
             default:

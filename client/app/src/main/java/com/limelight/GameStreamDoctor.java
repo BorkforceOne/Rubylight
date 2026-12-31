@@ -48,6 +48,8 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
     private boolean offered;
     // How often the Control Center's first page asks the PC what is wrong (stream_problems::READ_EVERY_MS).
     private static final long PROBLEMS_EVERY_MS = 3_000;
+    // The second screen's stays open for the whole stream: how often while nobody has touched it for a while.
+    private static final long PROBLEMS_EVERY_DIMMED_MS = 15_000;
     // What the PC says is wrong with the stream, for the Control Center's first page; UI thread.
     private StreamProblems problems = StreamProblems.NONE;
     // Whether the PC's sound counted when they were read.
@@ -133,13 +135,17 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
         problems = StreamProblems.NONE;
     }
 
+    private long problemsEveryMs() {
+        return menu.streamMenuOpen() || !game.secondScreen.dimmed() ? PROBLEMS_EVERY_MS : PROBLEMS_EVERY_DIMMED_MS;
+    }
+
     private void readProblems() {
         main.removeCallbacks(readProblems);
-        if (!menu.streamMenuOpen() || !game.connected || game.isFinishing()) return;
-        if (!menu.streamMenuShowsProblems()) {
+        if (!menu.anyMenuOpen() || !game.connected || game.isFinishing()) return;
+        if (!menu.anyMenuShowsProblems()) {
             // Another page is open: the PC is left alone, and what it said may be over by the return.
             problems = StreamProblems.NONE;
-            main.postDelayed(readProblems, PROBLEMS_EVERY_MS);
+            main.postDelayed(readProblems, problemsEveryMs());
             return;
         }
         // This device's own part: its volume or a controller may have changed since the page was drawn.
@@ -147,7 +153,7 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
         if (!java.util.Objects.equals(told, problemsText())) menu.refreshStreamMenu();
         if (!listed()) {
             // The capabilities may still be on their way.
-            main.postDelayed(readProblems, PROBLEMS_EVERY_MS);
+            main.postDelayed(readProblems, problemsEveryMs());
             return;
         }
         NvConnection connection = game.conn;
@@ -161,11 +167,11 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
             }
             StreamProblems heard = read;
             ui(() -> {
-                if (!menu.streamMenuOpen()) return;
+                if (!menu.anyMenuOpen()) return;
                 // A reconnect under the open menu: that answer was about the old stream.
                 hear(connection == game.conn ? heard : StreamProblems.NONE, uses);
                 main.removeCallbacks(readProblems);
-                main.postDelayed(readProblems, PROBLEMS_EVERY_MS);
+                main.postDelayed(readProblems, problemsEveryMs());
             });
         });
     }
@@ -201,7 +207,7 @@ final class GameStreamDoctor implements StreamDoctorController.Host {
                 pressing = false;
                 if (connection != game.conn) return;
                 if (answer != null) {
-                    if (menu.streamMenuOpen()) hear(answer, uses);
+                    if (menu.anyMenuOpen()) hear(answer, uses);
                     return;
                 }
                 LimeLog.warning("The PC refused " + line.remedy + (line.undo ? " undo: " : " apply: ") + refused);

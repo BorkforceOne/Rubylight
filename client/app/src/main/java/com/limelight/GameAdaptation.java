@@ -606,7 +606,7 @@ final class GameAdaptation {
                     game.healthOriginalBitrate = game.healthTrialBitrate = 0;
                     game.menuActions.refreshBitrate();
                     // The open menu's slider shows the rate it asked for; one the host changed is news.
-                    boolean onSlider = applied == kbps && game.menuActions.streamMenuOpen();
+                    boolean onSlider = applied == kbps && game.menuActions.anyMenuOpen();
                     if (game.foreground && generation == game.foregroundGeneration && !onSlider) {
                         game.messages.alert(game.getString(R.string.stream_bitrate_applied, applied / 1000.0), Toast.LENGTH_LONG);
                     }

@@ -42,6 +42,8 @@ final class ControlCenterCards {
             case ControlCenterModel.GUESTS: return R.string.control_center_guests;
             case ControlCenterModel.POWER: return R.string.control_center_power;
             case ControlCenterModel.SPLIT: return R.string.split_screen;
+            case SecondScreenPanel.KEYBOARD: return R.string.stream_tile_keyboard;
+            case SecondScreenPanel.STATISTICS: return R.string.overlay_statistics;
             default: return 0;
         }
     }

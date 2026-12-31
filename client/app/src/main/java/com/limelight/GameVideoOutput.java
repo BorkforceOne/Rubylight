@@ -16,7 +16,6 @@ import com.limelight.preferences.HostDisplayChoice;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamRate;
 import com.limelight.preferences.StreamScreen;
-import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.PictureInPicturePolicy;
 import com.limelight.ui.StreamOrientation;
 import com.limelight.ui.VideoScaling;
@@ -315,7 +314,7 @@ final class GameVideoOutput {
                 game.getString(enabled ? R.string.desktop_zoom_disable : R.string.desktop_zoom_enable),
                 game.getString(R.string.desktop_zoom_reset),
         };
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder()
                 .setTitle(R.string.stream_tile_zoom)
                 .setItems(choices, (dialog, which) -> {
                     dialog.dismiss();
@@ -402,7 +401,7 @@ final class GameVideoOutput {
 
     void showVideoScalingDialog() {
         if (!canScaleLive()) return;
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.video_scaling_title)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.video_scaling_title)
                 .setSingleChoiceItems(R.array.video_scaling_modes, game.prefConfig.videoScaling, (dialog, which) -> {
                     dialog.dismiss();
                     setVideoScaling(which);
@@ -643,7 +642,7 @@ final class GameVideoOutput {
         Display[] displays = presentationDisplays();
         String[] labels = new String[displays.length + 1]; labels[0] = game.getString(R.string.desktop_output_device);
         for (int i = 0; i < displays.length; i++) labels[i + 1] = displays[i].getName();
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.desktop_output)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.desktop_output)
                 .setItems(labels, (dialog, which) -> {
                     int id = which == 0 ? Display.DEFAULT_DISPLAY : displays[which - 1].getDisplayId();
                     if (id == game.getIntent().getIntExtra(EXTRA_OUTPUT_DISPLAY, Display.DEFAULT_DISPLAY)) return;
